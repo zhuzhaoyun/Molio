@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { LegacyScan, StorageReport, StorageScope, StorageReceipt } from '@molio/contracts';
 import { useI18n } from '../../i18n';
+import { daemonFetch } from '../../api/http';
 import { VoiceModelSettings } from '../VoiceModelPanel';
 import { PressureMessage, size } from './StorageNotice';
 
@@ -35,7 +36,7 @@ function receipts(data: StorageReport, native?: Receipt) {
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch('/api/storage' + url, options);
+  const res = await daemonFetch('/api/storage' + url, options);
   if (res.status === 409) throw Error('stale');
   if (!res.ok) throw Error('Storage request failed');
   return res.json();

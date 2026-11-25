@@ -3,6 +3,8 @@
 // AI 权限模式（值导出，daemon 校验共用）
 export { AI_PERMISSION_MODES } from './agent.js';
 
+export type { AccessSession, AdminLoginRequest } from './access.js';
+
 export type {
   RuntimeAgentDef,
   RuntimeModelOption,
