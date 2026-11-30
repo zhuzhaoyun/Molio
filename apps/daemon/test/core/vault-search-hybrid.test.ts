@@ -187,4 +187,42 @@ describe('searchVaultFiles × VecSide 融合', () => {
     assert.equal(res.results[0]!.filePath, 'a.md');
     assert.equal(res.results[0]!.source, 'fts');
   });
+
+  test('2 字 vec 可用：LIKE 与惰性校验都不执行（陈旧影子表不被重索引）', async () => {
+    write('a.md', '盗刷初始内容');
+    await searchVaultFiles(db, V, vaultDir, '盗刷', 20); // 建索引，影子表记下 a.md
+    write('a.md', '盗刷外部改写后的明显更长的内容版本，size 必然不同'); // 影子表变陈旧
+    write('zz.md', '语义上讲盗刷的页面，无字面命中');
+    const r = await searchVaultFiles(db, V, vaultDir, '盗刷', 20, {
+      vec: fakeVec([{ filePath: 'zz.md' }]),
+    });
+    assert.deepEqual(r.results.map((x) => x.filePath), ['zz.md']); // 向量路生效
+    // 若 LIKE 路径执行过，惰性校验会重索引 a.md → 影子表与磁盘一致；
+    // 拍板①要求这条路径根本不跑 LIKE → 影子表保持陈旧
+    const shadow = db.prepare('SELECT size FROM vault_files_state WHERE vault_id = ? AND file_path = ?')
+      .get(V, 'a.md') as { size: number };
+    const stat = fs.statSync(path.join(vaultDir, 'a.md'));
+    assert.notEqual(shadow.size, stat.size);
+  });
+
+  test('truncated：合并并集超 limit 也报 true（两窗都没打满的中库）', async () => {
+    for (let i = 0; i < 4; i++) write(`h${i}.md`, `防卫限度命中第${i}`);
+    write('s1.md', '语义邻居一（无短语）');
+    write('s2.md', '语义邻居二（无短语）');
+    await searchVaultFiles(db, V, vaultDir, '防卫限度', 20); // 建 fts
+    const merged = await searchVaultFiles(db, V, vaultDir, '防卫限度', 5, {
+      vec: fakeVec([{ filePath: 'h0.md' }, { filePath: 'h1.md' }, { filePath: 's1.md' }, { filePath: 's2.md' }]),
+    });
+    // 并集 6 > limit 5：matched 4≤5、vec 4<50 都不触发——唯一诚实的信号是并集
+    assert.equal(merged.truncated, true);
+    assert.equal(merged.results.length, 5);
+  });
+
+  test('truncated：limit > 深窗（API 上限 100）时 matched 判定仍成立', async () => {
+    for (let i = 0; i < 70; i++) write(`w${String(i).padStart(2, '0')}.md`, `批量第${i}篇防卫限度`);
+    const res = await searchVaultFiles(db, V, vaultDir, '防卫限度', 60, { vec: fakeVec([], false) });
+    assert.equal(res.results.length, 60);
+    // 旧：fetchN 固定 50 → matched 50 → 50>60 永假（谎报没截断）
+    assert.equal(res.truncated, true);
+  });
 });

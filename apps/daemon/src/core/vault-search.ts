@@ -515,6 +515,43 @@ export async function searchVaultFiles(
   const { phrase, trimmed } = sanitizeFtsQuery(query);
   if (!trimmed) return { results: [], truncated: false };
 
+  // 抓取上限：注入向量侧时取深窗与 limit+1 的较大者——DEEP_N 保「双榜同 hit
+  // 上浮」需要的窗深，limit+1 保 matched>limit 的截断判定在任意 limit（路由
+  // 上限 100）下都成立；未注入维持 limit+1（原始口径，行为不变）。
+  // 声明须在 askVec 之前（短路面要用；const TDZ 不是可依赖的顺序）。
+  const deepN = opts.vec ? Math.max(DEEP_N, limit + 1) : limit + 1;
+
+  // 向量面询问（<3 短路与 ≥3 融合共用）：任何异常 ≈ 不可用，这条路径不外抛。
+  const askVec = async (): Promise<VecSearchResult> => {
+    if (!opts.vec) return { available: false, results: [] };
+    try {
+      return await opts.vec.search(trimmed, deepN);
+    } catch {
+      return { available: false, results: [] };
+    }
+  };
+
+  // 拍板① 短路：<3 字（整条 LIKE 路径）且向量面注入 → 先问向量，可用即返回。
+  // 这条路径不跑 LIKE 全表扫描、不跑惰性校验、不触发 fts 首建（fts 由启动
+  // sweep 与 ≥3 首搜负责）——s50k 档 117ms 丑数从主路径消失。不可用/抛错落回
+  // 下方字面路径（LIKE 兜底，行为与合并前一致）。2 字专名的字面损失是拍板时
+  // 明接受的取舍。
+  if (opts.vec && trimmed.length < 3) {
+    const early = await askVec();
+    if (early.available) {
+      const results = early.results
+        .filter((v) => vecAlive(vaultPath, v.filePath))
+        .slice(0, limit)
+        .map((v) => ({
+          filePath: v.filePath,
+          fileName: v.filePath.split('/').pop() ?? v.filePath,
+          snippet: ftsHeadSnippet(db, vaultId, v.filePath),
+          source: 'vec' as const,
+        }));
+      return { results, truncated: early.results.length > limit };
+    }
+  }
+
   // 有 in-flight 构建先等它：分片构建途中影子表已有行，光看 seeded 会查到半成品
   // （静默漏结果）。该 vault 从未建过库才由本请求触发一次构建；空/全不可索引库
   // 建完影子表仍为空，靠 seededVaults 标记别在每次搜索时反复 walk（见其头注释）。
@@ -532,10 +569,6 @@ export async function searchVaultFiles(
     }
   }
 
-  // 抓取上限：注入向量侧时提到深窗 DEEP_N（双榜同 hit 上浮需要深的 fts 窗）；
-  // 未注入维持 limit+1（truncated 判定的原始口径，行为不变）。两者都 ≥ limit+1，
-  // matched>limit 的截断语义在两种口径下都成立。
-  const fetchN = opts.vec ? DEEP_N : limit + 1;
   const runQuery = (): Array<{ file_path: string; snip: string }> => {
     if (trimmed.length < 3) {
       // snippet 取匹配处 ±30（与旧 searchFiles 一致）——SearchPanel 靠 snippet 内
@@ -547,13 +580,13 @@ export async function searchVaultFiles(
          FROM vault_files_fts
          WHERE vault_id = ? AND content LIKE ? ESCAPE '\\'
          ORDER BY file_path LIMIT ?`,
-      ).all(trimmed, trimmed, vaultId, like, fetchN) as Array<{ file_path: string; snip: string }>;
+      ).all(trimmed, trimmed, vaultId, like, deepN) as Array<{ file_path: string; snip: string }>;
     }
     return db.prepare(
       `SELECT file_path, snippet(vault_files_fts, 0, '', '', '…', 24) AS snip
        FROM vault_files_fts WHERE vault_files_fts MATCH ? AND vault_id = ?
        ORDER BY bm25(vault_files_fts) LIMIT ?`,
-    ).all(phrase, vaultId, fetchN) as Array<{ file_path: string; snip: string }>;
+    ).all(phrase, vaultId, deepN) as Array<{ file_path: string; snip: string }>;
   };
 
   let rows = runQuery();
@@ -607,32 +640,14 @@ export async function searchVaultFiles(
     return { results: rows.slice(0, limit).map((r) => toResult(r)), truncated: matched > limit };
   }
 
-  // 层 2 注入：任何向量侧异常 ≈ 不可用（红线：层 2 永不拖垮层 1，这条路径不外抛）。
-  let vecRes: VecSearchResult;
-  try {
-    vecRes = await opts.vec.search(trimmed, DEEP_N);
-  } catch {
-    vecRes = { available: false, results: [] };
-  }
+  // <3 字走到这里必然向量不可用（可用的在上方短路返回）——纯字面兜底。
+  // ≥3 字才需要向量榜参与融合。
+  const vecRes: VecSearchResult = trimmed.length >= 3
+    ? await askVec()
+    : { available: false, results: [] };
 
   if (!vecRes.available) {
     return { results: rows.slice(0, limit).map((r) => toResult(r, 'fts')), truncated: matched > limit };
-  }
-
-  if (trimmed.length < 3) {
-    // 拍板①：2 字查询（整条 <3 LIKE 路径）走向量路，LIKE 只作降级兜底——向量
-    // 可用时不再全表扫描（s50k 档 117ms 丑数从主路径消失）；2 字专名的字面
-    // 损失是拍板时明接受的取舍。
-    const results = vecRes.results
-      .filter((v) => vecAlive(vaultPath, v.filePath))
-      .slice(0, limit)
-      .map((v) => ({
-        filePath: v.filePath,
-        fileName: v.filePath.split('/').pop() ?? v.filePath,
-        snippet: ftsHeadSnippet(db, vaultId, v.filePath),
-        source: 'vec' as const,
-      }));
-    return { results, truncated: vecRes.results.length > limit };
   }
 
   // ≥3 字：加权 RRF 融合（拍板②）。fts rows 已过惰性校验（外部删除已剔除）；
@@ -649,7 +664,10 @@ export async function searchVaultFiles(
       source: r.source,
     });
   }
-  return { results, truncated: matched > limit || vecRes.results.length >= DEEP_N };
+  // 截断三信号：fts 原始命中超 limit（字面口径）、vec 榜打满深窗（语义口径）、
+  // 合并并集超 limit（两窗都没打满的中库——漏报它会让「还有更多」消失）。
+  // 三者都按「剔除前」口径计，宁过报不漏报（与 fts 侧 raw-matched 先例一致）。
+  return { results, truncated: matched > limit || vecRes.results.length >= deepN || merged.length > limit };
 }
 
 /**
