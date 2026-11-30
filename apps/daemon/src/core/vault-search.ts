@@ -680,3 +680,43 @@ export function wireVaultSweeper(
   // 就绪态翻转说明「信号曾经断过」，断窗里的改动没有 tree-changed 可依赖。
   watcher.on(VAULT_WATCH_STATE_CHANGED_EVENT, (vaultId: string) => sweeper.scheduleVault(vaultId));
 }
+
+/**
+ * 加权 RRF 融合（检索三期切片②，拍板②）：score = Σ w/(k+rank+1)，k=60、
+ * w_fts=2 : w_vec=1。数学界：0-based i 的 fts 命中得分 2/(60+i+1) ≥ vec#1 的
+ * 1/61 ⟺ i ≤ 61——FTS 前 61 名严格不被任何纯语义命中挤出（L@5 结构性不劣化，
+ * E2 实测 L@5=60% 不能被融合再劣化），第 62 名精确同分按 fts 侧靠前判。
+ * 双榜同 hit 得分相加上浮，恰好对冲「提到压过主题」（目标页语义榜通常靠前）。
+ * vec-only 条目 snip 为 null——调用方负责补（fts 表头 60 字）。
+ */
+export function rrfMerge(
+  fts: Array<{ file_path: string; snip: string }>,
+  vec: Array<{ filePath: string }>,
+  k = 60,
+  wFts = 2,
+  wVec = 1,
+): Array<{ file_path: string; snip: string | null; source: 'fts' | 'vec' | 'hybrid' }> {
+  const scored = new Map<string, { score: number; ftsRank?: number; vecRank?: number; snip: string | null }>();
+  fts.forEach((r, i) => {
+    const e = scored.get(r.file_path) ?? { score: 0, snip: r.snip };
+    e.score += wFts / (k + i + 1);
+    e.ftsRank = i;
+    scored.set(r.file_path, e);
+  });
+  vec.forEach((r, j) => {
+    const e = scored.get(r.filePath) ?? { score: 0, snip: null };
+    e.score += wVec / (k + j + 1);
+    e.vecRank = j;
+    scored.set(r.filePath, e);
+  });
+  return [...scored.entries()]
+    .sort(([, a], [, b]) =>
+      b.score - a.score
+      || (a.ftsRank ?? Infinity) - (b.ftsRank ?? Infinity)
+      || (a.vecRank ?? Infinity) - (b.vecRank ?? Infinity))
+    .map(([file_path, e]) => ({
+      file_path,
+      snip: e.snip,
+      source: e.ftsRank !== undefined ? (e.vecRank !== undefined ? 'hybrid' : 'fts') : 'vec',
+    }));
+}
