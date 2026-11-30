@@ -675,9 +675,19 @@ export class VaultIndexSweeper {
   private serialTail: Promise<void> = Promise.resolve();
   private stopped = false;
   private readonly debounceMs: number;
+  private readonly vecWarmup?: (vaultId: string, vaultPath: string, shouldStop: () => boolean) => Promise<void>;
 
-  constructor(private readonly db: SqliteDb, opts: { debounceMs?: number } = {}) {
+  constructor(
+    private readonly db: SqliteDb,
+    opts: {
+      debounceMs?: number;
+      /** 向量保鲜钩子（切片②）：fts sweep 后对「已语义化」的库 fire-and-forget 重嵌。
+       *  组合根传入（ensureVecIndexed 适配）；不传 = 无向量保鲜（行为不变）。 */
+      vecWarmup?: (vaultId: string, vaultPath: string, shouldStop: () => boolean) => Promise<void>;
+    } = {},
+  ) {
     this.debounceMs = opts.debounceMs ?? 4000;
+    this.vecWarmup = opts.vecWarmup;
   }
 
   /** 排一次防抖 sweep；同 vault 连续触发合并为一次（重置定时器）。 */
@@ -744,6 +754,15 @@ export class VaultIndexSweeper {
       // shouldStop：关停时别拖着跑完整库（daemon 会在 gracefulShutdown 里
       // closeDatabase，索引器必须尽快收工，否则后续语句打在已关的连接上）。
       await ensureVaultIndexed(this.db, vaultId, vault.path, { shouldStop: () => this.stopped });
+      // 向量保鲜（切片②）：只对 vault_files_vec 已有行的库触发——空表 = 从未
+      // 语义化，不主动全库嵌入（万文件 ≈5 分钟不该在无人用过语义搜索时发生；
+      // 首建由搜索侧 createVecSide 负责）。fire-and-forget：不进 serialTail、
+      // 不阻塞他库的字面巡检；失败静默（下次 tree-changed 再试）。这里跨表查
+      // vault_files_vec 是刻意的政策判定——新鲜度责任在本类，政策判据与向量
+      // 建库解耦（不 import vault-vec，依赖方向不反转）。
+      if (this.vecWarmup && this.db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId)) {
+        void this.vecWarmup(vaultId, vault.path, () => this.stopped).catch(() => {});
+      }
     } catch {
       // 目录不可达 / 关停竞态——下次 tree-changed 再试，不打断服务
     }

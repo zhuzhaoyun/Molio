@@ -93,3 +93,65 @@ describe('VaultIndexSweeper', () => {
     }
   });
 });
+
+describe('VaultIndexSweeper × vecWarmup（切片② 向量新鲜度）', () => {
+  const insertVecRow = (): void => {
+    db.prepare(
+      'INSERT INTO vault_files_vec (vault_id, file_path, model, mtime, size, chunks, vector) VALUES (?,?,?,?,?,?,?)',
+    ).run(V, 'a.md', 'stub', 1, 1, 1, Buffer.alloc(16));
+  };
+
+  test('vec 表有行的库：sweep 触发 warmup，拿到 vaultId/path/shouldStop', async () => {
+    fs.writeFileSync(path.join(vaultDir, 'a.md'), '内容标记VEC1', 'utf-8');
+    insertVecRow();
+    const calls: Array<[string, string, boolean]> = [];
+    const sw = new VaultIndexSweeper(db, {
+      debounceMs: 20,
+      vecWarmup: async (vaultId, vaultPath, shouldStop) => {
+        calls.push([vaultId, vaultPath, shouldStop()]);
+      },
+    });
+    sw.scheduleVault(V);
+    await sleep(120);
+    assert.deepEqual(calls, [[V, vaultDir, false]]);
+    sw.stop();
+  });
+
+  test('vec 表空的库：不触发 warmup（空表=从未语义化，不主动全库嵌入）', async () => {
+    fs.writeFileSync(path.join(vaultDir, 'a.md'), '内容标记VEC2', 'utf-8');
+    const calls: unknown[] = [];
+    const sw = new VaultIndexSweeper(db, {
+      debounceMs: 20,
+      vecWarmup: async () => { calls.push(1); },
+    });
+    sw.scheduleVault(V);
+    await sleep(120);
+    assert.deepEqual(calls, []);
+    sw.stop();
+  });
+
+  test('warmup reject → sweep 本身照常完成，fts 不受牵连', async () => {
+    fs.writeFileSync(path.join(vaultDir, 'a.md'), '内容标记VEC3', 'utf-8');
+    insertVecRow();
+    const sw = new VaultIndexSweeper(db, {
+      debounceMs: 20,
+      vecWarmup: async () => { throw new Error('embedder exploded'); },
+    });
+    await sw.sweepVaultNow(V); // resolve 即通过（未处理 rejection 会炸测试进程）
+    assert.equal(hit('内容标记VEC3'), true);
+    sw.stop();
+  });
+
+  test('stop() 后不再触发 warmup', async () => {
+    insertVecRow();
+    const calls: unknown[] = [];
+    const sw = new VaultIndexSweeper(db, {
+      debounceMs: 20,
+      vecWarmup: async () => { calls.push(1); },
+    });
+    sw.scheduleVault(V);
+    sw.stop();
+    await sleep(80);
+    assert.deepEqual(calls, []);
+  });
+});
