@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { VaultWatcher, VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './core/vault-watcher.js';
 import { VaultIndexSweeper, wireVaultSweeper } from './core/vault-search.js';
+import { ensureVecIndexed, getSharedEmbedder } from './core/vault-vec.js';
 import { GraphCache } from './core/graph-cache.js';
 import { TreeCache } from './core/tree-cache.js';
 
@@ -8,7 +9,12 @@ export function createKnowledgeServices(db: Database.Database) {
   const vaultWatcher = new VaultWatcher(db);
   // 检索 P0 层1：vault 文件索引新鲜度巡检。tree-changed（agent/外部落盘）防抖增量
   // 重建；启动时对已挂载 vault 各排一次，补齐停机期间的外部改动。
-  const vaultIndexSweeper = new VaultIndexSweeper(db);
+  // 切片②：对「已语义化」的库随 sweep 保鲜重嵌（fire-and-forget，见 sweeper 注释）；
+  // MOLIO_VEC_DISABLED=1 整体关闸（逃生门，见 server.ts 同名闸）。
+  const vaultIndexSweeper = new VaultIndexSweeper(db, process.env.MOLIO_VEC_DISABLED === '1' ? {} : {
+    vecWarmup: (vaultId, vaultPath, shouldStop) =>
+      ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), { shouldStop }),
+  });
   // 两路事件（tree-changed ＋ 监听重臂）都排防抖 sweep，接线收敛进 wireVaultSweeper 以便单测。
   wireVaultSweeper(vaultWatcher, vaultIndexSweeper);
   vaultIndexSweeper.scheduleAll();

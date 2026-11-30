@@ -30,6 +30,7 @@ import { FeishuService } from './core/feishu/service.js';
 import { ConversationService } from './core/conversations/service.js';
 import { listExternalRoots } from './core/db.js';
 import { createKnowledgeServices } from './knowledge-services.js';
+import { createVecSide, getSharedEmbedder } from './core/vault-vec.js';
 import { disposeVaultWorkers } from './core/vault-worker.js';
 import { createPreloadManager } from './core/preload-manager.js';
 import { preloadRoutes } from './routes/preload.js';
@@ -124,7 +125,11 @@ app.route(
       void graphWarmer(vault, listExternalRoots(db, vault.id).map((r) => ({ label: r.label, target: r.target })));
     }, 1500);
     graphWarmTimer.unref?.();
-  }),
+  }, process.env.MOLIO_VEC_DISABLED === '1'
+    // 切片② 逃生门：本机缓存过真模型时，融合排序会改变 kb-search 等字面排序断言
+    // 的观感——设 1 即全链路回到纯字面（响应无 source 字段，行为与合并前逐字节一致）。
+    ? undefined
+    : (vaultId, vaultPath) => createVecSide(db, vaultId, vaultPath, getSharedEmbedder())),
 );
 app.route('/api/publish', publishRoutes());
 app.route('/api/proxy', proxyRoutes());
