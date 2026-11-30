@@ -238,6 +238,12 @@ export interface SearchResult {
   filePath: string;   // vault 相对路径
   fileName: string;   // basename
   snippet: string;    // 关键词前后各 30 字符
+  /**
+   * 命中来源（检索三期切片②）：fts=字面榜、vec=纯语义、hybrid=双榜同 hit。
+   * 仅在 daemon 注入向量侧（opts.vec）时出现——未注入/模型不可用的响应保持
+   * legacy 形状（无此字段）。UI 暂不消费，供续篇归因与后续来源标签用。
+   */
+  source?: 'fts' | 'vec' | 'hybrid';
 }
 
 export interface SearchResponse {

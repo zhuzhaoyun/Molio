@@ -13,6 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SearchResult } from '@molio/contracts';
+// 类型-only：vault-search 对 vault-vec 保持零运行时依赖（真实现由组合根注入，
+// 见 VecSide），只有形状引用，避免 vault-search ↔ vault-vec 循环。
+import type { VecSearchResult } from './vault-vec.js';
 import { getActiveVaultId, getVault, listExternalRoots, type SqliteDb } from './db.js';
 import { resolveEntry, TEXT_EXTS, assertWithinVault } from './knowledge.js';
 import { isWithinRoot, safeRealpath } from './external-roots.js';
@@ -454,6 +457,42 @@ function sanitizeFtsQuery(query: string): { phrase: string; trimmed: string } {
   return { phrase: `"${trimmed.replace(/"/g, '""')}"`, trimmed };
 }
 
+/** 融合深窗（双侧同宽）：对齐 E2 的 Recall@50 观测口径——双榜同 hit 上浮要靠
+ *  足够深的 fts 窗才救得回「target 在 fts #20-#50 ＋ vec 前列」的页（E2 的
+ *  防卫限度案例）。注入向量侧时 fts 抓取上限从 limit+1 提到它。 */
+export const DEEP_N = 50;
+
+/**
+ * 向量侧注入口（检索三期切片②）：searchVaultFiles 对向量层只认这个形状——
+ * 真实现 createVecSide 在 vault-vec.ts，由路由层（组合根）注入。这样本文件
+ * 对向量实现（embedder/模型/建库策略）零依赖，测试注纯对象即可。
+ * `available:false` ＝ 模型不可用/未下载/建库中：调用方退纯字面，永不外抛。
+ */
+export interface VecSide {
+  search(query: string, limit: number): Promise<VecSearchResult>;
+}
+
+/** vec-only 命中活性检查：路径不出库 ＋ 文件还在盘上（vecSearch 全表扫描不做
+ *  校验，死链不许漏进结果）。 */
+function vecAlive(vaultPath: string, rel: string): boolean {
+  const vaultRoot = path.resolve(vaultPath);
+  const resolved = path.resolve(path.join(vaultPath, rel));
+  if (resolved !== vaultRoot && !resolved.startsWith(vaultRoot + path.sep)) return false;
+  try {
+    return fs.statSync(resolved).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** vec-only 命中的 snippet：fts 表的 content（层 1 影子索引，可索引文件必有）
+ *  取头 60 字——没有关键词可高亮，给「这页讲什么」的头提示。 */
+function ftsHeadSnippet(db: SqliteDb, vaultId: string, rel: string): string {
+  const row = db.prepare('SELECT substr(content, 1, 60) AS head FROM vault_files_fts WHERE vault_id = ? AND file_path = ?')
+    .get(vaultId, rel) as { head?: string } | undefined;
+  return (row?.head ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * vault 全文搜索（替代 knowledge.ts 的 walk+includes searchFiles）。
  * - 首搜建库：影子表为空 = 该 vault 从未索引，reindexVault（成本 ≈ 旧实现
@@ -463,10 +502,16 @@ function sanitizeFtsQuery(query: string): { phrase: string; trimmed: string } {
  * - <3 字符：trigram 无法成串，对 fts 表 content LIKE 回退（无 bm25，路径稳定序）。
  * - 惰性校验：逐命中 stat——ENOENT 出索引并剔除；mtime/size 变了重索引该文件且
  *   整榜重查一轮（只重试一次，防循环）。
+ * - 向量融合（检索三期切片②，拍板①②）：opts.vec 注入时——≥3 字走加权 RRF
+ *   （rrfMerge，k=60，w_fts=2:w_vec=1，fts 抓取上限提到 DEEP_N）；<3 字走纯向量
+ *   路（拍板①：LIKE 只作降级兜底，向量可用时 2 字查询不再全表扫描）；向量侧
+ *   available:false 或抛错一律退纯字面（结果统一标 source:'fts'）——层 2 永远
+ *   不能让层 1 变慢或变坏。不注入 opts.vec ＝ 今天行为逐字节不变（无 source）。
  */
 export async function searchVaultFiles(
   db: SqliteDb, vaultId: string, vaultPath: string, query: string, limit = 20,
-): Promise<{ results: SearchResult[]; truncated: boolean }> {
+  opts: { vec?: VecSide } = {},
+): Promise<{ results: Array<SearchResult & { source?: 'fts' | 'vec' | 'hybrid' }>; truncated: boolean }> {
   const { phrase, trimmed } = sanitizeFtsQuery(query);
   if (!trimmed) return { results: [], truncated: false };
 
@@ -487,6 +532,10 @@ export async function searchVaultFiles(
     }
   }
 
+  // 抓取上限：注入向量侧时提到深窗 DEEP_N（双榜同 hit 上浮需要深的 fts 窗）；
+  // 未注入维持 limit+1（truncated 判定的原始口径，行为不变）。两者都 ≥ limit+1，
+  // matched>limit 的截断语义在两种口径下都成立。
+  const fetchN = opts.vec ? DEEP_N : limit + 1;
   const runQuery = (): Array<{ file_path: string; snip: string }> => {
     if (trimmed.length < 3) {
       // snippet 取匹配处 ±30（与旧 searchFiles 一致）——SearchPanel 靠 snippet 内
@@ -498,13 +547,13 @@ export async function searchVaultFiles(
          FROM vault_files_fts
          WHERE vault_id = ? AND content LIKE ? ESCAPE '\\'
          ORDER BY file_path LIMIT ?`,
-      ).all(trimmed, trimmed, vaultId, like, limit + 1) as Array<{ file_path: string; snip: string }>;
+      ).all(trimmed, trimmed, vaultId, like, fetchN) as Array<{ file_path: string; snip: string }>;
     }
     return db.prepare(
       `SELECT file_path, snippet(vault_files_fts, 0, '', '', '…', 24) AS snip
        FROM vault_files_fts WHERE vault_files_fts MATCH ? AND vault_id = ?
        ORDER BY bm25(vault_files_fts) LIMIT ?`,
-    ).all(phrase, vaultId, limit + 1) as Array<{ file_path: string; snip: string }>;
+    ).all(phrase, vaultId, fetchN) as Array<{ file_path: string; snip: string }>;
   };
 
   let rows = runQuery();
@@ -546,12 +595,61 @@ export async function searchVaultFiles(
     matched = rows.length;
   }
 
-  const results = rows.slice(0, limit).map((r) => ({
+  const toResult = (r: { file_path: string; snip: string }, source?: 'fts') => ({
     filePath: r.file_path,
     fileName: r.file_path.split('/').pop() ?? r.file_path,
     snippet: r.snip.replace(/\s+/g, ' ').trim(),
-  }));
-  return { results, truncated: matched > limit };
+    ...(source ? { source } : {}),
+  });
+
+  // 未注入向量侧：今天的行为逐字节不变（无 source 字段）。
+  if (!opts.vec) {
+    return { results: rows.slice(0, limit).map((r) => toResult(r)), truncated: matched > limit };
+  }
+
+  // 层 2 注入：任何向量侧异常 ≈ 不可用（红线：层 2 永不拖垮层 1，这条路径不外抛）。
+  let vecRes: VecSearchResult;
+  try {
+    vecRes = await opts.vec.search(trimmed, DEEP_N);
+  } catch {
+    vecRes = { available: false, results: [] };
+  }
+
+  if (!vecRes.available) {
+    return { results: rows.slice(0, limit).map((r) => toResult(r, 'fts')), truncated: matched > limit };
+  }
+
+  if (trimmed.length < 3) {
+    // 拍板①：2 字查询（整条 <3 LIKE 路径）走向量路，LIKE 只作降级兜底——向量
+    // 可用时不再全表扫描（s50k 档 117ms 丑数从主路径消失）；2 字专名的字面
+    // 损失是拍板时明接受的取舍。
+    const results = vecRes.results
+      .filter((v) => vecAlive(vaultPath, v.filePath))
+      .slice(0, limit)
+      .map((v) => ({
+        filePath: v.filePath,
+        fileName: v.filePath.split('/').pop() ?? v.filePath,
+        snippet: ftsHeadSnippet(db, vaultId, v.filePath),
+        source: 'vec' as const,
+      }));
+    return { results, truncated: vecRes.results.length > limit };
+  }
+
+  // ≥3 字：加权 RRF 融合（拍板②）。fts rows 已过惰性校验（外部删除已剔除）；
+  // vec-only 行在此逐条活性检查（死链剔除）＋补头snippet。
+  const merged = rrfMerge(rows, vecRes.results);
+  const results: Array<SearchResult & { source: 'fts' | 'vec' | 'hybrid' }> = [];
+  for (const r of merged) {
+    if (results.length >= limit) break;
+    if (r.source === 'vec' && !vecAlive(vaultPath, r.file_path)) continue;
+    results.push({
+      filePath: r.file_path,
+      fileName: r.file_path.split('/').pop() ?? r.file_path,
+      snippet: (r.snip ?? ftsHeadSnippet(db, vaultId, r.file_path)).replace(/\s+/g, ' ').trim(),
+      source: r.source,
+    });
+  }
+  return { results, truncated: matched > limit || vecRes.results.length >= DEEP_N };
 }
 
 /**

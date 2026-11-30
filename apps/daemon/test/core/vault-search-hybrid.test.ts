@@ -1,12 +1,18 @@
 /**
- * 检索三期切片②：加权 RRF 融合（k=60，w_fts=2 : w_vec=1）纯函数单测。
+ * 检索三期切片②：加权 RRF 融合（k=60，w_fts=2 : w_vec=1）。
+ * 纯函数不碰 db/文件系统；searchVaultFiles 集成测试注入 fake VecSide
+ * （纯对象，不需要 embedder）—— seam 即接口本身。
  * 拍板依据：E2 L@5=60%/L@50=100%（目标页被「顺带提到」压出前五，需双榜同 hit
  * 上浮对冲）＋字面保底的数学界（FTS 前 61 名严格不被纯语义挤出）。
- * 纯函数不碰 db/文件系统——融合语义与 IO 解耦，IO 语义在 Task 2 的集成测试。
  */
-import { test, describe } from 'node:test';
+import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { rrfMerge } from '../../src/core/vault-search.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openDatabase } from '../../src/core/db.js';
+import { rrfMerge, searchVaultFiles, DEEP_N, type VecSide } from '../../src/core/vault-search.js';
+import type { VecSearchResult } from '../../src/core/vault-vec.js';
 
 type FtsRow = { file_path: string; snip: string };
 type VecRow = { filePath: string };
@@ -52,5 +58,133 @@ describe('rrfMerge（k=60，w_fts=2 : w_vec=1）', () => {
     const heroIdx = merged.findIndex((r) => r.file_path === 'f61.md');
     const vIdx = merged.findIndex((r) => r.file_path === 'v.md');
     assert.ok(heroIdx < vIdx, `同分时 fts i=61 (idx ${heroIdx}) 必须在 vec#0 (idx ${vIdx}) 之前`);
+  });
+});
+
+// ─── searchVaultFiles 集成（fake VecSide 注入）───
+
+let vaultDir: string;
+let db: ReturnType<typeof openDatabase>;
+const V = 'vault-h';
+
+beforeEach(() => {
+  vaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-hy-'));
+  db = openDatabase(fs.mkdtempSync(path.join(os.tmpdir(), 'molio-hy-db-')));
+  db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES (?, 'h', ?, ?)").run(V, vaultDir, Date.now());
+});
+function write(rel: string, content: string): void {
+  const abs = path.join(vaultDir, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf-8');
+}
+/** fake VecSide：确定性返回，不碰 embedder。score 与 VecSearchResult 形状对齐
+ * （融合只按名次计分，score 不参与）。 */
+function fakeVec(results: Array<{ filePath: string; score?: number }>, available = true, boom = false): VecSide {
+  return {
+    async search(_q: string, _n: number): Promise<VecSearchResult> {
+      if (boom) throw new Error('onnx exploded');
+      return { available, results: results.map((r) => ({ filePath: r.filePath, score: r.score ?? 0 })) };
+    },
+  };
+}
+
+describe('searchVaultFiles × VecSide 融合', () => {
+  test('≥3 字融合：双榜 hit 上浮第一、vec-only 注入、source 三值正确', async () => {
+    for (let i = 0; i < 10; i++) write(`d${i}.md`, `防卫限度案例第${i}篇`);
+    write('sem1.md', '语义头部：向量才有的邻居页，不含查询短语');
+    const base = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20);
+    assert.equal(base.results.length, 10);
+    const second = base.results[1]!.filePath;
+
+    const merged = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, {
+      vec: fakeVec([{ filePath: 'sem1.md' }, { filePath: second }]),
+    });
+    // second：fts i=1 (2/62) ＋ vec j=1 (1/62) = 3/62 ≈ 0.0484 > fts#1 的 2/61 ≈ 0.0328 → 第一
+    assert.equal(merged.results[0]!.filePath, second);
+    assert.equal(merged.results[0]!.source, 'hybrid');
+    const sem = merged.results.find((r) => r.filePath === 'sem1.md');
+    assert.ok(sem, 'vec-only 条目必须进结果');
+    assert.equal(sem!.source, 'vec');
+    assert.ok(merged.results.every((r) => ['fts', 'vec', 'hybrid'].includes(r.source!)));
+  });
+
+  test('降级：available:false → 与无 vec 逐字段同序，仅统一标 fts', async () => {
+    write('a.md', '防卫限度甲');
+    write('b.md', '防卫限度乙');
+    const base = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20);
+    const degraded = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, { vec: fakeVec([], false) });
+    assert.deepEqual(degraded.results.map((r) => r.filePath), base.results.map((r) => r.filePath));
+    assert.deepEqual(degraded.results.map((r) => r.snippet), base.results.map((r) => r.snippet));
+    assert.equal(degraded.truncated, base.truncated);
+    assert.ok(degraded.results.every((r) => r.source === 'fts'));
+  });
+
+  test('2 字查询 vec 可用 → 纯向量结果，LIKE 路径不执行', async () => {
+    write('a.md', '盗刷案例笔记'); // LIKE 会按 file_path 序返回它
+    write('zz.md', '语义上讲盗刷的页面，无字面命中');
+    const vecOnly = await searchVaultFiles(db, V, vaultDir, '盗刷', 20, {
+      vec: fakeVec([{ filePath: 'zz.md' }]),
+    });
+    assert.deepEqual(vecOnly.results.map((r) => r.filePath), ['zz.md']);
+    assert.equal(vecOnly.results[0]!.source, 'vec');
+  });
+
+  test('2 字查询 vec 不可用 → LIKE 兜底原样（今天行为）', async () => {
+    write('a.md', '盗刷案例笔记，盗刷在开头三十字内可高亮');
+    const like = await searchVaultFiles(db, V, vaultDir, '盗刷', 20, { vec: fakeVec([], false) });
+    assert.equal(like.results[0]!.filePath, 'a.md');
+    assert.equal(like.results[0]!.source, 'fts');
+    assert.ok(like.results[0]!.snippet.includes('盗刷'), 'LIKE ±30 snippet 语义保持');
+  });
+
+  test('vec-only 指向已删文件 → 存在性校验剔除，不留死链', async () => {
+    write('alive.md', '防卫限度正文');
+    write('ghost.md', '即将被删');
+    const base = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20);
+    fs.rmSync(path.join(vaultDir, 'ghost.md'));
+    const merged = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, {
+      vec: fakeVec([{ filePath: 'ghost.md' }]),
+    });
+    assert.ok(!merged.results.some((r) => r.filePath === 'ghost.md'), '死链必须被剔除');
+    assert.ok(merged.results.some((r) => r.filePath === 'alive.md'));
+    assert.equal(merged.results.length, base.results.length);
+  });
+
+  test('vec-only 的 snippet 从 fts content 头 60 字补出', async () => {
+    write('alive.md', '防卫限度正文');
+    write('sem1.md', '向量检索语义头部，开头六十字之内应该出现这段文字，供断言比对用');
+    await searchVaultFiles(db, V, vaultDir, '防卫限度', 20);
+    const merged = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, {
+      vec: fakeVec([{ filePath: 'sem1.md' }]),
+    });
+    const sem = merged.results.find((r) => r.filePath === 'sem1.md');
+    assert.ok(sem!.snippet.startsWith('向量检索语义头部'), `实际 snippet: ${sem!.snippet}`);
+  });
+
+  test('truncated：fts 原始命中超 limit，或 vec 榜打满 DEEP_N，都报 true', async () => {
+    for (let i = 0; i < 10; i++) write(`t${i}.md`, `防卫限度第${i}篇`);
+    const a = await searchVaultFiles(db, V, vaultDir, '防卫限度', 5, { vec: fakeVec([], false) });
+    assert.equal(a.truncated, true); // matched 10 > limit 5
+    assert.equal(DEEP_N, 50);
+
+    write('solo.md', '孤篇防卫限度');
+    const b = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, {
+      vec: fakeVec(Array.from({ length: DEEP_N }, (_, i) => ({ filePath: `v${i}.md` }))),
+    });
+    assert.equal(b.truncated, true); // vec 榜 50 条 = 打满深窗
+  });
+
+  test('不传 opts.vec → 无 source 字段（向后兼容逐字节钉）', async () => {
+    write('a.md', '防卫限度正文');
+    const base = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20);
+    assert.equal(base.results.length, 1);
+    assert.ok(!('source' in base.results[0]!), 'legacy 形状不得带 source');
+  });
+
+  test('vec side 抛错 → 不外抛，退纯字面', async () => {
+    write('a.md', '防卫限度正文');
+    const res = await searchVaultFiles(db, V, vaultDir, '防卫限度', 20, { vec: fakeVec([], true, true) });
+    assert.equal(res.results[0]!.filePath, 'a.md');
+    assert.equal(res.results[0]!.source, 'fts');
   });
 });
