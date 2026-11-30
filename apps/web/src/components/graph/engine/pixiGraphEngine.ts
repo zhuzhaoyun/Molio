@@ -50,6 +50,7 @@ import { planSeedRefine } from '../seedPolicy';
 import {
   trunkBlobRadius,
   trunkEdgeWidth,
+  trunkEdgeAlpha,
   trunkClusterColor,
   layoutChildClusters,
   budgetChildLabels,
@@ -1601,12 +1602,13 @@ export class PixiGraphEngine {
     };
   }
 
-  /** 边渲染数据工厂：trunk 聚合边/spoke 宽 ∝ log2(weight)，全量边恒 1×edgeWidth。 */
+  /** 边渲染数据工厂：trunk 聚合边/spoke 宽 ∝ log2(weight) + 透明度按 weight 分级
+   *  （验收反馈：40+ 簇形态下弱边全实线画 → 凌乱遮挡），全量边恒 1×edgeWidth。 */
   private makeLinkRenderData(l: SimLink): LinkRenderData {
     return {
       simulationData: l,
       color: this.theme.edge,
-      alpha: 1,
+      alpha: l.trunkWeight !== undefined ? trunkEdgeAlpha(l.trunkWeight) : 1,
       active: false,
       widthMult: l.trunkWeight !== undefined ? trunkEdgeWidth(l.trunkWeight) : 1,
     };

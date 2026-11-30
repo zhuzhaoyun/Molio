@@ -15,6 +15,8 @@ import {
   flattenSearchableClusters,
   topIdOf,
   planChildCorrections,
+  filterTrunkLinks,
+  trunkEdgeAlpha,
   type TrunkCluster,
 } from './trunkScene.ts';
 import { NODE_TYPE_COLORS } from './types.ts';
@@ -81,9 +83,9 @@ describe('buildTrunkScene', () => {
     assert.deepEqual(s.clusters.map((c) => c.id), ['c1', 'c2']);
     assert.deepEqual(s.clusters[0]!.memberIds, ['topic-a/a1.md', 'topic-a/a2.md']);
     assert.deepEqual(s.links, [
-      { source: 'c1', target: '总目录.md', weight: 2 },
       { source: 'c2', target: 'c1', weight: 3 },
-    ], '聚合边原样透传（端点序由 daemon 规范化）');
+      { source: 'c1', target: '总目录.md', weight: 2 },
+    ], '聚合边过 LOD 后透传（filterTrunkLinks 按 weight 降序；端点序由 daemon 规范化）');
     assert.equal(s.crumbCount, 5);
     assert.equal(s.quality, 'ok');
   });
@@ -317,24 +319,60 @@ describe('嵌套子域（layoutChildClusters / budgetChildLabels / children 透�
     assert.deepEqual([...empty.entries()], [...layoutChildClusters(children, parentR).entries()]);
   });
 
-  it('⑭ 搜索拍平：子域以「父·子」标签进候选；无子域=仅顶层', () => {
+  it('⑭ 搜索拍平：子域主标签=子域名（简洁），跨父簇重名才带「父·子」消歧', () => {
     const clusters: TrunkCluster[] = [
       { id: 'c1', label: '工厂', size: 100, memberIds: [], children: [
         { id: 'c1.1', label: 'V1.6', size: 60, memberIds: [] },
-        { id: 'c1.2', label: 'V1.5', size: 40, memberIds: [] },
+        { id: 'c1.2', label: 'wiki', size: 40, memberIds: [] },
       ] },
-      { id: 'c2', label: '培训', size: 30, memberIds: [] },
+      { id: 'c2', label: '培训', size: 30, memberIds: [], children: [
+        { id: 'c2.1', label: 'wiki', size: 20, memberIds: [] },
+      ] },
     ];
     const flat = flattenSearchableClusters(clusters);
     assert.deepEqual(
-      flat.map((x) => [x.id, x.label, x.size]),
+      flat.map((x) => [x.id, x.label]),
       [
-        ['c1', '工厂', 100],
-        ['c1.1', '工厂·V1.6', 60],
-        ['c1.2', '工厂·V1.5', 40],
-        ['c2', '培训', 30],
+        ['c1', '工厂'],
+        ['c1.1', 'V1.6'], // 无重名 → 纯子域名
+        ['c1.2', '工厂·wiki'], // 跨父簇重名 → 带父缀消歧
+        ['c2', '培训'],
+        ['c2.1', '培训·wiki'],
       ],
     );
+  });
+
+  it('⑯ 聚合边 LOD：w<minWeight 滤除、每簇 top-N 封顶、确定性', () => {
+    const mk = (s: string, t: string, w: number) => ({ source: s, target: t, weight: w });
+    const links = [
+      mk('c1', 'c2', 10),
+      mk('c1', 'c3', 1), // 弱边滤除
+      mk('c1', 'c4', 8),
+      mk('c1', 'c5', 7),
+      mk('c1', 'c6', 6),
+      mk('c1', 'c7', 5),
+      mk('c1', 'c8', 4),
+      mk('c1', 'c9', 3),
+      mk('c2', 'c4', 9),
+      mk('hub.md', 'c1', 100),
+    ];
+    const out = filterTrunkLinks(links, { minWeight: 2, perClusterTop: 3 });
+    // w=1 滤除；按权降序贪心：hub(100)、c1-c2(10)、c2-c4(9)、c1-c4(8)；
+    // c1 度到 3 后 c1-c5(7) 起全让位
+    assert.deepEqual(
+      out.map((l) => `${l.source}-${l.target}:${l.weight}`),
+      ['hub.md-c1:100', 'c1-c2:10', 'c2-c4:9', 'c1-c4:8'],
+    );
+    assert.equal(out.filter((l) => l.source === 'c1' || l.target === 'c1').length, 3, 'c1 封顶 3 根');
+    assert.equal(filterTrunkLinks(links, { minWeight: 2, perClusterTop: 0 }).length, 9, '不限时仅滤弱边');
+    assert.deepEqual(filterTrunkLinks(links), filterTrunkLinks(links), '确定性');
+  });
+
+  it('⑯b 边透明度分级：强边 0.7 / 中 0.45 / 弱 0.22', () => {
+    assert.equal(trunkEdgeAlpha(264), 0.7);
+    assert.equal(trunkEdgeAlpha(50), 0.7);
+    assert.equal(trunkEdgeAlpha(10), 0.45);
+    assert.equal(trunkEdgeAlpha(9), 0.22);
   });
 
   it('⑮ topIdOf 归一 + 校正决策：展开在场 → null（不得撕扯展开动画，终审 #6）', () => {

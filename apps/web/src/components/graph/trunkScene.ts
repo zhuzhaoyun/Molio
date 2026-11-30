@@ -85,7 +85,7 @@ export function buildTrunkScene(graph: GraphData): TrunkScene | null {
       if (Array.isArray(x.children)) base.children = x.children.map(toTrunkCluster);
       return base;
     }),
-    links: c.links.map((l) => ({ source: l.source, target: l.target, weight: l.weight })),
+    links: filterTrunkLinks(c.links.map((l) => ({ source: l.source, target: l.target, weight: l.weight }))),
     crumbCount: c.crumbCount,
     quality: c.quality,
   };
@@ -327,16 +327,81 @@ export function planChildCorrections(
   return plans.length > 0 ? plans : null;
 }
 
-/** 搜索候选拍平（换核设计 §五·搜索联动）：顶层 + 子域（标签「父·子」，id 为嵌套 id） */
+/** 搜索候选拍平（换核设计 §五·搜索联动 + 验收反馈：命名简洁）：顶层 + 子域。
+ * 子域主标签 = 子域名（不带父前缀）；**跨父簇重名**才带「父·子」消歧（同簇命名 ·size 消歧哲学）。 */
 export function flattenSearchableClusters(
   clusters: readonly TrunkCluster[],
 ): Array<{ id: string; label: string; size: number }> {
+  const raw: Array<{ id: string; label: string; base: string; parent: string; size: number }> = [];
+  for (const c of clusters) {
+    for (const ch of c.children ?? []) {
+      raw.push({ id: ch.id, label: ch.label, base: ch.label, parent: c.label, size: ch.size });
+    }
+  }
+  const nameCounts = new Map<string, number>();
+  for (const r of raw) nameCounts.set(r.base, (nameCounts.get(r.base) ?? 0) + 1);
   const out: Array<{ id: string; label: string; size: number }> = [];
+  let ci = 0;
   for (const c of clusters) {
     out.push({ id: c.id, label: c.label, size: c.size });
-    for (const ch of c.children ?? []) out.push({ id: ch.id, label: `${c.label}·${ch.label}`, size: ch.size });
+    for (const ch of c.children ?? []) {
+      const r = raw[ci++]!;
+      out.push({
+        id: r.id,
+        label: (nameCounts.get(r.base) ?? 0) > 1 ? `${r.parent}·${r.base}` : r.base,
+        size: r.size,
+      });
+    }
   }
   return out;
+}
+
+// ─── 聚合边 LOD（验收反馈：40+ 簇形态下 883 条全画 → 凌乱遮挡）───
+
+export interface TrunkLinkFilterOptions {
+  /** 低于此 weight 的聚合边不画（单条边的弱关系在全量视图看） */
+  minWeight?: number;
+  /** 每簇最多保留的第 N 强聚合边（两端任一端计入即保留；0 = 不限） */
+  perClusterTop?: number;
+}
+
+/**
+ * 聚合边过滤（确定性）：w < minWeight 滤除 → 按 weight 降序（同 weight 按端点字典序
+ * 稳定排序）贪心保留，每簇参与边数 ≤ perClusterTop。T1 时代 38 簇边少全画无碍；
+ * 换核后 40+ 中小簇互联边数暴涨（真库实测 883 条），trunk 概览只保留结构性的强边。
+ */
+export function filterTrunkLinks(
+  links: readonly TrunkLink[],
+  opts: TrunkLinkFilterOptions = {},
+): TrunkLink[] {
+  const minWeight = opts.minWeight ?? 2;
+  const perClusterTop = opts.perClusterTop ?? 6;
+  if (perClusterTop <= 0) return links.filter((l) => l.weight >= minWeight);
+  const sorted = [...links]
+    .filter((l) => l.weight >= minWeight)
+    .sort(
+      (a, b) =>
+        b.weight - a.weight ||
+        (a.source < b.source ? -1 : a.source > b.source ? 1 : a.target < b.target ? -1 : 1),
+    );
+  const degree = new Map<string, number>();
+  const kept: TrunkLink[] = [];
+  for (const l of sorted) {
+    const ds = degree.get(l.source) ?? 0;
+    const dt = degree.get(l.target) ?? 0;
+    if (ds >= perClusterTop || dt >= perClusterTop) continue; // 任一端满即拒：硬封顶
+    degree.set(l.source, ds + 1);
+    degree.set(l.target, dt + 1);
+    kept.push(l);
+  }
+  return kept;
+}
+
+/** 聚合边透明度 ∝ weight 分级（配合过滤：留下的边也分强弱，弱边近隐不抢视觉） */
+export function trunkEdgeAlpha(weight: number): number {
+  if (weight >= 50) return 0.7;
+  if (weight >= 10) return 0.45;
+  return 0.22;
 }
 
 export type TrunkViewReason = 'ok' | 'off' | 'no-communities' | 'filters';
