@@ -19,7 +19,19 @@ export interface Vault {
   path: string; // Local filesystem absolute path
   description?: string;
   fileCount?: number; // Omitted by metadata-only vault listings.
+  /**
+   * true = 磁盘上该路径已不存在（或不是目录）。daemon 在读取 vault 列表 /
+   * active-vault 时计算——文件夹被用户移动、改名、删除后，注册记录仍在，
+   * UI 据此给出「重新定位」引导而不是呈现一个静默的空库。
+   */
+  pathMissing?: boolean;
   createdAt: number;
+}
+
+/** PATCH /api/knowledge/vaults/:id — 迁移 vault 到新路径（文件夹被移动后重新定位）。 */
+export interface RelocateVaultRequest {
+  /** 新的本地绝对路径；必须已存在且是目录。 */
+  path: string;
 }
 
 export interface TreeNode {

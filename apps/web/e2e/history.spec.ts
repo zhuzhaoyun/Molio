@@ -644,9 +644,10 @@ test.describe('History', () => {
       // 先加载 KB 页并选中 test.md（openTab 持久化文件标签，SPA 往返后可恢复）。
       await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
       await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-      // 等文件导航异步完成（树加载 → resolveFilePath → openTab）——kb-btn-ask 出现即文件已选中、
-      // 标签已持久化，再离开才能保证回来时恢复。
-      await expect(page.locator('[data-testid="kb-btn-ask"]')).toBeVisible({ timeout: 10_000 });
+      // 等文件导航异步完成（树加载 → resolveFilePath → openTab）——kb-btn-edit（文档级
+      // 编辑键，仅 selectedFile 就绪才渲染）出现即文件已选中、标签已持久化，再离开
+      // 才能保证回来时恢复。问答入口已统一收进 Tab 栏（恒可见），不再表达这层语义。
+      await expect(page.locator('[data-testid="kb-btn-edit"]')).toBeVisible({ timeout: 10_000 });
 
       // 主页加载该会话（经历史页打开 → 跳回主页显示其消息）。
       await gotoChatSpa(page);
@@ -660,7 +661,7 @@ test.describe('History', () => {
 
       // 回 KB 页 → 文件标签恢复 → 💬问答 打开会话面板。
       await clickNav(page, 'knowledge');
-      await page.locator('[data-testid="kb-btn-ask"]').click();
+      await page.locator('[data-testid="kb-btn-ask-tab"]').click();
       const panel = page.locator('[data-testid="kb-chat-panel"]');
       await expect(panel).toBeVisible({ timeout: 5_000 });
 

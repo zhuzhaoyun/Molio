@@ -113,7 +113,8 @@ async function openTwoLongTabs(page: Page, vault: TempVault) {
   await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
   await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 10_000 });
 
-  await page.locator('[data-testid="kb-btn-ask"]').click();
+  await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+  await page.locator('[data-testid="kb-btn-ask-tab"]').click();
   await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
 
   // 历史下拉把会话甲装进标签1

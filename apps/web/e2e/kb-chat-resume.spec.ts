@@ -67,7 +67,8 @@ test.describe('KB chat resume', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 发送 → 等 run 进入 running（5 帧 × 100ms，mid-stream 时切走）
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('请生成一篇长文');
     await page.locator('[data-testid="composer-send"]').click();
@@ -83,7 +84,8 @@ test.describe('KB chat resume', () => {
 
     // 标签从 localStorage 恢复；重挂载后从 DB 加载（只有 user 消息）→ maybeResume 定位
     // 活跃 run → 重新订阅回放全部事件 → 完整回复重建（此时面板是 is-hidden 态，先重开）
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(activeMessages(page)).toContainText('how can I help you?', { timeout: 10_000 });
     // 回放结束后 run 被正确接管，running 指示消失（不是永久卡住）
     await expect(page.locator('[data-testid="kb-chat-session-running"]')).toHaveCount(0, { timeout: 5_000 });
@@ -96,7 +98,8 @@ test.describe('KB chat resume', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 发送 → 等 run 进入 running
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('请生成一篇长文');
     await page.locator('[data-testid="composer-send"]').click();

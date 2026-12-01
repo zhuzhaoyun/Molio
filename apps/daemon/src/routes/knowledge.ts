@@ -7,7 +7,7 @@ import { stream } from 'hono/streaming';
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, TreeNode } from '@molio/contracts';
+import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, RelocateVaultRequest, TreeNode } from '@molio/contracts';
 import { MAX_IMPORT_FILE_SIZE, MAX_IMPORT_BATCH_SIZE } from '@molio/contracts';
 import {
   listVaults,
@@ -18,6 +18,7 @@ import {
   addKbHistory,
   getActiveVaultId,
   setActiveVaultId,
+  updateVaultPath,
   listExternalRoots,
   addExternalRoot,
   removeExternalRoot,
@@ -47,6 +48,8 @@ import {
   ensureVaultDir,
   importFiles,
   isInsideProtected,
+  vaultPathMissing,
+  vaultPathMissingMessage,
   listPublishableTopDirs,
   assertWriteWithinVault,
   type ImportResult,
@@ -68,6 +71,16 @@ const treeErrorWarn = new ThrottledWarn();
 
 /** Characters a mount label may not contain (Windows-illegal + path separators). */
 const ILLEGAL_LABEL = /[\\/:*?"<>|]/;
+
+/**
+ * 知识库文件夹已不在磁盘上（被移动/删除）。读路径统一走这里给结构化错误——
+ * 让 UI 引导「重新定位」，而不是吞成静默空树（2026-12 排查：scanTree 的
+ * readdir catch 会把 ENOENT 呈现为「空库」，写路径更会在旧路径 mkdir 重建）。
+ * tree 请求 404；写请求 409（库记录在、磁盘实体不在的状态冲突）。
+ */
+const vaultMissingError = (vaultPath: string) => ({
+  error: { code: 'VAULT_PATH_MISSING', message: vaultPathMissingMessage(vaultPath) },
+});
 
 export function knowledgeRoutes(
   db: Database.Database,
@@ -115,11 +128,17 @@ export function knowledgeRoutes(
     const rows = listVaults(db);
     c.header('Vary', 'Prefer');
     if (c.req.header('Prefer') === 'return=minimal') {
-      return c.json({ vaults: rows.map(({ fileCount: _count, ...metadata }) => metadata) });
+      return c.json({
+        vaults: rows.map(({ fileCount: _count, ...metadata }) => ({
+          ...metadata,
+          pathMissing: vaultPathMissing(metadata.path),
+        })),
+      });
     }
     const vaults = rows.map((v) => ({
       ...v,
       fileCount: countFilesSafe(v.path),
+      pathMissing: vaultPathMissing(v.path),
     }));
     return c.json({ vaults });
   });
@@ -182,6 +201,45 @@ export function knowledgeRoutes(
     return c.body(null, 204);
   });
 
+  // PATCH /api/knowledge/vaults/:id { path } — relocate the vault to a new folder.
+  // 文件夹被用户移动/改名后的正规出口：只改注册路径，vault id 不变——会话关联、
+  // 入库状态（相对路径）、外部素材根注册全部保留（删库重开会全丢，见 2026-12 排查）。
+  app.patch('/vaults/:id', async (c) => {
+    const vault = getVault(db, c.req.param('id'));
+    if (!vault) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    const body = await c.req.json<RelocateVaultRequest>().catch(() => null);
+    const nextPath = typeof body?.path === 'string' ? body.path.trim() : '';
+    if (!nextPath) {
+      return c.json({ error: { code: 'BAD_REQUEST', message: 'path is required' } }, 400);
+    }
+    // 目标必须已经搬好（存在且是目录）——不代用户创建位置
+    try {
+      if (!statSync(nextPath).isDirectory()) {
+        return c.json({ error: { code: 'VAULT_PATH_NOT_FOUND', message: `目标不是文件夹：${nextPath}` } }, 400);
+      }
+    } catch {
+      return c.json({ error: { code: 'VAULT_PATH_NOT_FOUND', message: `目标文件夹不存在：${nextPath}` } }, 400);
+    }
+    const pathIssue = validateVaultPath(nextPath, listVaults(db), { excludeVaultId: vault.id });
+    if (pathIssue) {
+      return c.json({ error: { code: pathIssue.code, message: pathIssue.message } }, 400);
+    }
+    updateVaultPath(db, vault.id, nextPath);
+    // 缓存跟上：树缓存就地失效；watcher 重挂（内部先 unwatch 旧路径）——就绪前
+    // isReady=false ⇒ 树/图谱缓存按既有门控自然不吃旧路径的值。
+    treeCache.invalidate(vault.id);
+    void vaultWatcher.watch(vault.id, nextPath).catch(() => {});
+    const updated = getVault(db, vault.id)!;
+    // 技能副本当场重铺：新目录可能没有 .claude（同步工具做副本时常跳过点目录），
+    // 不能等下一次 daemon 重启才补。reconcileVault 自身 best-effort（失败只 warn，
+    // 且此刻新路径必然存在，不会触发「复活旧路径」的短路——短路只挡失效路径）。
+    reconcileVault(db, updated);
+    addKbHistory(db, vault.id, 'edit', `知识库路径迁移至 ${nextPath}`);
+    return c.json({ ...updated, pathMissing: false, fileCount: countFilesSafe(updated.path) });
+  });
+
   // ─── Active vault ───
 
   // GET /api/knowledge/active-vault — the user's currently-selected vault.
@@ -201,9 +259,16 @@ export function knowledgeRoutes(
     c.header('Vary', 'Prefer');
     if (c.req.header('Prefer') === 'return=minimal') {
       const { fileCount: _count, ...metadata } = vault;
-      return c.json({ vaultId: id, vault: metadata });
+      return c.json({ vaultId: id, vault: { ...metadata, pathMissing: vaultPathMissing(vault.path) } });
     }
-    return c.json({ vaultId: id, vault: { ...vault, fileCount: countFilesSafe(vault.path) } });
+    return c.json({
+      vaultId: id,
+      vault: {
+        ...vault,
+        fileCount: countFilesSafe(vault.path),
+        pathMissing: vaultPathMissing(vault.path),
+      },
+    });
   });
 
   // POST /api/knowledge/active-vault { id } — set the active vault.
@@ -230,6 +295,12 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+
+    // 根目录已不在磁盘（被移动/删除）：结构化 404 让 UI 引导重新定位。
+    // 不触发 onVaultTouched——失效路径上没有图可预热。
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 404);
     }
 
     try {
@@ -333,6 +404,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/files/`;
@@ -363,6 +437,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/files/`;
@@ -389,6 +466,9 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
     }
 
     const fullPath = c.req.path;
@@ -561,6 +641,9 @@ export function knowledgeRoutes(
   app.post('/vaults/:id/external-roots', async (c) => {
     const vault = getVault(db, c.req.param('id'));
     if (!vault) return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
     // A literal `null` body parses to null, so the fallback needs its own `??`.
     const body = (await c.req.json().catch(() => ({}))) ?? {};
     const target = String(body.target ?? '').trim();
@@ -689,6 +772,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     // Size check via Content-Length header (guard before reading body).
     // Parse strictly: a missing/non-numeric/oversized value is rejected
@@ -809,6 +895,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     // Size guard via Content-Length (if present — FormData uses chunked encoding)
     const rawLen = c.req.header('Content-Length');
@@ -906,6 +995,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/dirs/`;
@@ -926,6 +1018,9 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
     }
 
     const fullPath = c.req.path;

@@ -886,6 +886,27 @@ export function listPublishableTopDirs(vaultPath: string): string[] {
 
 // ─── Vault root path validation ───
 
+/**
+ * 磁盘上这个 vault 根目录还活着吗？false 的情况：
+ *   - 路径不存在（用户移动/改名/删除了文件夹）
+ *   - 断链 symlink（existsSync 语义天然覆盖）
+ *   - 路径存在但是普通文件——readdir 会失败，scanTree 会吞成空树，
+ *     与「文件夹没了」同样按失效处理。
+ * 注意：目录存在但不可读（EACCES）不算失效——那是权限问题，另有报错路径。
+ */
+export function vaultPathMissing(vaultPath: string): boolean {
+  try {
+    return !fs.statSync(vaultPath).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
+/** 树请求/写闸返回给前端的失效文案——点名路径，暗示「文件没丢，位置变了」。 */
+export function vaultPathMissingMessage(vaultPath: string): string {
+  return `知识库文件夹不在此路径，可能已被移动或删除：${vaultPath}`;
+}
+
 /** Why validateVaultPath rejected a candidate vault root. */
 export interface VaultPathIssue {
   code: 'VAULT_PATH_DOT_DIR' | 'VAULT_PATH_NESTED' | 'VAULT_PATH_EXISTS';

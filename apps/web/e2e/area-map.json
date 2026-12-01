@@ -170,7 +170,8 @@
         "kb-message-rail",
         "diagnostics",
         "kb-vault-switch-perf",
-        "harness-distribution"
+        "harness-distribution",
+        "vault-path-missing"
       ]
     },
     "publish": {
@@ -795,6 +796,10 @@
     "kb-external-roots": {
       "priority": "P1",
       "file": "kb-external-roots.spec.ts"
+    },
+    "vault-path-missing": {
+      "priority": "P1",
+      "file": "vault-path-missing.spec.ts"
     },
     "graph-trunk": {
       "priority": "P1",

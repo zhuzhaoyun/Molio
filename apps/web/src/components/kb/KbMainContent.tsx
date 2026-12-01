@@ -181,9 +181,6 @@ interface KbMainContentProps {
   onNewNote?: () => void;
   onSearchFiles?: () => void;
   onAskAboutFile?: () => void;
-  /** First-run guide is on the ask step and a runtime is available: pulse the
-   *  real document-level ask button (not the checklist's proxy button). */
-  guideAsk?: boolean;
   /** 编辑后的内容（用于阅读模式显示未保存的更改） */
   editedContent?: string | null;
   /** Force-load a too-large file past the safe cap (wired to useKnowledge.forceLoadFile). */
@@ -236,7 +233,6 @@ export function KbMainContent({
   onNewNote,
   onSearchFiles,
   onAskAboutFile,
-  guideAsk = false,
   editedContent,
   onForceLoad,
   onCloseTab,
@@ -1156,7 +1152,7 @@ export function KbMainContent({
           )}
 
           {/* Divider: file actions │ view / command actions */}
-          {selectedFile && category && (onOpenOutline || onAskAboutFile) && (
+          {selectedFile && category && onOpenOutline && (
             <span className="kb-header-actions-divider" />
           )}
 
@@ -1202,18 +1198,6 @@ export function KbMainContent({
             </button>
           )}
 
-          {/* 💬 Ask about this file — document-scoped, direct (one click) */}
-          {onAskAboutFile && selectedFile && (
-            <button
-              type="button"
-              className={`kb-btn kb-btn-ghost${guideAsk ? ' kb-guide-pulse' : ''}`}
-              onClick={onAskAboutFile}
-              title={t('kb.askButton')}
-              data-testid="kb-btn-ask"
-            >
-              <ChatIcon size={14} />
-            </button>
-          )}
             </>
           )}
           {/* 副视图（分屏）关闭 × —— 放入视图自身 header，而非独立副格标题栏 */}
