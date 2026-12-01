@@ -324,4 +324,30 @@ test.describe('Login chain (requires configured daemon)', () => {
     await expect(page.locator('[data-testid="account-profile"]')).toBeVisible();
   });
 
+  // 回归（2026-11）：整页刚加载、登录快照未决时点账号入口 → 短暂开出登录弹窗；
+  // 快照落定发现已登录后，兜底曾被误用「刚登录成功」的 /resources 默认落地页，
+  // 盖掉了用户点账号入口的实际意图。无挂起登录动作时必须去 /me（NavRail 竞态兜底）。
+  // 覆盖原挂在 market-community 的非管理员门禁用例里，该用例已随发布门禁入口
+  // 移除（#434）而删除，竞态回归迁移至此。
+  test('logged-in click on account entry while auth snapshot pending lands on /me', async ({ page }) => {
+    const email = uniqueEmail('race');
+    await loginViaUi(page, email);
+
+    // 全新整页加载 + 拦住 auth/status，制造「快照未决」窗口（gate 期间请求挂起不返回）
+    let releaseAuthStatus!: () => void;
+    const authStatusGate = new Promise<void>((resolve) => { releaseAuthStatus = resolve; });
+    await page.route('**/api/auth/status', async (route) => {
+      await authStatusGate;
+      await route.continue();
+    });
+    await gotoHome(page);
+    // 已登录点账号入口 → 弹窗停在未决态；快照落定后由 NavRail 兜底导航
+    await page.locator('[data-testid="nav-account-btn"]').click();
+    // 证明「点击时快照确实未决」——若 gate 失效（缓存命中/URL 形态变化），快照会
+    // 提前落定走普通已登录路径，这里会红而不是静默退化成假绿
+    await expect(page.locator('[data-testid="account-loading"]')).toBeVisible({ timeout: 5_000 });
+    releaseAuthStatus();
+    await expect(page).toHaveURL(/\/me$/, { timeout: 10_000 });
+  });
+
 });
