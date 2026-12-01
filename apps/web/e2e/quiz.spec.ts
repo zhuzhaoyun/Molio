@@ -1189,7 +1189,12 @@ test.describe('Quiz interaction block', () => {
     await expect(subjectRow.locator('[data-testid="quiz-subject-symbol-tray"]')).toBeVisible();
     await subjectRow.locator('[data-testid="quiz-symbol-btn"][data-char="√"]').click();
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 1/3');
-    await card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]').fill('');
+    // 清空同走真实键盘（#447 CI 实抓：fill('') 在 bundle 时序下被 valueTracker
+    // 去重吞掉，进度卡死 1/3——与上面 #446 修的是同一颗雷的另一处）
+    const q3Input = card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]');
+    await q3Input.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 0/3');
 
     // turn_end 落地（终结→指纹重算→key 翻转往返）后：清空必须存活
