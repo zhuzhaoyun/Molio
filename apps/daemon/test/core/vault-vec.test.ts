@@ -278,17 +278,22 @@ describe('createVecSide', () => {
     assert.equal(calls, 1);
   });
 
-  test('并发双调共享同一在途构建（建库只付一次）', async () => {
+  test('并发双调共享同一在途构建（建库只付一次；排队期并入方诚实降级）', async () => {
     insertVaultRow();
     write('a.md', '盗刷独一份');
     const stub = stubEmbedder({ 盗刷: [1, 0, 0, 0] });
     const side = createVecSide(db, V, vaultDir, stub);
     const [a, b] = await Promise.all([side.search('盗刷', 10), side.search('盗刷', 10)]);
-    // 1 次建库 embed（单文件单块）＋1 次查询嵌入（并入方）＝2；若无共享会多一份 walk
-    assert.equal(stub.embedCalls, 2);
+    // 切片③ 队列语义：bootstrap 进队列，第二搜在排队窗口内见空表→诚实降级
+    //（不再并入 in-flight——层 1 绝不等队列）；建库仍只付一次（seeded 挡重复入队）
     assert.equal(a.available, false); // 触发方：本轮降级
-    assert.equal(b.available, true); // 并入方：等建库完成后直接可搜
-    assert.equal(b.results[0]!.filePath, 'a.md');
+    assert.equal(b.available, false); // 并入方：排队窗口内诚实降级
+    await queueVecBuild(async () => {}); // FIFO 哨兵：其后两库构建必然已完成
+    assert.equal(stub.embedCalls, 1, '只付一次建库 embed（单文件单块）');
+    // 构建完成后搜索恢复可用
+    const after = await side.search('盗刷', 10);
+    assert.equal(after.available, true);
+    assert.equal(after.results[0]!.filePath, 'a.md');
   });
 
   test('seeded-但-空表：诚实报 available:false（2 字查询据此落回 LIKE 兜底）', async () => {
@@ -308,9 +313,7 @@ describe('createVecSide', () => {
     const side = createVecSide(db, V, vaultDir, flaky);
     const first = await side.search('盗刷', 10);
     assert.equal(first.available, false); // warmup 失败降级
-    for (let i = 0; i < 200 && getInflight(db, V, 'vec'); i++) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await queueVecBuild(async () => {}); // FIFO 哨兵：其前已入队的构建已尝试（首嵌即抛）
     const second = await side.search('盗刷', 10);
     // 修复点：旧代码这里谎报 available:true＋空结果——2 字查询拿到空页而不是
     // 落回 LIKE。诚实降级后调用方（searchVaultFiles）会走字面兜底。
@@ -457,5 +460,46 @@ describe('TransformersEmbedder.resetFailed', () => {
     e.failed = true;
     e.resetFailed();
     assert.equal(e.failed, false);
+  });
+});
+
+describe('切片③ createVecSide bootstrap 过串行队列', () => {
+  test('两库并发首搜的 bootstrap 构建不重叠（embed 不并发）', async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vv2-'));
+    try {
+      write('a.md', '内容一盗刷');
+      write('b.md', '内容二冒用');
+      fs.writeFileSync(path.join(dir2, 'c.md'), '内容三保释', 'utf-8');
+      insertVaultRow();
+      db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES (?, 'v2', ?, ?)")
+        .run('v2', dir2, Date.now());
+      let running = 0;
+      let overlap = false;
+      const stub: Embedder = {
+        modelId: 'stub',
+        async embed(texts: string[]) {
+          running++;
+          if (running > 1) overlap = true;
+          await delay(5);
+          running--;
+          return texts.map(() => {
+            const v = new Float32Array(4);
+            v[0] = 1;
+            return v;
+          });
+        },
+        async dispose() { /* noop */ },
+      };
+      const s1 = createVecSide(db, V, vaultDir, stub);
+      const s2 = createVecSide(db, 'v2', dir2, stub);
+      const [r1, r2] = await Promise.all([s1.search('盗刷', 10), s2.search('盗刷', 10)]);
+      // 首搜本轮降级（fire-and-forget 语义不变）
+      assert.equal(r1.available, false);
+      assert.equal(r2.available, false);
+      await queueVecBuild(async () => {}); // FIFO 哨兵：其前入队的两库构建必然已完成
+      assert.equal(overlap, false, 'bootstrap builds must serialize via queueVecBuild');
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
   });
 });

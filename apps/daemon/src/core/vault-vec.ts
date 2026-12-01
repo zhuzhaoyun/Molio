@@ -455,7 +455,10 @@ export function createVecSide(db: SqliteDb, vaultId: string, vaultPath: string, 
           vecSeeded.set(db, seeded);
         }
         seeded.add(vaultId);
-        void registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder))
+        // 过串行队列（切片③）：registerBuild 在队列轮到时才注册——排队期间没有
+        // inflight，并发到达的搜索见 空表→诚实降级纯字面（层 1 绝不等队列，红线
+        // 不破）；构建仍全 daemon 只付一次（seeded 挡重复入队）。
+        void queueVecBuild(() => registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder)))
           .catch(() => {});
         return { available: false, results: [] };
       }

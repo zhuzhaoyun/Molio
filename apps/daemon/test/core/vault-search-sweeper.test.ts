@@ -155,3 +155,95 @@ describe('VaultIndexSweeper × vecWarmup（切片② 向量新鲜度）', () => 
     assert.deepEqual(calls, []);
   });
 });
+
+// ─── 切片③：makeVecWarmupAdapter（dismissed 动态闸＋串行队列） ─────────────
+import { setTimeout as vdelay } from 'node:timers/promises';
+import { makeVecWarmupAdapter } from '../../src/knowledge-services.js';
+import { getVecPreload, __resetVecPreloadForTest } from '../../src/core/vec-preload.js';
+import type { Embedder } from '../../src/core/vault-vec.js';
+import { getInflight } from '../../src/core/vault-search.js';
+
+describe('makeVecWarmupAdapter（切片③）', () => {
+  let savedDataDir: string | undefined;
+
+  beforeEach(() => {
+    savedDataDir = process.env.MOLIO_DATA_DIR;
+    process.env.MOLIO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-swp-cfg-'));
+    __resetVecPreloadForTest();
+  });
+  // 每个用例自清理（放用例尾部 finally；node:test 无 per-describe afterEach 已声明则用之）
+  function trackingStub(): Embedder & { embedCalls: number } {
+    let calls = 0;
+    return {
+      modelId: 'stub',
+      get embedCalls() { return calls; },
+      async embed(texts: string[]) {
+        calls += texts.length;
+        await vdelay(3);
+        return texts.map(() => {
+          const v = new Float32Array(4);
+          v[0] = 1;
+          return v;
+        });
+      },
+      async dispose() { /* noop */ },
+    };
+  }
+
+  test('dismissed → warmup 早退不构建；undismiss → 构建', async () => {
+    try {
+      fs.writeFileSync(path.join(vaultDir, 'a.md'), '内容标记ADAPT1', 'utf-8');
+      db.prepare(
+        'INSERT INTO vault_files_vec (vault_id, file_path, model, mtime, size, chunks, vector) VALUES (?,?,?,?,?,?,?)',
+      ).run(V, 'a.md', 'stub', 1, 1, 1, Buffer.alloc(16)); // 已语义化库
+      const stub = trackingStub();
+      const adapter = makeVecWarmupAdapter(db, { getEmbedder: () => stub });
+      getVecPreload().dismiss();
+      await adapter(V, vaultDir, () => false);
+      assert.equal(stub.embedCalls, 0, 'dismissed must skip warmup entirely');
+      assert.equal(getInflight(db, V, 'vec'), undefined);
+      getVecPreload().undismiss();
+      await adapter(V, vaultDir, () => false);
+      assert.ok(stub.embedCalls > 0, 'undismiss must build');
+    } finally {
+      __resetVecPreloadForTest();
+      if (savedDataDir === undefined) delete process.env.MOLIO_DATA_DIR;
+      else process.env.MOLIO_DATA_DIR = savedDataDir;
+    }
+  });
+
+  test('两库并发 warmup 经队列串行（embed 不重叠）', async () => {
+    try {
+      const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-swp2-'));
+      fs.writeFileSync(path.join(dir2, 'b.md'), '内容B', 'utf-8');
+      db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES ('v2','库2',?,?)")
+        .run(dir2, Date.now());
+      fs.writeFileSync(path.join(vaultDir, 'a.md'), '内容A', 'utf-8');
+      let running = 0;
+      let overlap = false;
+      const stub: Embedder = {
+        modelId: 'stub',
+        async embed(texts: string[]) {
+          running++;
+          if (running > 1) overlap = true;
+          await vdelay(3);
+          running--;
+          return texts.map(() => {
+            const v = new Float32Array(4);
+            v[0] = 1;
+            return v;
+          });
+        },
+        async dispose() { /* noop */ },
+      };
+      const adapter = makeVecWarmupAdapter(db, { getEmbedder: () => stub });
+      await Promise.all([adapter(V, vaultDir, () => false), adapter('v2', dir2, () => false)]);
+      assert.equal(overlap, false, 'warmups must serialize via queueVecBuild');
+      fs.rmSync(dir2, { recursive: true, force: true });
+    } finally {
+      __resetVecPreloadForTest();
+      if (savedDataDir === undefined) delete process.env.MOLIO_DATA_DIR;
+      else process.env.MOLIO_DATA_DIR = savedDataDir;
+    }
+  });
+});

@@ -1,20 +1,35 @@
 import type Database from 'better-sqlite3';
 import { VaultWatcher, VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './core/vault-watcher.js';
 import { VaultIndexSweeper, wireVaultSweeper } from './core/vault-search.js';
-import { ensureVecIndexed, getSharedEmbedder } from './core/vault-vec.js';
+import { ensureVecIndexed, getSharedEmbedder, queueVecBuild, type Embedder } from './core/vault-vec.js';
+import { isVecDisabled } from './core/vec-preload.js';
 import { GraphCache } from './core/graph-cache.js';
 import { TreeCache } from './core/tree-cache.js';
+
+/**
+ * sweeper 的向量保鲜适配（切片③ 提为可测工厂）：每次调用动态查闸——
+ * MOLIO_VEC_DISABLED（E2E/逃生门）或用户 dismissed 都即时生效（原先只在接线时
+ * 求值一次，dismiss 后 sweeper 仍会继续嵌入）；构建过串行队列，与搜索侧
+ * bootstrap、预载链互不并发（onnxruntime CPU 线程不让多库抢）。
+ */
+export function makeVecWarmupAdapter(
+  db: Database.Database,
+  deps: { getEmbedder?: () => Embedder } = {},
+): (vaultId: string, vaultPath: string, shouldStop: () => boolean) => Promise<void> {
+  const getEmbedder = deps.getEmbedder ?? getSharedEmbedder;
+  return (vaultId, vaultPath, shouldStop) => {
+    if (isVecDisabled()) return Promise.resolve();
+    return queueVecBuild(() => ensureVecIndexed(db, vaultId, vaultPath, getEmbedder(), { shouldStop }));
+  };
+}
 
 export function createKnowledgeServices(db: Database.Database) {
   const vaultWatcher = new VaultWatcher(db);
   // 检索 P0 层1：vault 文件索引新鲜度巡检。tree-changed（agent/外部落盘）防抖增量
   // 重建；启动时对已挂载 vault 各排一次，补齐停机期间的外部改动。
   // 切片②：对「已语义化」的库随 sweep 保鲜重嵌（fire-and-forget，见 sweeper 注释）；
-  // MOLIO_VEC_DISABLED=1 整体关闸（逃生门，见 server.ts 同名闸）。
-  const vaultIndexSweeper = new VaultIndexSweeper(db, process.env.MOLIO_VEC_DISABLED === '1' ? {} : {
-    vecWarmup: (vaultId, vaultPath, shouldStop) =>
-      ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), { shouldStop }),
-  });
+  // 闸在 adapter 内动态求值（切片③）：MOLIO_VEC_DISABLED=1 与 dismissed 都即时生效。
+  const vaultIndexSweeper = new VaultIndexSweeper(db, { vecWarmup: makeVecWarmupAdapter(db) });
   // 两路事件（tree-changed ＋ 监听重臂）都排防抖 sweep，接线收敛进 wireVaultSweeper 以便单测。
   wireVaultSweeper(vaultWatcher, vaultIndexSweeper);
   vaultIndexSweeper.scheduleAll();
