@@ -89,15 +89,21 @@ interface FakeMirrorFile {
   /** 每块写出后的延迟 ms——制造可中断的下载窗口 */
   throttleMs?: number;
   chunkSize?: number;
+  /** 强制状态码（如 500 模拟死腿）；缺省按 Range 语义 200/206 */
+  status?: number;
+  /** 'honor'（默认）：带 Range 头且可续 → 206 切片；'ignore'：恒 200 全量 */
+  range?: 'honor' | 'ignore';
 }
 
-/** 本地假镜像：按注入的文件表服务 GET；记录请求序（供跳过/回退断言）。 */
+/** 本地假镜像：按注入的文件表服务 GET；记录请求序与 Range 头（供回退/续传断言）。 */
 function startFakeMirror(files: FakeMirrorFile[]): Promise<{
   urlBase: string;
   requests: string[];
+  rangeSeen: Array<{ rel: string; header: string | undefined }>;
   close(): Promise<void>;
 }> {
   const requests: string[] = [];
+  const rangeSeen: Array<{ rel: string; header: string | undefined }> = [];
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const rel = decodeURIComponent((req.url ?? '').replace(/^\//, ''));
@@ -107,14 +113,27 @@ function startFakeMirror(files: FakeMirrorFile[]): Promise<{
         res.writeHead(404).end();
         return;
       }
-      res.writeHead(200, { 'Content-Length': String(f.body.length) });
+      if (f.status && f.status !== 200) {
+        res.writeHead(f.status).end();
+        return;
+      }
+      const rangeHeader = req.headers.range;
+      rangeSeen.push({ rel, header: rangeHeader });
+      let start = 0;
+      const honoring = f.range !== 'ignore' && !!rangeHeader?.match(/^bytes=(\d+)-$/);
+      if (honoring) start = Number(rangeHeader!.match(/^bytes=(\d+)-$/)![1]);
+      const slice = f.body.subarray(start);
+      res.writeHead(honoring ? 206 : 200, {
+        'Content-Length': String(slice.length),
+        ...(honoring ? { 'Content-Range': `bytes ${start}-${f.body.length - 1}/${f.body.length}` } : {}),
+      });
       const chunk = f.chunkSize ?? 64 * 1024;
       let i = 0;
       const pump = (): void => {
-        while (i < f.body.length) {
-          const slice = f.body.subarray(i, Math.min(i + chunk, f.body.length));
-          i += slice.length;
-          if (!res.write(slice)) {
+        while (i < slice.length) {
+          const piece = slice.subarray(i, Math.min(i + chunk, slice.length));
+          i += piece.length;
+          if (!res.write(piece)) {
             res.once('drain', () => {
               if (f.throttleMs) setTimeout(pump, f.throttleMs);
               else pump();
@@ -135,6 +154,7 @@ function startFakeMirror(files: FakeMirrorFile[]): Promise<{
       resolve({
         urlBase: `http://127.0.0.1:${addr.port}/`,
         requests,
+        rangeSeen,
         close: () => new Promise((r) => server.close(() => r())),
       });
     });
@@ -218,5 +238,118 @@ describe('downloadVecModel 成功路径', () => {
     const abs = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', onnx.path);
     assert.equal(fs.existsSync(abs), false, 'final file must not land on abort');
     assert.equal(fs.existsSync(abs + '.part'), true, '.part must survive abort for resume');
+  });
+});
+
+describe('downloadVecModel 镜像回退与断点续传', () => {
+  let tmp: string;
+  const mirrors: ReturnType<typeof startFakeMirror>[] = [];
+
+  const onnxSpec = () => VEC_MODEL_FILES.find((f) => f.path.endsWith('.onnx'))!;
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vpf-'));
+    __setVecModelsRootForTest(tmp);
+  });
+  afterEach(async () => {
+    __setVecModelsRootForTest(null);
+    while (mirrors.length) await mirrors.pop()!.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  function onnxPartPath(): string {
+    return path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'onnx/model_quantized.onnx.part');
+  }
+  function onnxFinalPath(): string {
+    return path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'onnx/model_quantized.onnx');
+  }
+
+  test('链内回退：A 腿 500 → B 腿补位，A 只被请求一次，文件完整', async () => {
+    const onnx = onnxSpec();
+    const body = fakeBody(onnx.size);
+    const dead = await startFakeMirror([
+      ...VEC_MODEL_FILES.filter((f) => f !== onnx).map((f) => ({ rel: f.path, body: fakeBody(f.size) })),
+      { rel: onnx.path, body, status: 500 },
+    ]);
+    const alive = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
+    mirrors.push(dead, alive);
+    await downloadVecModel({
+      mirrors: [
+        { name: 'dead', fileUrl: (rel) => dead.urlBase + rel },
+        { name: 'alive', fileUrl: (rel) => alive.urlBase + rel },
+      ],
+    });
+    assert.equal(dead.requests.filter((r) => r === onnx.path).length, 1, 'dead mirror must be tried exactly once');
+    assert.equal(fs.statSync(onnxFinalPath()).size, onnx.size);
+    assert.deepEqual(fs.readFileSync(onnxFinalPath()), body);
+  });
+
+  test('Range 续传：半截 .part + 206 续后段 → 文件完整无重复', async () => {
+    const onnx = onnxSpec();
+    const body = fakeBody(onnx.size);
+    const m = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size), range: 'honor' })));
+    mirrors.push(m);
+    // 其余三个小文件先落位（让 onnx 成为唯一要下的文件）
+    for (const f of VEC_MODEL_FILES) {
+      if (f !== onnx) {
+        const abs = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', f.path);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, fakeBody(f.size));
+      }
+    }
+    // 预置前 10000 字节残段
+    fs.mkdirSync(path.dirname(onnxPartPath()), { recursive: true });
+    fs.writeFileSync(onnxPartPath(), body.subarray(0, 10000));
+    await downloadVecModel({ mirrors: [{ name: 'm', fileUrl: (rel) => m.urlBase + rel }] });
+    const seen = m.rangeSeen.find((r) => r.rel === onnx.path);
+    assert.equal(seen?.header, 'bytes=10000-', 'must resume from .part length');
+    assert.equal(fs.statSync(onnxFinalPath()).size, onnx.size, 'no duplicate bytes: exact total');
+    assert.deepEqual(fs.readFileSync(onnxFinalPath()), body);
+    assert.equal(fs.existsSync(onnxPartPath()), false);
+  });
+
+  test('200 全量防损坏：半截 .part + 无 Range 支持 → 弃段重下，字节数正确', async () => {
+    const onnx = onnxSpec();
+    const body = fakeBody(onnx.size);
+    const m = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size), range: 'ignore' })));
+    mirrors.push(m);
+    for (const f of VEC_MODEL_FILES) {
+      if (f !== onnx) {
+        const abs = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', f.path);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, fakeBody(f.size));
+      }
+    }
+    fs.mkdirSync(path.dirname(onnxPartPath()), { recursive: true });
+    fs.writeFileSync(onnxPartPath(), body.subarray(0, 10000));
+    await downloadVecModel({ mirrors: [{ name: 'm', fileUrl: (rel) => m.urlBase + rel }] });
+    // 若错误地 append，总长会是 size+10000 —— 这条断言抓的就是它
+    assert.equal(fs.statSync(onnxFinalPath()).size, onnx.size);
+    assert.deepEqual(fs.readFileSync(onnxFinalPath()), body);
+  });
+
+  test('全链尽：每腿各试一次后抛错，错误信息含各腿摘要', async () => {
+    const onnx = onnxSpec();
+    const a = await startFakeMirror([
+      ...VEC_MODEL_FILES.filter((f) => f !== onnx).map((f) => ({ rel: f.path, body: fakeBody(f.size) })),
+      { rel: onnx.path, body: fakeBody(onnx.size), status: 500 },
+    ]);
+    const b = await startFakeMirror([
+      ...VEC_MODEL_FILES.filter((f) => f !== onnx).map((f) => ({ rel: f.path, body: fakeBody(f.size) })),
+      { rel: onnx.path, body: fakeBody(onnx.size), status: 403 },
+    ]);
+    mirrors.push(a, b);
+    await assert.rejects(
+      downloadVecModel({
+        mirrors: [
+          { name: 'legA', fileUrl: (rel) => a.urlBase + rel },
+          { name: 'legB', fileUrl: (rel) => b.urlBase + rel },
+        ],
+      }),
+      /legA.*legB|legB.*legA/s,
+    );
+    assert.equal(a.requests.filter((r) => r === onnx.path).length, 1);
+    assert.equal(b.requests.filter((r) => r === onnx.path).length, 1);
+    assert.equal(fs.existsSync(onnxFinalPath()), false);
   });
 });

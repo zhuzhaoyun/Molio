@@ -103,8 +103,10 @@ const TOTAL_BYTES = VEC_MODEL_FILES.reduce((s, f) => s + f.size, 0);
 
 /**
  * 全量下载模型到本地目录。逐文件串行（清单序）；已就绪文件跳过（零请求）。
- * 单文件下载到 `<final>.part`，字节数校验通过后 rename 落位（同目录原子）。
- * abort：抛错且 .part 保留（续传由后续任务接）；单请求超时 60s。
+ * 单文件下载到 `<final>.part`：文件级镜像回退（.part 跨镜像携带），带 Range
+ * 续传；206 append、200 弃段重下（防 append 出损坏文件）；字节数校验通过后
+ * rename 落位（同目录原子）。外层 signal abort 立即终止（不换腿重试），.part
+ * 保留；单请求超时/网络错误/HTTP 非 200/206 → 换下一镜像；全链尽抛汇总错误。
  */
 export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
   const mirrors = opts.mirrors ?? defaultModelMirrors();
@@ -129,25 +131,62 @@ export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
     const msg = `下载向量模型 ${f.path} (${i + 1}/${VEC_MODEL_FILES.length})`;
     opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
     fs.mkdirSync(path.dirname(partAbs), { recursive: true });
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
-    const res = await fetch(mirrors[0]!.fileUrl(f.path), { signal, redirect: 'follow' });
-    if (!res.ok || !res.body) throw new Error(`下载 ${f.path} 失败：HTTP ${res.status}`);
-    const ws = fs.createWriteStream(partAbs, { flags: 'w' });
-    let received = 0;
-    for await (const chunk of res.body) {
-      received += (chunk as Buffer).length;
-      const pct = Math.floor(((doneBytes + received) / TOTAL_BYTES) * 100);
-      opts.onProgress?.(Math.min(pct, 100), msg);
-      if (!ws.write(chunk)) await new Promise<void>((r) => ws.once('drain', () => r()));
+
+    const failures: string[] = [];
+    let ok = false;
+    for (const mirror of mirrors) {
+      try {
+        await downloadOneViaMirror(mirror, f, partAbs, doneBytes, msg, opts);
+        ok = true;
+        break;
+      } catch (err) {
+        // 外层 abort（用户跳过/停机）不换腿，直接向上——落 .part 留给下次续传
+        if (opts.signal?.aborted) throw err;
+        failures.push(`${mirror.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-    await new Promise<void>((resolve, reject) => {
-      ws.end(() => resolve());
-      ws.on('error', reject);
-    });
-    if (received !== f.size) throw new Error(`下载 ${f.path} 不完整：收到 ${received}B，预期 ${f.size}B`);
+    if (!ok) throw new Error(`下载 ${f.path} 全部镜像失败 — ${failures.join(' | ')}`);
     fs.renameSync(partAbs, finalAbs);
     doneBytes += f.size;
     opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
   }
+}
+
+/** 经单一镜像下载一个文件到 partAbs（含 Range 续传）。失败抛错由调用方换腿。 */
+async function downloadOneViaMirror(
+  mirror: Mirror,
+  f: { path: string; size: number },
+  partAbs: string,
+  doneBytes: number,
+  msg: string,
+  opts: DownloadOpts,
+): Promise<void> {
+  const partLen = fs.existsSync(partAbs) ? fs.statSync(partAbs).size : 0;
+  // 残段超过预期（损坏）→ 弃段；恰等或小于预期才值得续
+  const resumeFrom = partLen > 0 && partLen < f.size ? partLen : 0;
+  if (partLen >= f.size) fs.rmSync(partAbs, { force: true });
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const res = await fetch(mirror.fileUrl(f.path), {
+    signal,
+    redirect: 'follow',
+    headers: resumeFrom > 0 ? { range: `bytes=${resumeFrom}-` } : {},
+  });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  // 206=按残段续（append）；200=镜像不支持 Range 或弃段重下（truncate 防损坏）
+  const append = res.status === 206 && resumeFrom > 0;
+  const base = append ? resumeFrom : 0;
+  const ws = fs.createWriteStream(partAbs, { flags: append ? 'a' : 'w' });
+  let received = 0;
+  try {
+    for await (const chunk of res.body) {
+      received += (chunk as Buffer).length;
+      const pct = Math.floor(Math.min(((doneBytes + base + received) / TOTAL_BYTES) * 100, 100));
+      opts.onProgress?.(pct, msg);
+      if (!ws.write(chunk)) await new Promise<void>((r) => ws.once('drain', () => r()));
+    }
+  } finally {
+    await new Promise<void>((resolve) => ws.end(() => resolve()));
+  }
+  if (base + received !== f.size) throw new Error(`不完整：收到 ${base + received}B，预期 ${f.size}B`);
 }
