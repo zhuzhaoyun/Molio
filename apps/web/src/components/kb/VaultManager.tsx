@@ -13,9 +13,11 @@ import { vaultDirectoryPicker } from '../../utils/vaultDirectoryPicker';
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Vault } from '@molio/contracts';
+import { useI18n } from '../../i18n';
 import { VaultList } from './VaultList';
 import { VaultActionPanel } from './VaultActionPanel';
 import { CreateVaultForm } from './CreateVaultForm';
+import { VaultMissingCard } from './VaultMissingCard';
 import { ConfirmDialog } from './KbModals';
 
 export type VaultManagerView = 'list' | 'create' | 'open';
@@ -32,6 +34,20 @@ interface VaultManagerModalProps {
   /** Fired after an external source root is mounted/unmounted, so the page can
    *  refresh the file tree (the new `external/<label>` node). */
   onExternalRootsChanged?: () => void;
+  /** 当前选中库的失效旧路径（vault.pathMissing）：非空时右栏就地换成补救面板。
+   *  用户旅程（#447 review）：点击失效库行 → 就地切换且弹层不收起——补救必须
+   *  发生在弹层里，藏在弹层后面的文件面板等于没做。 */
+  missingVaultPath?: string | null;
+  /** 迁移请求在途（按钮禁用防重复提交）。 */
+  relocating?: boolean;
+  /** 迁移失败文案（daemon 拒绝原因原样透出）。 */
+  relocateError?: string | null;
+  /** 提交新路径（原生选择器选出 / 内联输入框输入都走这里）。 */
+  onRelocateSubmit?: (path: string) => void;
+  /** 重试：refreshVaults + refreshTree（文件夹挪回原位即可恢复）。 */
+  onRetryMissingVault?: () => void;
+  /** 移除失效库注册——弹层内部先二次确认再回调（页级确认弹层会被 vm-overlay 挡住）。 */
+  onRemoveMissingVault?: () => void;
 }
 
 export function VaultManagerModal({
@@ -44,10 +60,19 @@ export function VaultManagerModal({
   onOpen,
   onDelete,
   onExternalRootsChanged,
+  missingVaultPath = null,
+  relocating = false,
+  relocateError = null,
+  onRelocateSubmit,
+  onRetryMissingVault,
+  onRemoveMissingVault,
 }: VaultManagerModalProps) {
   const [view, setView] = useState<VaultManagerView>('list');
   const [creating, setCreating] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [removeMissingConfirm, setRemoveMissingConfirm] = useState(false);
+  const { t } = useI18n();
+  const missingVaultName = vaults.find((v) => v.id === activeVaultId)?.name ?? '';
 
   /**
    * Both "open" entry points (native picker + browser form) funnel here so a
@@ -156,7 +181,17 @@ export function VaultManagerModal({
             &times;
           </button>
           <div className="vm-panel-body">
-            {view === 'list' ? (
+            {view === 'list' && missingVaultPath ? (
+              /* 选中的库失效：右栏当场给补救——重新定位/重试/移除，全程不离开弹层 */
+              <VaultMissingCard
+                vaultPath={missingVaultPath}
+                relocating={relocating}
+                relocateError={relocateError}
+                onRelocateSubmit={(p) => onRelocateSubmit?.(p)}
+                onRemove={() => setRemoveMissingConfirm(true)}
+                onRetry={() => onRetryMissingVault?.()}
+              />
+            ) : view === 'list' ? (
               <VaultActionPanel
                 activeVault={vaults.find((v) => v.id === activeVaultId) ?? null}
                 hasVaults={vaults.length > 0}
@@ -190,6 +225,22 @@ export function VaultManagerModal({
         hideCancel
         onConfirm={() => setOpenError(null)}
         onCancel={() => setOpenError(null)}
+      />
+
+      {/* 失效库移除的二次确认——必须挂在 overlay 内层：页级确认弹窗会被
+          vm-overlay 盖住，点「移除」会像没有任何反应。文案不用通用版（其中的
+          「文件仍保留在 {path}」对失效库是失真的——旧路径已经不在了）。 */}
+      <ConfirmDialog
+        show={removeMissingConfirm}
+        title={t('vault.removeTitle')}
+        message={t('vault.removeMissingMessage', { name: missingVaultName })}
+        confirmLabel={t('vault.remove')}
+        danger
+        onConfirm={() => {
+          setRemoveMissingConfirm(false);
+          onRemoveMissingVault?.();
+        }}
+        onCancel={() => setRemoveMissingConfirm(false)}
       />
     </div>
   );
