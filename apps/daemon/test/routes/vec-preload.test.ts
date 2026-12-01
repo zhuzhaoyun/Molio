@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { openDatabase, createVault, closeDatabase } from '../../src/core/db.js';
 import { vecPreloadRoutes } from '../../src/routes/vec-preload.js';
-import { getVecPreload, initVecPreload, __resetVecPreloadForTest } from '../../src/core/vec-preload.js';
+import { getVecPreload, initVecPreload, __resetVecPreloadForTest, __setVecModelsRootForTest } from '../../src/core/vec-preload.js';
 import { vecBuildVault, type Embedder } from '../../src/core/vault-vec.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -22,16 +22,22 @@ describe('/api/vec-preload 路由', () => {
   let db: ReturnType<typeof openDatabase>;
   const savedEnv = { vec: process.env.MOLIO_VEC_DISABLED, data: process.env.MOLIO_DATA_DIR };
 
+  let modelsRoot: string;
+
   before(() => {
     vaultDir = join(mkdtempSync(join(tmpdir(), 'molio-vpr-v-')), 'vault');
     mkdirSync(vaultDir, { recursive: true });
     dataDir = mkdtempSync(join(tmpdir(), 'molio-vpr-data-'));
+    // 隔离真实 ~/.molio/models：本机一旦跑过真机冒烟（模型已落位），status 的
+    // presence 判定就会翻 ready，idle 断言全红——路由测试必须与机器状态无关。
+    modelsRoot = mkdtempSync(join(tmpdir(), 'molio-vpr-models-'));
   });
 
   beforeEach(() => {
     delete process.env.MOLIO_VEC_DISABLED;
     process.env.MOLIO_DATA_DIR = dataDir;
     rmSync(join(dataDir, 'config.json'), { force: true }); // 用例间清持久化（dismiss 会落盘）
+    __setVecModelsRootForTest(modelsRoot);
     __resetVecPreloadForTest();
     db = openDatabase(mkdtempSync(join(tmpdir(), 'molio-vpr-db-')));
     initVecPreload({ listVaults: () => [], ensureIndex: async () => {} });
@@ -44,6 +50,7 @@ describe('/api/vec-preload 路由', () => {
 
   after(() => {
     closeDatabase();
+    __setVecModelsRootForTest(null);
     __resetVecPreloadForTest();
     if (savedEnv.vec === undefined) delete process.env.MOLIO_VEC_DISABLED;
     else process.env.MOLIO_VEC_DISABLED = savedEnv.vec;

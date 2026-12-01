@@ -18,12 +18,20 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getVault, type SqliteDb } from './db.js';
 import { isIndexableExt, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { isVecModelPresent, vecModelsRoot } from './vec-preload.js';
 
 export const EMBED_MODEL_ID = 'Xenova/bge-small-zh-v1.5';
+
+/**
+ * 搜索等在途向量构建的等待界（ms）。覆盖「并发双搜共享同一次构建」的并入窗口
+ * （小构建毫秒级）；超过即降级纯字面——排队/长构建绝不上搜索路径（层 2 永不
+ * 拖慢层 1 红线的量化口径）。
+ */
+export const VEC_SEARCH_JOIN_TIMEOUT_MS = 300;
 
 /** 单块上限（字符）。bge 的 512 token ≈ 300–500 汉字，留余量给 tokenizer 差异。 */
 export const CHUNK_CHARS = 400;
@@ -380,17 +388,18 @@ export async function vecSearch(
   if (!trimmed) return { available: true, results: [] };
   if (embedder.failed) return { available: false, results: [] };
 
-  // 有 in-flight 向量构建先等它（避免读到半成品）；空表且没建过才触发一次。
-  // 并发首次搜索会在 ensureVecIndexed 的登记口合并成同一次构建，不重复 walk。
+  // 有 in-flight 向量构建先「有界地」等它（切片③ 终审修复：预载链自动 bootstrap
+  // 让 in-flight 可能是分钟级整库构建——无界 await 会把 HTTP 搜索挂死，层 1 红线）。
+  // 300ms 内并上（并发双搜共享构建的窗口语义保留，小构建毫秒级完成）；超界立即
+  // 诚实降级纯字面，构建在后台继续，下次搜索自然可搜。空表且没建过才触发一次。
   const building = getInflight(db, vaultId, 'vec');
   if (building) {
-    try {
-      await building;
-    } catch {
-      // 在途构建失败（多为模型侧）：等待方同样降级，不外抛——与下方直接触发
-      // 建库的 catch 同口径，这条路径上不许抛错（本文件头红线）。
-      return { available: false, results: [] };
-    }
+    const JOIN_TIMEOUT = Symbol('vec-join-timeout');
+    const joined = await Promise.race([
+      building.then(() => undefined, () => JOIN_TIMEOUT),
+      delay(VEC_SEARCH_JOIN_TIMEOUT_MS).then(() => JOIN_TIMEOUT),
+    ]);
+    if (joined === JOIN_TIMEOUT) return { available: false, results: [] };
   } else if (!db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId)) {
     if (!vecSeeded.get(db)?.has(vaultId)) {
       const vault = getVault(db, vaultId);

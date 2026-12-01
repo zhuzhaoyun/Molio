@@ -359,9 +359,11 @@ describe('vecBuildVault 收尾清理守卫', () => {
 // ─── 切片③：进度注册表 / 本地加载判定 / 串行队列 ────────────────────────────
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  ensureVecIndexed,
   getVecBuildProgress,
   resolveEmbedderEnv,
   queueVecBuild,
+  vecSearch as vecSearchDirect,
   TransformersEmbedder,
 } from '../../src/core/vault-vec.js';
 
@@ -501,5 +503,46 @@ describe('切片③ createVecSide bootstrap 过串行队列', () => {
     } finally {
       fs.rmSync(dir2, { recursive: true, force: true });
     }
+  });
+});
+
+describe('切片③ 终审修复：搜索等在途构建有界', () => {
+  test('在途构建超过等待界 → 搜索快速诚实降级（不陪跑整段构建）', async () => {
+    write('big.md', '内容盗刷大文件一');
+    write('big2.md', '内容盗刷大文件二');
+    insertVaultRow();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const gated: Embedder = {
+      modelId: 'gated',
+      async embed(texts: string[]) {
+        await gate; // 构建被卡住 → in-flight 长时间不结束
+        const out: Float32Array[] = texts.map(() => {
+          const v = new Float32Array(4);
+          v[0] = 1;
+          return v;
+        });
+        return out;
+      },
+      async dispose() { /* noop */ },
+    };
+    const building = ensureVecIndexed(db, V, vaultDir, gated);
+    void building.catch(() => {});
+    for (let i = 0; i < 200 && !getInflight(db, V, 'vec'); i++) {
+      await delay(5);
+    }
+    assert.ok(getInflight(db, V, 'vec'), 'build registered');
+    // 搜索路径撞上在途长构建：必须快速降级，而不是 await 到构建结束
+    const t0 = Date.now();
+    const blocked = delay(3000).then(() => {
+      throw new Error('search blocked >3s awaiting in-flight build');
+    });
+    const r = await Promise.race([vecSearchDirect(db, V, vaultDir, '盗刷', gated, 10), blocked]);
+    const elapsed = Date.now() - t0;
+    assert.equal(r.available, false);
+    assert.deepEqual(r.results, []);
+    assert.ok(elapsed < 1500, `search must degrade fast, took ${elapsed}ms`);
+    release();
+    await building.catch(() => {});
   });
 });

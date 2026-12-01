@@ -329,6 +329,10 @@ class VecPreloadManager {
       } finally {
         this.downloading = false;
       }
+      // 下载窗内的搜索可能已把嵌入器打成 failed（远端路径失败/打包只读缓存）；
+      // 模型既已就位，复位闩——否则 bootstrap 全部静默失败，chip 显示就绪而
+      // 搜索永远纯字面（终审 #5）。
+      deps.__resetEmbedder?.();
       // 下载成功 → 逐库串行 bootstrap；dismiss/关闸随时停（Ruling：进行中的
       // 单个建索引让它跑完，中断收益为零）。
       for (const v of deps.listVaults()) {
@@ -343,8 +347,11 @@ class VecPreloadManager {
     this.op = run;
     void run
       .catch((err) => {
-        // abort（dismiss）的报错不落 failed 态——dismissed 分支已优先于 failed
-        if (!this.dismissedCache) this.lastError = err instanceof Error ? err.message : String(err);
+        // abort 的报错永不落 failed 态：dismiss 中是 dismissed 分支兜着；undismiss
+        // 竞态下（新 run 已起）也不得用上一轮的 abort 毒化新会话（终审 #6）。
+        if (!this.dismissedCache && !controller.signal.aborted) {
+          this.lastError = err instanceof Error ? err.message : String(err);
+        }
       })
       .finally(() => {
         if (this.op === run) this.op = null;

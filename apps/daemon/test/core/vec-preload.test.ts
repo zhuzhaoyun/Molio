@@ -575,3 +575,72 @@ describe('下载器写流错误边界', () => {
     assert.ok(fs.statSync(cfg).isFile(), 'must not be a renamed directory');
   });
 });
+
+describe('终审修复：failed 闩复位与 abort 误报', () => {
+  let tmp: string;
+  const savedEnv = { vec: process.env.MOLIO_VEC_DISABLED, data: process.env.MOLIO_DATA_DIR };
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vpx-'));
+    __setVecModelsRootForTest(tmp);
+    process.env.MOLIO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vpx-cfg-'));
+    delete process.env.MOLIO_VEC_DISABLED;
+    __resetVecPreloadForTest();
+  });
+  afterEach(() => {
+    __setVecModelsRootForTest(null);
+    __resetVecPreloadForTest();
+    if (savedEnv.vec === undefined) delete process.env.MOLIO_VEC_DISABLED;
+    else process.env.MOLIO_VEC_DISABLED = savedEnv.vec;
+    if (savedEnv.data === undefined) delete process.env.MOLIO_DATA_DIR;
+    else process.env.MOLIO_DATA_DIR = savedEnv.data;
+  });
+
+  test('下载成功后必须复位嵌入器 failed 闩（否则下载窗内的降级永久化）', async () => {
+    let resets = 0;
+    const fd = fakeDownload(0);
+    initVecPreload({
+      listVaults: () => [],
+      ensureIndex: async () => {},
+      __download: fd.fn,
+      __resetEmbedder: () => { resets++; },
+    });
+    const mgr = getVecPreload();
+    mgr.maybeAutoStart();
+    fd.calls[0]!.resolve();
+    writeAllModelFiles(tmp);
+    await mgr.__idleForTest();
+    assert.ok(resets >= 1, 'resetFailed must fire after successful download');
+  });
+
+  test('dismiss 后立即 undismiss：abort 拒绝不落 failed 态', async () => {
+    const slow: VecPreloadDeps['__download'] = async (opts) => {
+      await new Promise<void>((resolve, reject) => {
+        opts?.signal?.addEventListener('abort', () => reject(new Error('This operation was aborted')));
+        setTimeout(() => resolve(), 10_000); // 长下载；正常路径靠 abort 结束
+      });
+    };
+    let call2 = 0;
+    const again: VecPreloadDeps['__download'] = async (opts) => {
+      call2++;
+      opts?.onProgress?.(100, 'ok');
+    };
+    const first = slow;
+    let switched = false;
+    const download: VecPreloadDeps['__download'] = async (opts) => {
+      if (!switched) {
+        switched = true;
+        return first(opts);
+      }
+      return again(opts);
+    };
+    initVecPreload({ listVaults: () => [], ensureIndex: async () => {}, __download: download });
+    const mgr = getVecPreload();
+    mgr.maybeAutoStart();
+    mgr.dismiss();
+    mgr.undismiss(); // op 仍在（拒绝未落地）→ maybeAutoStart 单飞 no-op
+    await mgr.__idleForTest();
+    // 第一轮 abort 拒绝落地后，不得把已重启的会话标成 failed
+    assert.notEqual(mgr.status().state, 'failed', 'abort from dismissed round must not poison new run');
+  });
+});
