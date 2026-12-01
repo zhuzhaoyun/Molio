@@ -919,6 +919,36 @@ export const api = {
     return data.statuses;
   },
 
+  // ─── 向量模型预载（切片③） ───
+
+  async getVecPreloadStatus(vaultId?: string): Promise<{
+    state: 'disabled' | 'dismissed' | 'idle' | 'downloading' | 'failed' | 'ready';
+    progress?: number;
+    message?: string;
+    error?: string;
+    index?: { state: 'building' | 'done' | 'pending'; processed?: number; indexed?: number; total?: number | null };
+  }> {
+    const qs = vaultId ? `?vaultId=${encodeURIComponent(vaultId)}` : '';
+    const res = await fetch(`${BASE}/vec-preload/status${qs}`);
+    if (!res.ok) throw new Error(`Failed to fetch vec preload status: ${res.status}`);
+    return res.json();
+  },
+
+  async startVecPreload(): Promise<void> {
+    const res = await fetch(`${BASE}/vec-preload/start`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Failed to start vec preload: ${res.status}`);
+  },
+
+  async dismissVecPreload(): Promise<void> {
+    const res = await fetch(`${BASE}/vec-preload/dismiss`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Failed to dismiss vec preload: ${res.status}`);
+  },
+
+  async undismissVecPreload(): Promise<void> {
+    const res = await fetch(`${BASE}/vec-preload/undismiss`, { method: 'POST' });
+    if (!res.ok) throw new Error(`Failed to undismiss vec preload: ${res.status}`);
+  },
+
   /**
    * Start preloading skills. Returns a ReadableStream of SSE progress events.
    * Pass signal to allow cancellation.

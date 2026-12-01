@@ -4631,3 +4631,53 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── 向量预载状态条（切片③）——KB 头部轻状态 ─────────────────────────── */
+.vec-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.vec-status-chip[data-kind='ready'] {
+  color: var(--text-faint, var(--text-muted));
+  opacity: 0.75;
+}
+.vec-status-chip[data-kind='failed'] {
+  color: var(--danger, #d64545);
+}
+.vec-status-bar {
+  width: 56px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border, rgba(128, 128, 128, 0.25));
+  overflow: hidden;
+}
+.vec-status-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #4a7dff);
+  transition: width 0.4s ease;
+}
+.vec-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent, #4a7dff);
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.vec-status-btn {
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

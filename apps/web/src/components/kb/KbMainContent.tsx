@@ -9,6 +9,7 @@ import { useEffect, useState, useRef, useMemo, useCallback, lazy, Suspense, type
 import { MAX_ASK_SELECTION } from './kb-constants';
 import type { FileContent } from '@molio/contracts';
 import type { ThemeConfig } from './MdStylePanel';
+import { VecStatusChip } from './VecStatusChip';
 import { MdRenderer } from './MdRenderer';
 import { MdTypesetEditor } from './MdTypesetEditor';
 import { MdEditor } from './MdEditor';
@@ -786,6 +787,8 @@ export function KbMainContent({
             </span>
           </div>
         )}
+        {/* 切片③：向量预载三态状态条——vault 级状态，不挤文件名中心区（E2E 就绪门） */}
+        <VecStatusChip vaultId={vaultId} />
         <div className="kb-header-actions">
           {!companion && (
             <>
