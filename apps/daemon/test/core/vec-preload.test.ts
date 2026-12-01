@@ -543,3 +543,35 @@ describe('VecPreloadManager 状态机', () => {
     assert.equal(getVecPreload().status().state, 'ready');
   });
 });
+
+describe('下载器写流错误边界', () => {
+  let tmp: string;
+  const mirrors: Awaited<ReturnType<typeof startFakeMirror>>[] = [];
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vpw-'));
+    __setVecModelsRootForTest(tmp);
+  });
+  afterEach(async () => {
+    __setVecModelsRootForTest(null);
+    while (mirrors.length) await mirrors.pop()!.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test('写流失败（.part 是目录）→ 换下一镜像补位，不崩不悬挂', async () => {
+    const a = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
+    const b = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
+    mirrors.push(a, b);
+    // config.json.part 是目录 → createWriteStream EISDIR（error 事件路径）
+    fs.mkdirSync(path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'config.json.part'), { recursive: true });
+    await downloadVecModel({
+      mirrors: [
+        { name: 'a', fileUrl: (rel) => a.urlBase + rel },
+        { name: 'b', fileUrl: (rel) => b.urlBase + rel },
+      ],
+    });
+    const cfg = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'config.json');
+    assert.equal(fs.statSync(cfg).size, 716, 'config.json must land as a real file via leg B');
+    assert.ok(fs.statSync(cfg).isFile(), 'must not be a renamed directory');
+  });
+});

@@ -144,6 +144,10 @@ export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
       } catch (err) {
         // 外层 abort（用户跳过/停机）不换腿，直接向上——落 .part 留给下次续传
         if (opts.signal?.aborted) throw err;
+        // 目录态 .part（异常残留）是毒源：不清掉换多少腿都 EISDIR
+        try {
+          if (fs.statSync(partAbs).isDirectory()) fs.rmSync(partAbs, { recursive: true, force: true });
+        } catch { /* 无所谓——下一腿 statSync 自会按不存在处理 */ }
         failures.push(`${mirror.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -175,22 +179,35 @@ async function downloadOneViaMirror(
     headers: resumeFrom > 0 ? { range: `bytes=${resumeFrom}-` } : {},
   });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+  const body = res.body; // 闭包内用局部引用（TS 不跨闭包收窄 res.body 的非空）
   // 206=按残段续（append）；200=镜像不支持 Range 或弃段重下（truncate 防损坏）
   const append = res.status === 206 && resumeFrom > 0;
   const base = append ? resumeFrom : 0;
   const ws = fs.createWriteStream(partAbs, { flags: append ? 'a' : 'w' });
   let received = 0;
   try {
-    for await (const chunk of res.body) {
-      received += (chunk as Buffer).length;
-      const pct = Math.floor(Math.min(((doneBytes + base + received) / TOTAL_BYTES) * 100, 100));
-      opts.onProgress?.(pct, msg);
-      if (!ws.write(chunk)) await new Promise<void>((r) => ws.once('drain', () => r()));
-    }
+    await new Promise<void>((resolve, reject) => {
+      // 写流必须挂 error 监听：磁盘满/EISDIR 等以 error 事件到达，无监听=
+      // uncaught exception=崩 daemon（红线：预载失败只许进 failed 态）。
+      ws.on('error', reject);
+      const pump = async (): Promise<void> => {
+        for await (const chunk of body) {
+          received += (chunk as Buffer).length;
+          const pct = Math.floor(Math.min(((doneBytes + base + received) / TOTAL_BYTES) * 100, 100));
+          opts.onProgress?.(pct, msg);
+          if (!ws.write(chunk)) await new Promise<void>((r) => ws.once('drain', () => r()));
+        }
+        ws.end(() => resolve());
+      };
+      void pump().catch(reject);
+    });
   } finally {
-    await new Promise<void>((resolve) => ws.end(() => resolve()));
+    ws.destroy(); // reject 路径收流；resolve 路径 end 已发，destroy 是无害兜底
   }
   if (base + received !== f.size) throw new Error(`不完整：收到 ${base + received}B，预期 ${f.size}B`);
+  // 落位前验明是常规文件：目录态 .part 若溜过成功路径，rename 会把目录当成模型
+  // 文件安上去（真事：EISDIR 测试抓的）——宁可当失败换腿重下。
+  if (!fs.statSync(partAbs).isFile()) throw new Error('.part 异常（非常规文件），弃置重下');
 }
 
 // ─── 预载状态机（单例） ──────────────────────────────────────────────────────

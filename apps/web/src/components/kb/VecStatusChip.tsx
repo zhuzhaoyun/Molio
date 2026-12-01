@@ -21,8 +21,9 @@ export function VecStatusChip({ vaultId }: { vaultId: string | null }) {
         // 活动态继续轮询；终态（ready/failed/hidden）停——failed 靠重试按钮重启
         if (kind === 'download' || kind === 'index') timer = setTimeout(poll, 2000);
       } catch {
-        // daemon 短暂不可达：静默，稍后随下一轮状态变化自然恢复（不弹错——
-        // 状态条是锦上添花，不能变成噪音源）
+        // daemon 短暂不可达（重启/网络）：静默但保持 2s 重试——否则会冻结在
+        // 旧态直到重挂载。不弹错：状态条是锦上添花，不能变成噪音源。
+        timer = setTimeout(poll, 2000);
       }
     };
     void poll();
