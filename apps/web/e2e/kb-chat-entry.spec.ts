@@ -9,8 +9,9 @@ import * as path from 'path';
  * @priority P1
  *
  * Unified chat panel + scoped entry buttons:
- * - 💬问答 (document) in kb-main-header → 1 click, qa mode + @当前文档.
- * - 💬问答 (vault) in KbTabBar actions → 无文件也可用（库级问答，不带 @文档）.
+ * - 💬问答 (vault) in KbTabBar actions → 唯一常驻入口：有文件 = qa 模式 + @当前文档，
+ *   无文件 = 库级问答（不带 @文档）。主内容区头部的文档级入口（旧 kb-btn-ask）
+ *   已移除（2026-12 与 Tab 栏入口纯重复），任何状态下都不应再出现。
  * - 💬问答 empty-state CTA in「未选择文件」空状态 → 同上.
  * - 📚构建Wiki / 🩺Molio 体检 (vault) in KbTabBar actions → open + auto-send.
  * Prerequisites: `pnpm dev`.
@@ -30,8 +31,11 @@ test.describe('KB chat entry (scoped buttons)', () => {
   test('💬问答 opens chat in qa mode with @当前文档 (one click)', async ({ page }) => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('.kb-main')).toContainText('Doc', { timeout: 10_000 });
+    // 头部文档级入口已移除：问答入口统一收在 Tab 栏，任何状态下 header 都不该再有
+    await expect(page.locator('[data-testid="kb-btn-ask"]')).toHaveCount(0);
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
@@ -80,7 +84,7 @@ test.describe('KB chat entry (scoped buttons)', () => {
 
     // Click 💬问答 — a SECOND 💬 session tab opens; its active view is empty with
     // @当前文档 seeded (问答不重置 build 标签，也绝不中断 build 的 run).
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(2);
     const activeSession = panel.locator('[data-testid="kb-chat-session"]:visible');
     await expect(activeSession.locator('.file-chat-empty')).toBeVisible();
@@ -102,7 +106,7 @@ test.describe('KB chat entry (scoped buttons)', () => {
   test('💬问答 available when no file open (tab-bar entry, vault-scoped)', async ({ page }) => {
     await page.goto(`/knowledge?vault=${vault.id}`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    // 头部文档级按钮仍只在选中文件时渲染（就近上下文入口，职责不变）
+    // 头部文档级按钮已移除（入口统一在 Tab 栏），无文件时更不存在
     await expect(page.locator('[data-testid="kb-btn-ask"]')).toHaveCount(0);
     // Tab 栏常驻入口可见可用（无论是否打开文件）
     const tabAsk = page.locator('[data-testid="kb-btn-ask-tab"]');
@@ -131,7 +135,7 @@ test.describe('KB chat entry (scoped buttons)', () => {
   test('Cmd+K opens qa panel', async ({ page }) => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator('[data-testid="kb-btn-ask"]')).toBeVisible();
+    await expect(page.locator('.kb-main')).toContainText('Doc', { timeout: 10_000 });
     await page.locator('.kb-main').click();
     await page.keyboard.press('Control+KeyK');
     const panel = page.locator('[data-testid="kb-chat-panel"]');
@@ -152,8 +156,8 @@ test.describe('KB chat entry (scoped buttons)', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    // 头部文档级按钮渲染 = selectedFile 已就绪（?file= 异步解析完成），否则点击时 filePath 仍为 null
-    await expect(page.locator('[data-testid="kb-btn-ask"]')).toBeVisible({ timeout: 10_000 });
+    // 正文渲染 = selectedFile 已就绪（?file= 异步解析完成），否则点击时 filePath 仍为 null
+    await expect(page.locator('.kb-main')).toContainText('Doc', { timeout: 10_000 });
     await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(panel).toBeVisible();
     await expect(panel.locator('.file-chat-input')).toContainText(/doc\.md/);
@@ -164,7 +168,7 @@ test.describe('KB chat entry (scoped buttons)', () => {
     // （composer 草稿缓存按 会话:文件 分桶，不得让旧文件的草稿压过新种子）
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator('[data-testid="kb-btn-ask"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.kb-main')).toContainText('Doc', { timeout: 10_000 });
     await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
@@ -174,9 +178,8 @@ test.describe('KB chat entry (scoped buttons)', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc2.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator('[data-testid="kb-btn-ask"]')).toBeVisible({ timeout: 10_000 });
-    // 头部按钮可见只证明「有选中文件」——文件 tab 栏会从 localStorage 恢复旧 tab，
-    // ?file=doc2.md 异步解析有先后。等内容真正渲染出 Doc2 才能保证 selectedFile=doc2.md。
+    // 文件 tab 栏会从 localStorage 恢复旧 tab，?file=doc2.md 异步解析有先后。
+    // 等内容真正渲染出 Doc2 才能保证 selectedFile=doc2.md。
     await expect(page.locator('.kb-main')).toContainText('Doc2', { timeout: 10_000 });
     await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(panel).toBeVisible();

@@ -9,7 +9,7 @@ import * as path from 'path';
  * @priority P1
  *
  * 文件级问答面板（KB 多会话重构后）：
- * - 💬问答 (`kb-btn-ask`) 打开 `kb-chat-panel`，QA 会话空态 + composer @当前文档 badge
+ * - 💬问答 (Tab 栏 `kb-btn-ask-tab`) 打开 `kb-chat-panel`，QA 会话空态 + composer @当前文档 badge
  * - 关闭按钮 (`kb-chat-close`) 收起面板
  * - 面板助手消息具备完整消息级工具条（重生成/继续/删除）
  * Prerequisites: `pnpm dev`.
@@ -29,7 +29,8 @@ test.describe('File chat panel', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 💬问答 (document-scoped) opens the multi-session panel.
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
 
@@ -42,7 +43,8 @@ test.describe('File chat panel', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
 
@@ -65,7 +67,8 @@ test.describe('File chat panel', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await panel.locator('[data-testid="composer-input"]').fill('工具条测试');
