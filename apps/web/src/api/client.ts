@@ -3,7 +3,7 @@ import type {
   RewindResendRequest,
   ChatMessage, Project, Conversation, ConversationHistoryItem,
   ConversationHistoryPage, ListHistoryQuery,
-  Vault, TreeNode, FileContent, KbHistoryEntry, CreateVaultRequest, SampleVaultResponse,
+  Vault, TreeNode, FileContent, KbHistoryEntry, CreateVaultRequest, RelocateVaultRequest, SampleVaultResponse,
   WikiStatusResponse,
   GraphData, GraphScope, SearchResult, SearchResponse,
   AuthStatus, SendCodeResponse, User, MeResponse,
@@ -631,6 +631,20 @@ export const api = {
     if (!res.ok) {
       const err = await res.json();
       throw new Error(err.error?.message ?? `Failed to create vault: ${res.status}`);
+    }
+    return res.json();
+  },
+
+  /** 知识库文件夹被移动后重新定位（PATCH /vaults/:id）——vault id 不变，关联全保留。 */
+  async updateVaultPath(vaultId: string, nextPath: string): Promise<Vault> {
+    const res = await fetch(`${BASE}/knowledge/vaults/${vaultId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: nextPath } satisfies RelocateVaultRequest),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      throw new Error(err?.error?.message ?? `Failed to relocate vault: ${res.status}`);
     }
     return res.json();
   },

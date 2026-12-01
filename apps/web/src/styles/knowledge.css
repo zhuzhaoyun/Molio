@@ -2035,6 +2035,120 @@
   white-space: nowrap;
 }
 
+/* 失效库标记（vault.pathMissing）：文件夹被移动/删除后，列表里点名——
+   与历史页「红=已删除」pill 同一警示语言，但语义是「可修复」而非「没了」。 */
+.vm-vault-missing-badge {
+  font-size: 11px;
+  color: var(--danger, #d64545);
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vm-vault-missing-badge::before {
+  content: '⚠';
+  font-size: 12px;
+}
+
+/* 失效引导卡：替换文件面板的操作面（工具栏/搜索/树）。居中、可读、给三条出路。 */
+.kb-vault-missing-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.kb-vault-missing-card {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.kb-vault-missing-card__icon {
+  color: var(--danger, #d64545);
+}
+
+.kb-vault-missing-card__icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+.kb-vault-missing-card__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.kb-vault-missing-card__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.kb-vault-missing-card__path {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+}
+
+.kb-vault-missing-card__path-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.kb-vault-missing-card__path code {
+  font-size: 12px;
+  word-break: break-all;
+  color: var(--text-strong);
+}
+
+.kb-vault-missing-card__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb-vault-missing-card__remove {
+  color: var(--danger, #d64545);
+}
+
+.kb-vault-missing-card__form {
+  display: flex;
+  gap: 8px;
+}
+
+.kb-vault-missing-card__input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-strong);
+}
+
+.kb-vault-missing-card__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger, #d64545);
+  word-break: break-all;
+}
+
 .vm-vault-more {
   position: absolute;
   right: 8px;

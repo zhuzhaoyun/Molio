@@ -10,6 +10,7 @@ import type { TreeNode } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { useOnboardingHint } from '../../hooks/useOnboardingHint';
 import { KbFileTree } from './KbFileTree';
+import { VaultMissingCard } from './VaultMissingCard';
 import { OpenNewWindowIcon } from '../icons';
 import { openInNewWindow } from '../../utils/openWindow';
 import { DEFAULT_ROUTE } from '../../routes';
@@ -64,6 +65,19 @@ interface KbFilePanelProps {
   treeError?: string | null;
   /** 重试拉树（错误条上的「重试」）。 */
   onRetryTree?: () => void;
+  /** vault.pathMissing：文件夹已不在注册路径（被移动/删除）→ 面板内容换成失效引导卡。
+   *  文件树、搜索、新建等都藏起来——对不存在的磁盘路径做任何操作都只会失败。 */
+  vaultPathMissing?: boolean;
+  /** 失效库里 daemon 注册的旧路径（引导卡点名展示「Molio 在哪找的」）。 */
+  vaultPath?: string;
+  /** 引导卡提交迁移：新路径来自原生目录选择器（Electron）或内联输入框（浏览器）。 */
+  onRelocateSubmit?: (path: string) => void;
+  /** 迁移请求在途（引导卡按钮禁用防重复提交）。 */
+  relocating?: boolean;
+  /** 迁移失败的文案（daemon validateVaultPath 的拒绝原因原样透出）。 */
+  relocateError?: string | null;
+  /** 引导卡「移除此记录」——父层负责二次确认后调 deleteVault。 */
+  onRemoveMissingVault?: () => void;
   /** 上架当前库到资源市场。**仅管理员渲染**——调用方按权限决定传不传
    *  （未判定/非管理员不传，按钮不出现，没有任何分流 UI）。 */
   onPublishVault?: () => void;
@@ -101,6 +115,12 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   onMoveFile,
   treeError,
   onRetryTree,
+  vaultPathMissing = false,
+  vaultPath,
+  onRelocateSubmit,
+  relocating,
+  relocateError,
+  onRemoveMissingVault,
   onPublishVault,
   children,
 }, ref) {
@@ -458,6 +478,21 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
       </div>
 
       <div className="kb-file-panel__body" inert={panelCollapsed || undefined}>
+      {vaultPathMissing ? (
+        /* 文件夹已不在注册路径：整个操作面（工具栏/搜索/树）让位给失效引导卡。
+           底部 vault bar 保留——用户还能直接切到别的库。 */
+        <div className="kb-vault-missing-wrap">
+          <VaultMissingCard
+            vaultPath={vaultPath ?? ''}
+            relocating={relocating}
+            relocateError={relocateError}
+            onRelocateSubmit={(p) => onRelocateSubmit?.(p)}
+            onRemove={() => onRemoveMissingVault?.()}
+            onRetry={() => onRetryTree?.()}
+          />
+        </div>
+      ) : (
+      <>
       {/* Toolbar */}
       <div className="kb-file-toolbar">
         {/* 新建 — unified create menu: note / folder / new-window */}
@@ -770,6 +805,8 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
           onNodeDragLeave={handleNodeDragLeave}
         />
       </div>
+      </>
+      )}
 
       {/* Vault bar */}
       <div className="kb-vault-bar" onClick={onVaultClick}>

@@ -14,6 +14,7 @@ import type { ExternalRootRef } from '../core/external-roots.js';
 import { GraphCache } from '../core/graph-cache.js';
 import { filterLocalGraph } from '../core/graph-build.js';
 import { buildGraphInWorker, getGraphPositions } from '../core/vault-worker.js';
+import { vaultPathMissing, vaultPathMissingMessage } from '../core/knowledge.js';
 import { REFINE_COVERAGE, type GraphData, type GraphScope } from '@molio/contracts';
 
 // 兼容既有导入点（测试与一次性调用都从这里拿）——实现已经搬去 core/graph-build.ts。
@@ -55,6 +56,11 @@ export function graphRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    // 文件夹已不在：与树路由同一契约——200 空图会让图谱页谎称「该知识库中没有
+    // Markdown 文件」（scanTree 吞 ENOENT 的静默空库，2026-12 review Important #1）。
+    if (vaultPathMissing(vault.path)) {
+      return c.json({ error: { code: 'VAULT_PATH_MISSING', message: vaultPathMissingMessage(vault.path) } }, 404);
+    }
 
     try {
       // Mounted folders contribute nodes too — the graph must match the tree.
@@ -82,6 +88,9 @@ export function graphRoutes(
     const vault = getVault(db, c.req.param('vaultId'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    if (vaultPathMissing(vault.path)) {
+      return c.json({ error: { code: 'VAULT_PATH_MISSING', message: vaultPathMissingMessage(vault.path) } }, 404);
     }
 
     const scopeType = c.req.query('scope');
