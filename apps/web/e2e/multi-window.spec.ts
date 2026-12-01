@@ -181,7 +181,7 @@ test.describe('multi-window vault isolation', () => {
     await page.goto(`${WEB}/knowledge?vault=${vaultAId}`);
     await expect(page.locator('.kb-vault-bar__name')).toHaveText('mw-a');
     await page.locator('.kb-tree-item', { hasText: 'alpha.md' }).first().click();
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('hello');
     await input.press('Enter');
@@ -192,7 +192,7 @@ test.describe('multi-window vault isolation', () => {
     await page.goto(`${WEB}/knowledge?vault=${vaultBId}`);
     await expect(page.locator('.kb-vault-bar__name')).toHaveText('mw-b');
     await page.locator('.kb-tree-item', { hasText: 'gamma.md' }).first().click();
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input2 = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input2.fill('hello again');
     await input2.press('Enter');

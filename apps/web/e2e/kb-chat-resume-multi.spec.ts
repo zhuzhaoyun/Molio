@@ -171,7 +171,8 @@ test.describe('KB chat resume multi-session', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 会话1：发送消息一 → 进入流式
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input1 = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]:visible');
     await input1.fill(RUN_1.userMessage);
     await page.locator('[data-testid="composer-send"]').click();

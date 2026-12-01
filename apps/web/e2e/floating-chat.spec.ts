@@ -54,7 +54,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-panel"]')).toBeVisible();
     // 面板展开时按钮让位（FloatingChatButton 在 panelOpen 时返回 null）
     await expect(page.locator('[data-testid="floating-chat-btn"]')).toHaveCount(0);
@@ -71,7 +72,8 @@ test.describe('Floating chat (方案 D)', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 方案 D：KB 页不再渲染页内面板，💬问答直接展开全局面板
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-panel"]')).toBeVisible();
     await expect(page.locator('[data-testid="floating-chat-btn"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
@@ -81,7 +83,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
 
@@ -102,7 +105,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-panel"]')).toBeVisible();
 
     await clickNav(page, 'history');
@@ -125,7 +129,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await expect(panel).toHaveClass(/floating-chat-panel--dock-kb/);
@@ -145,7 +150,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
 
@@ -177,7 +183,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250); // 等开启动画结束，boundingBox 稳定
@@ -198,7 +205,8 @@ test.describe('Floating chat (方案 D)', () => {
     // 重载后宽度保留（localStorage 持久化）
     await page.reload();
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
     const persisted = (await panel.boundingBox())!.width;
@@ -212,7 +220,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -251,7 +260,8 @@ test.describe('Floating chat (方案 D)', () => {
     // 重载后高度保留（localStorage 持久化；knowledge 形态已被上一步存为悬浮，重开即浮态）
     await page.reload();
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
     const persisted = (await panel.boundingBox())!.height;
@@ -263,7 +273,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -326,7 +337,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -400,7 +412,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -420,7 +433,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await expect(panel).toHaveClass(/floating-chat-panel--dock-kb/);
@@ -439,7 +453,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(300);
@@ -471,7 +486,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(300);
@@ -499,7 +515,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(300);
@@ -536,7 +553,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -568,7 +586,8 @@ test.describe('Floating chat (方案 D)', () => {
     // 重载 → 位置保留（localStorage 持久化；knowledge 形态已是悬浮，重开即浮态）
     await page.reload();
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
     const persisted = (await panel.boundingBox())!;
@@ -582,7 +601,8 @@ test.describe('Floating chat (方案 D)', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -629,7 +649,8 @@ test.describe('Floating chat (方案 D)', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 默认停靠：打开即侧边栏（可正常看到）
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await page.waitForTimeout(250);
@@ -650,7 +671,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const activeTab = page.locator('[data-testid="kb-chat-session-tab"].is-active');
     await expect(activeTab).toHaveCSS('font-weight', '500');
@@ -661,7 +683,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const title = page.locator('[data-testid="kb-chat-session-tab"] .chat-session-tab-title');
     await title.dblclick();
@@ -679,7 +702,8 @@ test.describe('Floating chat (方案 D)', () => {
     });
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('关于 doc.md 的问题');
@@ -694,7 +718,8 @@ test.describe('Floating chat (方案 D)', () => {
 
     await page.reload();
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     // 等历史加载完成（持久化 user 消息出现）再断言，避免异步覆盖造成误判
     await expect(page.locator('[data-testid="kb-chat-panel"] .file-chat-messages')).toContainText('原始问题');
     await expect(title).toHaveText('我的会话');
@@ -706,7 +731,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page, { frameDelay: 400 });
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await panel.locator('[data-testid="composer-input"]').fill('保活测试');
@@ -738,7 +764,8 @@ test.describe('Floating chat (方案 D)', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await panel.locator('[data-testid="composer-input"]').fill('触发历史加载失败');
     await page.locator('[data-testid="composer-send"]').click();
@@ -758,7 +785,8 @@ test.describe('Floating chat (方案 D)', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     await expect(panel).toHaveClass(/floating-chat-panel--dock-kb/);
@@ -1330,7 +1358,8 @@ test.describe('Floating chat (方案 D)', () => {
 async function seedChatSession(page: import('@playwright/test').Page, text: string) {
   await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
   await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-  await page.locator('[data-testid="kb-btn-ask"]').click();
+  await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+  await page.locator('[data-testid="kb-btn-ask-tab"]').click();
   await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill(text);
   await page.locator('[data-testid="composer-send"]').click();
   await expect(

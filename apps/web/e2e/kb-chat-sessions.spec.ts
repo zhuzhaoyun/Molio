@@ -60,7 +60,8 @@ test.describe('KB chat sessions', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('关于 doc.md 的问题');
     await page.locator('[data-testid="composer-send"]').click();
@@ -76,7 +77,8 @@ test.describe('KB chat sessions', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 打开问答 → 出现 1 个会话标签
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const tabbar = page.locator('[data-testid="kb-chat-session-tabbar"]');
     await expect(tabbar).toBeVisible();
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
@@ -104,7 +106,8 @@ test.describe('KB chat sessions', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 打开问答面板 → 会话1
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
 
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
@@ -129,7 +132,8 @@ test.describe('KB chat sessions', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('持久化测试');
     await page.locator('[data-testid="composer-send"]').click();
@@ -150,7 +154,8 @@ test.describe('KB chat sessions', () => {
     });
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await input.fill('后台继续测试');
@@ -286,7 +291,8 @@ test.describe('KB chat sessions', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // 打开问答面板 → 1 个空会话标签（conversationId null，标题「新会话」）
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
 
     // 从历史下拉打开 conv-h → 就地切换：不新建标签，仍 1 个；标题从消息回填为「历史问题」
@@ -331,7 +337,8 @@ test.describe('KB chat sessions', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
     // 再开一个会话 → 2 个
     await page.locator('[data-testid="kb-chat-session-new"]').click();
@@ -386,7 +393,8 @@ test.describe('KB chat sessions', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     await page.locator('[data-testid="kb-chat-session-history"]').click();
     await expect(page.locator('[data-testid="composer-history-dropdown"]')).toBeVisible();
@@ -415,7 +423,8 @@ test.describe('KB chat sessions', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-session-history"]').click();
 
     const item = page.locator('[data-testid="composer-history-item"]');
@@ -461,7 +470,8 @@ test.describe('KB chat sessions', () => {
 
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-session-history"]').click();
     await expect(page.locator('[data-testid="composer-history-item"]')).toHaveCount(1);
 
@@ -482,7 +492,8 @@ test.describe('KB chat sessions', () => {
     await mockHistoryConv(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
 
     // 从历史下拉打开 conv-h → 当前会话就是它
     await page.locator('[data-testid="kb-chat-session-history"]').click();
@@ -512,7 +523,8 @@ test.describe('KB chat sessions', () => {
       await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
       // 库 A 里开一个问答会话
-      await page.locator('[data-testid="kb-btn-ask"]').click();
+      await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+      await page.locator('[data-testid="kb-btn-ask-tab"]').click();
       await expect(page.locator('[data-testid="kb-chat-session-tab"]')).toHaveCount(1);
       const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
       await input.fill('A 库的问题');
@@ -560,7 +572,7 @@ test.describe('KB chat sessions', () => {
     const activeMsgs = activeSession.locator('.file-chat-messages');
 
     // 会话 A：发一条并等它跑完（末句出现 = 流结束，消息集稳定，勾选 id 不会被自身流变化冲掉）。
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await activeInput.fill('A 的问题');
     await activeSend.click();
     await expect(activeMsgs).toContainText('末句-END', { timeout: 20_000 });

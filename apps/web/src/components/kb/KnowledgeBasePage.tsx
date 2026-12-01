@@ -1627,10 +1627,11 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
           onReorder={handleReorderTab}
           actions={
             <>
-              {/* 💬问答 — vault 级常驻入口：有文件 = 带 @文档上下文，无文件 = 库级问答 */}
+              {/* 💬问答 — vault 级常驻入口（唯一问答入口）：有文件 = 带 @文档上下文，
+                  无文件 = 库级问答。新手引导「提问」步的脉冲也长在这颗真实按钮上。 */}
               <button
                 type="button"
-                className="kb-btn kb-btn-ghost"
+                className={`kb-btn kb-btn-ghost${onboardingHint === 'ask' && !noRuntime ? ' kb-guide-pulse' : ''}`}
                 onClick={handleOpenQa}
                 disabled={!kb.activeVault}
                 title={kb.activeVault ? t('kb.askButton') : t('kb.cmdNeedsVault')}
@@ -1708,7 +1709,6 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
               onNewNote={() => handleNewFile()}
               onSearchFiles={() => setShowSearch(true)}
               onAskAboutFile={handleOpenQa}
-              guideAsk={onboardingHint === 'ask' && !noRuntime}
               showFileName={true}
               isEditMode={kb.isEditMode && !selectedFileReadonly}
               onToggleEdit={kb.toggleEditMode}

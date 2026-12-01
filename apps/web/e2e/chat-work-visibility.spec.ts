@@ -28,7 +28,7 @@ test.describe('KB chat — work visibility', () => {
 
   function openQaAndSend(page: import('@playwright/test').Page, text: string) {
     return (async () => {
-      await page.locator('[data-testid="kb-btn-ask"]').click();
+      await page.locator('[data-testid="kb-btn-ask-tab"]').click();
       const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
       await input.fill(text);
       await page.locator('[data-testid="composer-send"]').click();
