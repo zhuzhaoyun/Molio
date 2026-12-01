@@ -353,3 +353,192 @@ describe('downloadVecModel 镜像回退与断点续传', () => {
     assert.equal(fs.existsSync(onnxFinalPath()), false);
   });
 });
+
+// ─── 预载状态机（T4） ────────────────────────────────────────────────────────
+
+import {
+  getVecPreload,
+  initVecPreload,
+  isVecDisabled,
+  __resetVecPreloadForTest,
+  type VecPreloadDeps,
+} from '../../src/core/vec-preload.js';
+
+interface DownloadCall {
+  opts: { signal?: AbortSignal; onProgress?: (pct: number, msg: string) => void };
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}
+
+/** 可手工放行/拒绝的假下载器——观察 abort、计数单飞。 */
+function fakeDownload(delayMs = 0): { calls: DownloadCall[]; fn: VecPreloadDeps['__download'] } {
+  const calls: DownloadCall[] = [];
+  const fn = async (opts: { signal?: AbortSignal; onProgress?: (pct: number, msg: string) => void }) => {
+    const call: DownloadCall = { opts, resolve: () => {}, reject: () => {} };
+    calls.push(call);
+    let res: () => void = () => {};
+    const promise = new Promise<void>((resolve) => {
+      res = resolve;
+      call.resolve = resolve;
+    });
+    if (delayMs > 0) {
+      setTimeout(() => { opts.onProgress?.(50, 'fake'); res(); }, delayMs);
+    } else {
+      res();
+    }
+    return promise;
+  };
+  return { calls, fn };
+}
+
+
+/** 模拟「下载完成」：按清单字节数把 4 个模型文件落到 tmp 根。 */
+function writeAllModelFiles(root: string): void {
+  for (const f of VEC_MODEL_FILES) {
+    const abs = path.join(root, 'Xenova', 'bge-small-zh-v1.5', f.path);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, Buffer.alloc(f.size));
+  }
+}
+
+describe('VecPreloadManager 状态机', () => {
+  let tmp: string;
+  const savedEnv = { vec: process.env.MOLIO_VEC_DISABLED, data: process.env.MOLIO_DATA_DIR };
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vpm-'));
+    __setVecModelsRootForTest(tmp);
+    process.env.MOLIO_DATA_DIR = tmp; // dismiss 持久化落 tmp config.json
+    delete process.env.MOLIO_VEC_DISABLED;
+    __resetVecPreloadForTest();
+  });
+  afterEach(() => {
+    __setVecModelsRootForTest(null);
+    __resetVecPreloadForTest();
+    if (savedEnv.vec === undefined) delete process.env.MOLIO_VEC_DISABLED;
+    else process.env.MOLIO_VEC_DISABLED = savedEnv.vec;
+    if (savedEnv.data === undefined) delete process.env.MOLIO_DATA_DIR;
+    else process.env.MOLIO_DATA_DIR = savedEnv.data;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const twoVaults = () => [
+    { id: 'v1', path: '/tmp/v1' },
+    { id: 'v2', path: '/tmp/v2' },
+  ];
+
+  test('① idle → 自启下载 → ready，且 ensureIndex 每库恰一次（串行）', async () => {
+    const fd = fakeDownload(0);
+    const indexed: string[] = [];
+    initVecPreload({
+      listVaults: twoVaults,
+      ensureIndex: async (id) => {
+        indexed.push(id);
+        await delay(5); // 制造可观测窗口
+      },
+      __download: fd.fn,
+    });
+    const mgr = getVecPreload();
+    assert.equal(mgr.status().state, 'idle');
+    mgr.maybeAutoStart();
+    assert.equal(mgr.status().state, 'downloading');
+    fd.calls[0]!.resolve();
+    writeAllModelFiles(tmp); // 假下载「完成」= 文件落位
+    await mgr.__idleForTest();
+    assert.equal(mgr.status().state, 'ready');
+    assert.deepEqual(indexed, ['v1', 'v2'], 'bootstrap must cover each vault exactly once, in order');
+  });
+
+  test('② 下载失败 → failed{error} → start() 重下成功 → ready', async () => {
+    const fd = fakeDownload(0);
+    let attempt = 0;
+    const flaky = async (opts: { signal?: AbortSignal; onProgress?: (p: number, m: string) => void }) => {
+      attempt++;
+      if (attempt === 1) throw new Error('网络不可达');
+      return fd.fn(opts);
+    };
+    const indexed: string[] = [];
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async (id) => { indexed.push(id); }, __download: flaky });
+    const mgr = getVecPreload();
+    mgr.maybeAutoStart();
+    await mgr.__idleForTest();
+    assert.equal(mgr.status().state, 'failed');
+    assert.match(mgr.status().error ?? '', /网络不可达/);
+    mgr.start();
+    writeAllModelFiles(tmp); // 重试的「下载完成」= 文件落位
+    await mgr.__idleForTest();
+    assert.equal(mgr.status().state, 'ready');
+    assert.deepEqual(indexed, ['v1', 'v2']);
+  });
+
+  test('③ dismiss：持久化＋abort 到下载器＋此后 maybeAutoStart 不动', async () => {
+    const fd = fakeDownload(0);
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async () => {}, __download: fd.fn });
+    const mgr = getVecPreload();
+    mgr.maybeAutoStart();
+    assert.equal(fd.calls.length, 1);
+    mgr.dismiss();
+    assert.equal(fd.calls[0]!.opts.signal?.aborted, true, 'dismiss must abort the active download');
+    await mgr.__idleForTest();
+    assert.equal(mgr.status().state, 'dismissed');
+    // 持久化：重新 init（模拟重启）后仍 dismissed
+    const { loadConfig } = await import('../../src/core/config.js');
+    assert.equal(loadConfig().vecModel?.dismissed, true);
+    __resetVecPreloadForTest();
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async () => {}, __download: fakeDownload(0).fn });
+    const mgr2 = getVecPreload();
+    assert.equal(mgr2.isDismissed(), true);
+    mgr2.maybeAutoStart();
+    await mgr2.__idleForTest();
+    assert.notEqual(mgr2.status().state, 'downloading', 'dismissed vault must not auto-start');
+  });
+
+  test('④ MOLIO_VEC_DISABLED=1：status=disabled 且自启零请求', async () => {
+    process.env.MOLIO_VEC_DISABLED = '1';
+    const fd = fakeDownload(0);
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async () => {}, __download: fd.fn });
+    const mgr = getVecPreload();
+    assert.equal(mgr.status().state, 'disabled');
+    mgr.maybeAutoStart();
+    await mgr.__idleForTest();
+    assert.equal(fd.calls.length, 0);
+    assert.equal(isVecDisabled(), true);
+  });
+
+  test('⑤ 下载单飞：进行中重复 maybeAutoStart/start 不产生第二次下载', async () => {
+    const fd = fakeDownload(20);
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async () => {}, __download: fd.fn });
+    const mgr = getVecPreload();
+    mgr.maybeAutoStart();
+    mgr.maybeAutoStart();
+    mgr.start();
+    await mgr.__idleForTest();
+    assert.equal(fd.calls.length, 1);
+  });
+
+  test('⑥ isVecDisabled 两分支：env 关闸与 dismissed 都算', async () => {
+    const fd = fakeDownload(0);
+    initVecPreload({ listVaults: twoVaults, ensureIndex: async () => {}, __download: fd.fn });
+    const mgr = getVecPreload();
+    assert.equal(isVecDisabled(), false, 'no env, not dismissed');
+    mgr.dismiss();
+    assert.equal(isVecDisabled(), true, 'dismissed counts as disabled');
+    mgr.undismiss(); // 触发自启（走假下载器，不打真网络）
+    writeAllModelFiles(tmp);
+    await mgr.__idleForTest();
+    assert.equal(isVecDisabled(), false, 'undismiss reopens the gate');
+    assert.equal(mgr.status().state, 'ready');
+  });
+
+  test('⑦ 未 init 时 status 仍可用（ready/idle 按文件在不在）且不自启', async () => {
+    // 注：未 init——不调 initVecPreload
+    const mgr = getVecPreload();
+    assert.equal(mgr.status().state, 'idle');
+    mgr.maybeAutoStart();
+    await mgr.__idleForTest();
+    assert.equal(mgr.status().state, 'idle', 'no deps wired → stays idle, never downloads');
+    // 文件齐 → ready
+    writeAllModelFiles(tmp);
+    assert.equal(getVecPreload().status().state, 'ready');
+  });
+});

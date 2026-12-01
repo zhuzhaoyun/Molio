@@ -17,6 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+import { loadConfig, mergeConfig, saveConfig } from './config.js';
+
 // ─── 模型清单与本地就绪判定 ─────────────────────────────────────────────────
 
 /** 模型文件清单（相对模型目录）。下载序=小文件先行（onnx 压轴，进度条大头）。 */
@@ -189,4 +191,164 @@ async function downloadOneViaMirror(
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }
   if (base + received !== f.size) throw new Error(`不完整：收到 ${base + received}B，预期 ${f.size}B`);
+}
+
+// ─── 预载状态机（单例） ──────────────────────────────────────────────────────
+
+export type VecPreloadState = 'disabled' | 'dismissed' | 'idle' | 'downloading' | 'failed' | 'ready';
+
+export interface VecPreloadStatus {
+  state: VecPreloadState;
+  /** 0–100，仅 downloading 态 */
+  progress?: number;
+  message?: string;
+  /** 仅 failed 态 */
+  error?: string;
+}
+
+/** daemon 接线依赖（server.ts init 时注入；测试注入假件）。 */
+export interface VecPreloadDeps {
+  listVaults(): Array<{ id: string; path: string }>;
+  /** 下载完成后逐库触发向量构建（串行；实现=ensureVecIndexed 的适配）。 */
+  ensureIndex(vaultId: string, vaultPath: string): Promise<void>;
+  /** 测试注入假下载器；缺省 downloadVecModel。 */
+  __download?: typeof downloadVecModel;
+  /** start() 重试前复位嵌入器降级标记（T5 落地后接 TransformersEmbedder.resetFailed）。 */
+  __resetEmbedder?: () => void;
+}
+
+function readDismissedConfig(): boolean {
+  try {
+    return loadConfig().vecModel?.dismissed === true;
+  } catch {
+    return false;
+  }
+}
+
+class VecPreloadManager {
+  private deps: VecPreloadDeps | null = null;
+  /** 当前「下载＋逐库 bootstrap」整体 promise；null=空闲。 */
+  private op: Promise<void> | null = null;
+  private downloading = false;
+  private progress = 0;
+  private message = '';
+  private lastError: string | undefined;
+  private controller?: AbortController;
+  /** 构造时读 config 一次，dismiss/undismiss 时更新——isVecDisabled 在搜索路径
+   *  上被每请求调用，禁止每次读文件（红线：层 2 不给层 1 添 I/O）。 */
+  private dismissedCache = readDismissedConfig();
+
+  status(): VecPreloadStatus {
+    if (process.env.MOLIO_VEC_DISABLED === '1') return { state: 'disabled' };
+    if (this.dismissedCache) return { state: 'dismissed' };
+    if (this.downloading) return { state: 'downloading', progress: this.progress, message: this.message };
+    if (this.lastError) return { state: 'failed', error: this.lastError };
+    if (isVecModelPresent()) return { state: 'ready' };
+    return { state: 'idle' };
+  }
+
+  /** 启动自启（server listen 后调一次；fire-and-forget，本方法不抛）。 */
+  maybeAutoStart(): void {
+    if (process.env.MOLIO_VEC_DISABLED === '1' || this.dismissedCache) return;
+    if (this.op) return; // 单飞：下载中/bootstrap 中一律不再触发
+    if (isVecModelPresent()) return; // 已就绪（重启后常态）——交给 sweeper/搜索侧保鲜
+    this.begin();
+  }
+
+  /** 手动重试（UI 重试按钮）：failed/idle → 重新下载。 */
+  start(): void {
+    if (process.env.MOLIO_VEC_DISABLED === '1' || this.dismissedCache) return;
+    if (this.op) return;
+    this.lastError = undefined;
+    this.deps?.__resetEmbedder?.();
+    this.begin();
+  }
+
+  dismiss(): void {
+    saveConfig(mergeConfig({ vecModel: { dismissed: true } }));
+    this.dismissedCache = true;
+    this.lastError = undefined;
+    this.controller?.abort();
+  }
+
+  undismiss(): void {
+    saveConfig(mergeConfig({ vecModel: { dismissed: false } }));
+    this.dismissedCache = false;
+    this.maybeAutoStart();
+  }
+
+  isDismissed(): boolean {
+    return this.dismissedCache;
+  }
+
+  /** 测试等待当前操作（下载＋bootstrap）收敛（吞掉拒绝——拒绝已转 failed 态）。 */
+  __idleForTest(): Promise<void> {
+    return this.op?.catch(() => {}) ?? Promise.resolve();
+  }
+
+  private begin(): void {
+    if (!this.deps) return; // 未接线（单测裸调/异常时序）绝不打真网络
+    this.downloading = true;
+    this.progress = 0;
+    this.message = '准备下载向量模型';
+    this.controller = new AbortController();
+    const controller = this.controller;
+    const deps = this.deps;
+    const run = (async () => {
+      const dl = deps.__download ?? downloadVecModel;
+      try {
+        await dl({
+          signal: controller.signal,
+          onProgress: (pct, msg) => {
+            this.progress = pct;
+            this.message = msg;
+          },
+        });
+      } finally {
+        this.downloading = false;
+      }
+      // 下载成功 → 逐库串行 bootstrap；dismiss/关闸随时停（Ruling：进行中的
+      // 单个建索引让它跑完，中断收益为零）。
+      for (const v of deps.listVaults()) {
+        if (process.env.MOLIO_VEC_DISABLED === '1' || this.dismissedCache) return;
+        try {
+          await deps.ensureIndex(v.id, v.path);
+        } catch {
+          // 单库构建失败不拖垮整体；该库搜索侧自降级（createVecSide 语义）
+        }
+      }
+    })();
+    this.op = run;
+    void run
+      .catch((err) => {
+        // abort（dismiss）的报错不落 failed 态——dismissed 分支已优先于 failed
+        if (!this.dismissedCache) this.lastError = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        if (this.op === run) this.op = null;
+        this.controller = undefined;
+      });
+  }
+}
+
+let manager: VecPreloadManager | undefined;
+
+export function getVecPreload(): VecPreloadManager {
+  manager ??= new VecPreloadManager();
+  return manager;
+}
+
+export function initVecPreload(deps: VecPreloadDeps): void {
+  getVecPreload();
+  manager!.deps = deps;
+}
+
+/** 测试隔离：丢弃单例（含 dismissedCache，重新读 config）。 */
+export function __resetVecPreloadForTest(): void {
+  manager = undefined;
+}
+
+/** 全项目统一向量闸：env 关闸（E2E/逃生门）或用户 dismissed。每请求调用，零 I/O。 */
+export function isVecDisabled(): boolean {
+  return process.env.MOLIO_VEC_DISABLED === '1' || getVecPreload().isDismissed();
 }
