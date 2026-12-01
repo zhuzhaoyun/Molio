@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getVault, type SqliteDb } from './db.js';
-import { isIndexableExt, registerBuild, getInflight, MAX_INDEX_FILE_BYTES } from './vault-search.js';
+import { isIndexableExt, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 
 export const EMBED_MODEL_ID = 'Xenova/bge-small-zh-v1.5';
@@ -244,20 +244,26 @@ export async function vecBuildVault(
   await walk(vaultPath, '');
 
   // 收尾清除磁盘上已消失的路径（含换模型后的旧行——seen 按 rel 记，模型切换的
-  // 行还在 seen 里，由「三要素不一致→重算」处理，不在此误删）
-  const known = db.prepare('SELECT file_path FROM vault_files_vec WHERE vault_id = ?')
-    .all(vaultId) as Array<{ file_path: string }>;
-  const stale = known.map((r) => r.file_path).filter((p) => !seen.has(p));
-  const removed = stale.length;
-  if (removed > 0) {
-    const del = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
-    const batch = db.transaction((paths: string[]) => {
-      for (const p of paths) del.run(vaultId, p);
-    });
-    const chunk = yieldEvery > 0 ? yieldEvery : removed;
-    for (let i = 0; i < removed; i += chunk) {
-      if (i > 0) await new Promise((resolve) => setImmediate(resolve));
-      batch(stale.slice(i, i + chunk));
+  // 行还在 seen 里，由「三要素不一致→重算」处理，不在此误删）。
+  // shouldStop 中途收工时必须跳过：seen 不完整，未走到的文件不是「已消失」——
+  // 误删会让「已语义化」的库整库打回空表（保鲜门槛失活 + 首搜重付全库嵌入），
+  // 与 reindexVault 的中途防误删同款。
+  let removed = 0;
+  if (!shouldStop()) {
+    const known = db.prepare('SELECT file_path FROM vault_files_vec WHERE vault_id = ?')
+      .all(vaultId) as Array<{ file_path: string }>;
+    const stale = known.map((r) => r.file_path).filter((p) => !seen.has(p));
+    removed = stale.length;
+    if (removed > 0) {
+      const del = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
+      const batch = db.transaction((paths: string[]) => {
+        for (const p of paths) del.run(vaultId, p);
+      });
+      const chunk = yieldEvery > 0 ? yieldEvery : removed;
+      for (let i = 0; i < removed; i += chunk) {
+        if (i > 0) await new Promise((resolve) => setImmediate(resolve));
+        batch(stale.slice(i, i + chunk));
+      }
     }
   }
   return { indexed, removed };
@@ -322,6 +328,13 @@ export async function vecSearch(
     }
   }
 
+  // 空表＝此刻没有可用向量数据（建库失败后的 seeded 空表 / 库被清空）：诚实报
+  // available:false——2 字查询据此落回 LIKE 兜底，而不是谎报可用拿空页糊弄
+  //（≥3 侧无观感差：无向量行时融合本来就是纯字面）。也省掉一次白付的查询嵌入。
+  if (!db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId)) {
+    return { available: false, results: [] };
+  }
+
   let queryVec: Float32Array;
   try {
     queryVec = (await embedder.embed([trimmed]))[0]!;
@@ -340,4 +353,32 @@ export async function vecSearch(
   }
   scored.sort((x, y) => y.score - x.score);
   return { available: true, results: scored.slice(0, limit) };
+}
+
+/**
+ * 搜索侧注入的向量面（切片② 接线）：searchVaultFiles 的 opts.vec 由此构造。
+ * 首建不阻塞搜索（红线：层 2 永不拖慢层 1）——空表＋未 seeded＋无 in-flight 时
+ * 后台 fire-and-forget 建库、本轮降级 available:false（调用方退纯字面，用户无感）；
+ * 其余情况走 vecSearch（它内部处理 in-flight 等待与空表扫描）。seeded 用与
+ * vecSearch 同一个 WeakMap，双入口不会重复触发建库。建库失败（多为模型侧）
+ * 吞掉静默降级，重试时机＝进程重启（embedder.failed 置位后同样走降级）。
+ */
+export function createVecSide(db: SqliteDb, vaultId: string, vaultPath: string, embedder: Embedder): VecSide {
+  return {
+    async search(query: string, limit: number): Promise<VecSearchResult> {
+      const empty = !db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId);
+      if (empty && !getInflight(db, vaultId, 'vec') && !vecSeeded.get(db)?.has(vaultId)) {
+        let seeded = vecSeeded.get(db);
+        if (!seeded) {
+          seeded = new Set<string>();
+          vecSeeded.set(db, seeded);
+        }
+        seeded.add(vaultId);
+        void registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder))
+          .catch(() => {});
+        return { available: false, results: [] };
+      }
+      return vecSearch(db, vaultId, vaultPath, query, embedder, limit);
+    },
+  };
 }

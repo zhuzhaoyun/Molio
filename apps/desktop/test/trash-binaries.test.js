@@ -20,6 +20,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 守卫与 prepare-resources 必须共用同一份扫描实现（见该模块头注释）——
+// 本文件的本地 findUrlLiterals/isSkipped 已抽出，勿在此重定义。
+import { findUrlLiterals, isSkipped } from '../scripts/lib/daemon-url-literals.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const prepareResourcesPath = path.resolve(__dirname, '../scripts/prepare-resources.mjs');
@@ -113,22 +116,8 @@ describe('bundled daemon.mjs: every import.meta.url binary is packaged', () => {
   const daemonBundle = path.join(resourcesDaemonDir, 'daemon.mjs');
   const hasBundle = existsSync(daemonBundle);
 
-  function findUrlLiterals(src) {
-    const out = [];
-    const re = /new URL\(\s*(['"])([^'"]+)\1\s*,\s*import\.meta\.url\s*\)/g;
-    let m;
-    while ((m = re.exec(src)) !== null) {
-      out.push(m[2]);
-    }
-    return out;
-  }
-
-  function isSkipped(literal) {
-    if (literal.startsWith('node:')) return true;
-    if (/[\\/]/.test(literal)) return true; // path separator → not a sibling file
-    if (/\.(js|mjs|cjs|ts)$/i.test(literal)) return true; // inlined source
-    return false;
-  }
+  // findUrlLiterals / isSkipped 来自 scripts/lib/daemon-url-literals.mjs（文件头
+  // 已导入）——守卫与 prepare-resources 共用同一份扫描实现，不许分叉。
 
   it('should have daemon.mjs built (or skip)', { skip: !hasBundle }, () => {
     assert.ok(hasBundle, 'daemon.mjs should exist after prepare-resources');
