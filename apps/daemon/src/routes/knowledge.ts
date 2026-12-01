@@ -231,8 +231,12 @@ export function knowledgeRoutes(
     // isReady=false ⇒ 树/图谱缓存按既有门控自然不吃旧路径的值。
     treeCache.invalidate(vault.id);
     void vaultWatcher.watch(vault.id, nextPath).catch(() => {});
-    addKbHistory(db, vault.id, 'edit', `知识库路径迁移至 ${nextPath}`);
     const updated = getVault(db, vault.id)!;
+    // 技能副本当场重铺：新目录可能没有 .claude（同步工具做副本时常跳过点目录），
+    // 不能等下一次 daemon 重启才补。reconcileVault 自身 best-effort（失败只 warn，
+    // 且此刻新路径必然存在，不会触发「复活旧路径」的短路——短路只挡失效路径）。
+    reconcileVault(db, updated);
+    addKbHistory(db, vault.id, 'edit', `知识库路径迁移至 ${nextPath}`);
     return c.json({ ...updated, pathMissing: false, fileCount: countFilesSafe(updated.path) });
   });
 

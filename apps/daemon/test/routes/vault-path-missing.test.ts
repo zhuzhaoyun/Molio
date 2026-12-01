@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { knowledgeRoutes } from '../../src/routes/knowledge.js';
 import { openDatabase, closeDatabase, createVault } from '../../src/core/db.js';
 import { VaultWatcher } from '../../src/core/vault-watcher.js';
+import { seedBuiltinSkills } from '../../src/core/skills/builtin.js';
 
 /**
  * 知识库文件夹被移动/删除后的失效检测（VAULT_PATH_MISSING）。
@@ -202,6 +203,9 @@ describe('PATCH /vaults/:id — relocate a missing vault to its new folder', () 
     writeFileSync(join(vaultBDir, 'b.md'), 'b\n');
 
     db = openDatabase(tempDir);
+    // daemon 启动时会把 bundled 技能种进 skills 表（再由 fan-out 铺到各库）——
+    // 进程内测试没有启动序列，补 seed 让「重定位后重铺技能」可被断言。
+    seedBuiltinSkills(db);
     vaultAId = createVault(db, 'reloc-a', vaultDir).id;
     vaultBId = createVault(db, 'reloc-b', vaultBDir).id;
     const root = new Hono();
@@ -254,6 +258,13 @@ describe('PATCH /vaults/:id — relocate a missing vault to its new folder', () 
     assert.equal(treeRes.status, 200);
     const tree = (await json(treeRes))['tree'] as TreeNodeRow[];
     assert.ok(tree.some((n) => n.path === 'moved.md'), `tree should contain moved.md, got: ${JSON.stringify(tree)}`);
+
+    // 技能副本跟上：新目录可能没有 .claude（比如同步工具跳过点目录做的副本），
+    // 重定位必须当场重铺，而不是等下一次 daemon 重启（review Important #2）
+    assert.ok(
+      existsSync(join(newDir, '.claude', 'skills')),
+      'relocate must re-provision skills into the new folder',
+    );
 
     assert.equal(existsSync(vaultDir), false, 'old path must not be resurrected by relocation');
   });
