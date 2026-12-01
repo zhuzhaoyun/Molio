@@ -1073,6 +1073,8 @@ const en: Record<string, string> = {
   'vault.removeTitle': 'Remove vault',
   'vault.removeMessage':
     'Remove vault "{name}" from the list? This only removes it from the app — your local files are not deleted. Files stay at {path}.',
+  'vault.removeMissingMessage':
+    'Remove vault "{name}" from the list? This only removes the record — your local files are not deleted. Files stay on your disk (at their new location).',
   // Vault folder missing (moved/deleted): list badge + guidance card
   'vault.pathMissingBadge': 'Folder not at this path',
   'kb.vaultMissingTitle': 'Vault folder is not at this path',

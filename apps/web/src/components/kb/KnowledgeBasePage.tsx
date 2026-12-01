@@ -833,7 +833,8 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     setConfirmDialog({
       show: true,
       title: t('vault.removeTitle'),
-      message: t('vault.removeMessage', { name: vault.name, path: vault.path }),
+      // 失效库专用文案：通用版「文件仍保留在 {path}」在这里是失真的（旧路径已不在）
+      message: t('vault.removeMissingMessage', { name: vault.name }),
       confirmLabel: t('vault.remove'),
       danger: true,
       onConfirm: () => { void kb.deleteVault(vault.id); },
@@ -1913,6 +1914,12 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
         onOpen={kb.openVault}
         onDelete={kb.deleteVault}
         onExternalRootsChanged={handleExternalRootsChanged}
+        missingVaultPath={kb.activeVault?.pathMissing === true ? kb.activeVault?.path ?? null : null}
+        relocating={relocating}
+        relocateError={relocateError}
+        onRelocateSubmit={(p) => { void handleRelocateSubmit(p); }}
+        onRetryMissingVault={handleMissingRetry}
+        onRemoveMissingVault={handleRemoveMissingVault}
       />
 
       {/* Import modal */}

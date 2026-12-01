@@ -1078,6 +1078,8 @@ const zh: Record<string, string> = {
   'vault.removeTitle': '移除知识库',
   'vault.removeMessage':
     '确定从列表中移除知识库「{name}」？这只会从应用中移除，不会删除本地文件——文件仍保留在 {path}。',
+  'vault.removeMissingMessage':
+    '确定从列表中移除知识库「{name}」？这只会从应用中移除记录，不会删除本地文件——文件仍保留在你的磁盘上（移动后的位置）。',
   // ── 知识库文件夹失效（被移动/删除）：列表徽标 + 引导卡 ──
   'vault.pathMissingBadge': '文件夹不在此路径',
   'kb.vaultMissingTitle': '知识库文件夹不在此路径',

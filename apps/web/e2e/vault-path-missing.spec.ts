@@ -32,6 +32,8 @@ let vaultPath = '';
 let movedPath = '';
 let vaultId = '';
 const vaultName = `e2e-vault-missing-${Date.now()}`;
+/** 用例内自建自清理的额外库（manager-click 用例），afterAll 统一回收。 */
+const createdVaults: Array<{ id: string; paths: string[] }> = [];
 
 test.beforeAll(async () => {
   vaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-e2e-vpm-'));
@@ -62,6 +64,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (vaultId) {
     await fetch(`${DAEMON}/knowledge/vaults/${vaultId}`, { method: 'DELETE' }).catch(() => {});
+  }
+  for (const v of createdVaults) {
+    await fetch(`${DAEMON}/knowledge/vaults/${v.id}`, { method: 'DELETE' }).catch(() => {});
+    for (const p of v.paths) fs.rmSync(p, { recursive: true, force: true });
   }
   for (const p of [vaultPath, movedPath]) {
     if (p) fs.rmSync(p, { recursive: true, force: true });
@@ -127,4 +133,55 @@ test('relocate via inline path input restores the tree and clears the badge', as
   const row = page.locator('.vm-vault-item').filter({ hasText: vaultName });
   await expect(row).toBeVisible({ timeout: 5_000 });
   await expect(row.locator('[data-testid="vault-path-missing-badge"]')).toHaveCount(0);
+});
+
+test('manager-click flow: remediation surfaces INSIDE the vault manager (no need to close it)', async ({ page }) => {
+  // 用户旅程实抓（#447 review）：点击失效库行 → 就地切换且管理器不收起 →
+  // 右栏还是普通动作卡，补救被挡在弹层后面（「闪了一下」= 弹层背后面板翻了卡）。
+  // 契约：点中失效库后，管理器右栏当场换成补救面板，迁移全程不离开弹层。
+  const nameB = `e2e-vault-missing-mgr-${Date.now()}`;
+  const pathB = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-e2e-vpm-mgr-'));
+  fs.writeFileSync(path.join(pathB, 'in-b.md'), '# in b\n');
+  const resB = await fetch(`${DAEMON}/knowledge/vaults`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: nameB, path: pathB }),
+  });
+  expect(resB.ok, `vault B POST failed: ${resB.status}`).toBe(true);
+  const idB = (await resB.json()).id as string;
+  const movedB = pathB + '-moved';
+  fs.renameSync(pathB, movedB);
+  createdVaults.push({ id: idB, paths: [pathB, movedB] });
+
+  await page.goto(`/knowledge?vault=${idB}`);
+  await expect(page.locator('.kb-file-panel')).toBeVisible({ timeout: 10_000 });
+
+  await page.locator('.kb-vault-bar').first().click();
+  await expect(page.locator('.vm-overlay')).toBeVisible({ timeout: 5_000 });
+  const rowB = page.locator('.vm-vault-item').filter({ hasText: nameB });
+  await expect(rowB).toBeVisible({ timeout: 5_000 });
+  await rowB.click();
+
+  // 右栏当场换成补救面板——不需要关掉管理器
+  const cardInManager = page.locator('.vm-overlay [data-testid="kb-vault-missing-card"]');
+  await expect(cardInManager).toBeVisible({ timeout: 10_000 });
+  await expect(cardInManager.locator('code')).toContainText(pathB);
+
+  // 直接在管理器里完成迁移（浏览器分支：内联输入框）
+  await cardInManager.locator('[data-testid="kb-vault-missing-relocate"]').click();
+  const inputInManager = page.locator('.vm-overlay [data-testid="kb-vault-missing-input"]');
+  await expect(inputInManager).toBeVisible({ timeout: 5_000 });
+  await inputInManager.fill(movedB);
+  await page.locator('.vm-overlay [data-testid="kb-vault-missing-submit"]').click();
+
+  // 迁移完成：右栏回到正常动作面板（外部素材根设置区可见），弹层不用关
+  await expect(cardInManager).toHaveCount(0);
+  await expect(page.locator('.vm-overlay [data-testid="external-root-section"]')).toBeVisible({ timeout: 10_000 });
+
+  // 关掉管理器：树已在，内容可见
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.vm-overlay')).toBeHidden({ timeout: 5_000 });
+  await expect(
+    page.locator('.kb-tree-item').filter({ hasText: 'in-b.md' }).first(),
+  ).toBeVisible({ timeout: 10_000 });
 });
