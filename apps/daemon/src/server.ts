@@ -30,7 +30,9 @@ import { FeishuService } from './core/feishu/service.js';
 import { ConversationService } from './core/conversations/service.js';
 import { listExternalRoots } from './core/db.js';
 import { createKnowledgeServices } from './knowledge-services.js';
-import { createVecSide, getSharedEmbedder } from './core/vault-vec.js';
+import { createVecSide, ensureVecIndexed, getSharedEmbedder, queueVecBuild } from './core/vault-vec.js';
+import { initVecPreload, isVecDisabled } from './core/vec-preload.js';
+import { vecPreloadRoutes } from './routes/vec-preload.js';
 import { disposeVaultWorkers } from './core/vault-worker.js';
 import { createPreloadManager } from './core/preload-manager.js';
 import { preloadRoutes } from './routes/preload.js';
@@ -41,6 +43,14 @@ export const conversationService = new ConversationService(db);
 export const weixinService = new WeixinService(runManager, conversationService, db);
 export const feishuService = new FeishuService(runManager, conversationService, db);
 export const { vaultWatcher, vaultIndexSweeper, graphCache, treeCache } = createKnowledgeServices(db);
+// 切片③：向量模型预载链接线——下载完成后逐库 bootstrap（过串行队列，与 sweeper/
+// 搜索 bootstrap 互不并发）；重试前复位嵌入器降级标记。
+initVecPreload({
+  listVaults: () => db.prepare('SELECT id, path FROM vaults').all() as Array<{ id: string; path: string }>,
+  ensureIndex: (vaultId, vaultPath) =>
+    queueVecBuild(() => ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), {})),
+  __resetEmbedder: () => getSharedEmbedder().resetFailed(),
+});
 export const preloadManager = createPreloadManager();
 // 云端认证 client（懒读 MOLIO_AUTH_URL，未设置时回落内置官方地址
 // DEFAULT_AUTH_URL；显式空白才算未配置 → 登录端点回 503）。
@@ -125,11 +135,11 @@ app.route(
       void graphWarmer(vault, listExternalRoots(db, vault.id).map((r) => ({ label: r.label, target: r.target })));
     }, 1500);
     graphWarmTimer.unref?.();
-  }, process.env.MOLIO_VEC_DISABLED === '1'
-    // 切片② 逃生门：本机缓存过真模型时，融合排序会改变 kb-search 等字面排序断言
-    // 的观感——设 1 即全链路回到纯字面（响应无 source 字段，行为与合并前逐字节一致）。
-    ? undefined
-    : (vaultId, vaultPath) => createVecSide(db, vaultId, vaultPath, getSharedEmbedder())),
+  },
+  // 切片② 逃生门＋切片③ 动态闸：MOLIO_VEC_DISABLED=1 时全链路回到纯字面（响应无
+  // source 字段，行为与合并前逐字节一致）；用户 dismissed 同样即时生效（每请求求值，
+  // 不再是接线时一次性的 ternary）。
+  (vaultId, vaultPath) => isVecDisabled() ? undefined : createVecSide(db, vaultId, vaultPath, getSharedEmbedder())),
 );
 app.route('/api/publish', publishRoutes());
 app.route('/api/proxy', proxyRoutes());
@@ -137,6 +147,7 @@ app.route('/api/graph', graphRoutes(db, graphCache, (vaultId) => vaultWatcher.is
 app.route('/api/weixin', weixinRoutes(weixinService));
 app.route('/api/feishu', feishuRoutes(feishuService));
 app.route('/api/preload', preloadRoutes(preloadManager));
+app.route('/api/vec-preload', vecPreloadRoutes(db));
 app.route('/api/maintenance', maintenanceRoutes(db));
 app.route('/api/quiz', quizRoutes(db));
 app.route('/api/auth', authRoutes(authClient));

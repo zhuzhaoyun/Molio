@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { app, db, runManager, weixinService, feishuService, vaultWatcher, preloadManager, authClient } from './server.js';
+import { getVecPreload } from './core/vec-preload.js';
 import { initSkillLibrary } from './core/skills/builtin.js';
 import { reconcileAllVaultsAsync, cleanupLegacyGlobalSync } from './core/skills/vault-config.js';
 import { quarantineRetiredWithOverlay } from './core/skills/retire-guard.js';
@@ -154,6 +155,16 @@ async function runDeferredStartupChores(): Promise<void> {
     vaultWatcher.start();
   } catch (err) {
     console.error('[startup] vault watcher start failed:', err instanceof Error ? err.message : err);
+  }
+
+  // 切片③：向量模型预载——启动即后台下载（23MB，ModelScope→hf-mirror→OSS），
+  // 完成后逐库建索引；三态进度经 /api/vec-preload/status 暴露给 KB 状态条。
+  // fire-and-forget：失败只进 failed 态等 UI 重试，绝不影响启动或搜索（红线）。
+  try {
+    getVecPreload().maybeAutoStart();
+    console.log(`[startup] phase=vec-preload-kick atMs=${elapsedMs()}`);
+  } catch (err) {
+    console.error('[startup] vec preload kick failed:', err instanceof Error ? err.message : err);
   }
 
   // Check which heavy skill tools are already installed. Results are stored in
