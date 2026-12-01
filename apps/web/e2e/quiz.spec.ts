@@ -1152,9 +1152,14 @@ test.describe('Quiz interaction block', () => {
     // 非空草稿计入进度（整卷口径 3 题）：插入一个符号就算已答。
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 1/3');
     // 清空文本 → 回到未答；再输入正文 → 又算已答。
-    await card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]').fill('');
-    // 满载 runner 上主线程可能冻结 >5s（CI 实抓：fill 后 5s 内 14 次采样全是陈旧的
-    // 1/3——与图谱重 spec 并跑的负载窗口），加宽到 15s 等冻结过去，不赌调度
+    // 清空必须走真实键盘（点选 → 全选 → Backspace）：fill('') 是「设 DOM 值 +
+    // 派发合成 input」，在某些 React valueTracker 时序下会被去重吞掉——onChange
+    // 根本不触发（#446 CI 实抓：面包屑日志显示 fill 后 15s 内零状态变更，进度
+    // 卡死 1/3、textarea 被 React 受控恢复写回 √）。真实键盘事件对去重免疫。
+    const q3Input = card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]');
+    await q3Input.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 0/3', { timeout: 15_000 });
     await card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]').fill('证明过程……');
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 1/3');
@@ -1184,7 +1189,12 @@ test.describe('Quiz interaction block', () => {
     await expect(subjectRow.locator('[data-testid="quiz-subject-symbol-tray"]')).toBeVisible();
     await subjectRow.locator('[data-testid="quiz-symbol-btn"][data-char="√"]').click();
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 1/3');
-    await card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]').fill('');
+    // 清空同走真实键盘（#447 CI 实抓：fill('') 在 bundle 时序下被 valueTracker
+    // 去重吞掉，进度卡死 1/3——与上面 #446 修的是同一颗雷的另一处）
+    const q3Input = card.locator('[data-testid="quiz-subject-input"][data-question-id="q3"]');
+    await q3Input.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     await expect(card.locator('[data-testid="quiz-progress"]')).toHaveText('已作答 0/3');
 
     // turn_end 落地（终结→指纹重算→key 翻转往返）后：清空必须存活

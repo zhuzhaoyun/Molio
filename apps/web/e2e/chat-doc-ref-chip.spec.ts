@@ -35,7 +35,8 @@ test.describe('Chat — 文档引用 chip', () => {
     // 相对路径走 baseURL：不硬编码 web 端口（MOLIO_E2E_WEB_PORT 平移时才不会打空）
     await page.goto(`/knowledge?vault=${vault.id}&file=笔记.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel.locator('[data-testid="composer-input"]')).toBeVisible({ timeout: 5_000 });
     return panel;

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import trash from 'trash';
-import type { TreeNode, FileContent, SearchResult } from '@molio/contracts';
+import type { TreeNode, FileContent } from '@molio/contracts';
 import { detectEncoding, decodeAll, decideReadStrategy, FileTooLargeError, ENCODING_SAMPLE_BYTES } from './encoding.js';
 // Pruning predicate + caps live in a dependency-free module so importing them
 // (e.g. from VaultWatcher) does not transitively load encoding.ts.
@@ -639,7 +639,7 @@ export function resolveCanonicalPath(
  * authentication (CORS allows any localhost origin), so this guard is the
  * primary boundary against path-traversal exfiltration.
  */
-function assertWithinVault(vaultPath: string, resolved: string): void {
+export function assertWithinVault(vaultPath: string, resolved: string): void {
   const vaultRoot = path.resolve(vaultPath);
   if (resolved !== vaultRoot && !resolved.startsWith(vaultRoot + path.sep)) {
     throw new Error('Path traversal not allowed');
@@ -885,6 +885,27 @@ export function listPublishableTopDirs(vaultPath: string): string[] {
 }
 
 // ─── Vault root path validation ───
+
+/**
+ * 磁盘上这个 vault 根目录还活着吗？false 的情况：
+ *   - 路径不存在（用户移动/改名/删除了文件夹）
+ *   - 断链 symlink（existsSync 语义天然覆盖）
+ *   - 路径存在但是普通文件——readdir 会失败，scanTree 会吞成空树，
+ *     与「文件夹没了」同样按失效处理。
+ * 注意：目录存在但不可读（EACCES）不算失效——那是权限问题，另有报错路径。
+ */
+export function vaultPathMissing(vaultPath: string): boolean {
+  try {
+    return !fs.statSync(vaultPath).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
+/** 树请求/写闸返回给前端的失效文案——点名路径，暗示「文件没丢，位置变了」。 */
+export function vaultPathMissingMessage(vaultPath: string): string {
+  return `知识库文件夹不在此路径，可能已被移动或删除：${vaultPath}`;
+}
 
 /** Why validateVaultPath rejected a candidate vault root. */
 export interface VaultPathIssue {
@@ -1144,3 +1165,8 @@ const MIME_TYPES: Record<string, string> = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.xls': 'application/vnd.ms-excel',
 };
+
+/**
+ * 全文搜索已改走 FTS5 索引（vault-search.ts 的 searchVaultFiles，检索 P0 层 1）。
+ * 旧的 walk+includes 实现随 #329 下线；这里不再保留死代码。
+ */

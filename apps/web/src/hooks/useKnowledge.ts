@@ -196,6 +196,8 @@ interface UseKnowledgeReturn {
   // Actions
   selectVault: (id: string) => void;
   createVault: (name: string, path: string, description?: string) => Promise<void>;
+  /** 知识库文件夹被移动后的重新定位：改注册路径（vault id 不变）并重拉树。 */
+  relocateVault: (id: string, nextPath: string) => Promise<void>;
   refreshVaults: () => Promise<void>;
   openVault: (path: string) => Promise<void>;
   deleteVault: (id: string) => Promise<void>;
@@ -522,6 +524,17 @@ export function useKnowledge(): UseKnowledgeReturn {
     vaultStore.setActiveVaultId(vault.id);
   }, []);
 
+  // 重新定位（PATCH /vaults/:id）：vault id 不变 ⇒ 会话关联/入库状态/外部素材根
+  // 全保留。文件夹内容原样（同盘移动），相对路径不变 ⇒ 选中文件与打开的 Tab 仍有效，
+  // 不清 selection；只重拉树让 pathMissing 消失、新内容可见。
+  const relocateVault = useCallback(async (id: string, nextPath: string) => {
+    const updated = await api.updateVaultPath(id, nextPath);
+    const next = vaultsRef.current.map((v) => (v.id === id ? updated : v));
+    setVaults(next);
+    vaultStore.setVaults(next);
+    await loadTree(id);
+  }, [loadTree]);
+
   const deleteVault = useCallback(async (id: string) => {
     await api.deleteVault(id);
     const next = vaultsRef.current.filter((v) => v.id !== id);
@@ -781,6 +794,7 @@ export function useKnowledge(): UseKnowledgeReturn {
     showCoseInstallPrompt,
     selectVault,
     createVault,
+    relocateVault,
     refreshVaults,
     deleteVault,
     selectFile,

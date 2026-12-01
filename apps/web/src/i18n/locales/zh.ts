@@ -270,7 +270,7 @@ const zh: Record<string, string> = {
   'output.tabChanges': '变更',
   'output.changesEmpty': '没有可展示的变更',
   'output.tabSources': '引用',
-  'output.sourcesEmpty': '本次会话还没有引用过文件',
+  'output.sourcesEmpty': '本次会话还没有引用过知识库内的文件',
   'output.sourcesUrls': '网页链接 {n}',
   'output.titleSources': '会话引用',
   'output.statsSources': '引用 {files} 个文件 · 共 {reads} 次',
@@ -1078,6 +1078,21 @@ const zh: Record<string, string> = {
   'vault.removeTitle': '移除知识库',
   'vault.removeMessage':
     '确定从列表中移除知识库「{name}」？这只会从应用中移除，不会删除本地文件——文件仍保留在 {path}。',
+  'vault.removeMissingMessage':
+    '确定从列表中移除知识库「{name}」？这只会从应用中移除记录，不会删除本地文件——文件仍保留在你的磁盘上（移动后的位置）。',
+  // ── 知识库文件夹失效（被移动/删除）：列表徽标 + 引导卡 ──
+  'vault.pathMissingBadge': '文件夹不在此路径',
+  'kb.vaultMissingTitle': '知识库文件夹不在此路径',
+  'kb.vaultMissingHint':
+    '它可能已被移动、改名或删除。你的文件没有丢——只是 Molio 还在下面的老位置找。指向新位置即可恢复，历史记录与索引都会保留。',
+  'kb.vaultMissingPathLabel': 'Molio 记录的路径',
+  'kb.vaultMissingRelocate': '重新选择文件夹',
+  'kb.vaultMissingRelocating': '迁移中…',
+  'kb.vaultMissingRelocateConfirm': '确定',
+  'kb.vaultMissingCancel': '取消',
+  'kb.vaultMissingRelocatePlaceholder': '输入文件夹的新位置，如 D:\\work\\my-vault',
+  'kb.vaultMissingRetry': '重试',
+  'kb.vaultMissingRemove': '移除此记录',
   'account.myListings': '我的上架',
   'account.myPurchases': '我的已购',
   'publish.title': '发布到资源库',

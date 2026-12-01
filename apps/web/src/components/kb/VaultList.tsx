@@ -129,6 +129,11 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
           >
             <div className="vm-vault-name">{vault.name}</div>
             <div className="vm-vault-path">{vault.path}</div>
+            {vault.pathMissing && (
+              <div className="vm-vault-missing-badge" data-testid="vault-path-missing-badge">
+                {t('vault.pathMissingBadge')}
+              </div>
+            )}
             <button
               type="button"
               className="vm-vault-more"

@@ -37,7 +37,8 @@ test.describe('/chat 全屏态与面板共享活动会话', () => {
     });
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('冷启动测试');
     await page.locator('[data-testid="composer-send"]').click();
     await expect(
@@ -75,7 +76,8 @@ test.describe('/chat 全屏态与面板共享活动会话', () => {
     // 先在 KB 面板聊一句 → 该会话写入持久化 conversationId（localStorage）。
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('冷启动');
     await page.locator('[data-testid="composer-send"]').click();
     await expect(
@@ -114,7 +116,8 @@ test.describe('/chat 全屏态与面板共享活动会话', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panelInput = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
     await panelInput.fill('半句话——还没发');
 
@@ -128,7 +131,8 @@ test.describe('/chat 全屏态与面板共享活动会话', () => {
     await mockChatRun(page);
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('选择态测试');
     await page.locator('[data-testid="composer-send"]').click();
     await expect(
@@ -160,7 +164,8 @@ test.describe('/chat 全屏态与面板共享活动会话', () => {
   async function seedSession(page: import('@playwright/test').Page, text: string) {
     await page.goto(`/knowledge?vault=${vault.id}&file=doc.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill(text);
     await page.locator('[data-testid="composer-send"]').click();
     await expect(

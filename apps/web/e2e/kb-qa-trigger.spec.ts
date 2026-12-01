@@ -39,7 +39,8 @@ test.describe('KB qa — wiki-query trigger wraps only the first turn', () => {
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
     // Open qa mode (💬问答).
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await expect(panel).toBeVisible();
     const input = panel.locator('[data-testid="composer-input"]');

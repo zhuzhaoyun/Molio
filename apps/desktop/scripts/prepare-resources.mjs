@@ -9,11 +9,13 @@
  */
 
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, existsSync, readdirSync, rmSync, mkdtempSync } from 'node:fs';
+import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 打包守卫（trash-binaries.test.js）与本脚本共用同一份扫描实现——拷贝什么、查什么不许分叉。
+import { findUrlLiterals, isSkipped } from './lib/daemon-url-literals.mjs';
 import { createRequire } from 'node:module';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -79,6 +81,57 @@ async function bundleDaemon() {
   });
 
   console.log('Daemon bundled.');
+}
+
+/**
+ * Copy the onnxruntime WASM siblings that the daemon bundle references via
+ * import.meta.url.
+ *
+ * 检索三期切片②起，vault-vec（TransformersEmbedder 的动态 import）进入 daemon
+ * bundle 的可达图，@huggingface/transformers → onnxruntime-web 的 .wasm 资产以
+ * import.meta.url 兄弟引用出现在 daemon.mjs 里。守卫测试
+ * apps/desktop/test/trash-binaries.test.js 会强制这些文件存在于 resources/daemon
+ * （import.meta.url 在打包形态下解析到 daemon.mjs 同目录）。
+ *
+ * 与 copyTrashBinaries 同款手法；扫描 daemon.mjs 里的 .wasm 引用而非硬编码文件名，
+ * ort 版本换资产不换步骤。找不到包时警告不打断（运行时懒加载失败只会让语义搜索
+ * 降级纯字面，层 1 不受影响；但守卫测试会拦下缺文件的包体——这是有意的门禁）。
+ * 体积记账（切片④ ≤80MB gate）：ort-wasm-simd-threaded.asyncify.wasm ≈ 26MB。
+ */
+function copyVecRuntimeAssets() {
+  console.log('Copying vec runtime (onnxruntime-web) assets...');
+  const daemonBundle = join(resourcesDir, 'daemon', 'daemon.mjs');
+  if (!existsSync(daemonBundle)) {
+    console.warn('  WARNING: daemon.mjs not found yet, skipping vec runtime assets');
+    return;
+  }
+  const ortWeb = findPackageDir('onnxruntime-web');
+  if (!ortWeb) {
+    console.warn('  WARNING: onnxruntime-web not found, semantic search will degrade in packaged app');
+    return;
+  }
+  const dist = join(ortWeb, 'dist');
+  if (!existsSync(dist)) {
+    console.warn(`  WARNING: onnxruntime-web/dist not found at ${dist}`);
+    return;
+  }
+  // 与打包守卫同一份提取器：new URL('<literal>', import.meta.url) 兄弟引用中
+  // 未被内联的（isSkipped 之外），凡 onnxruntime-web/dist 能供的就地拷贝——
+  // 现在是 ort wasm，未来 ort 换资产不换步骤。
+  const src = readFileSync(daemonBundle, 'utf-8');
+  const referenced = [...new Set(findUrlLiterals(src).filter((l) => !isSkipped(l)))];
+  if (referenced.length === 0) return; // bundle 未含向量路
+  const destDir = join(resourcesDir, 'daemon');
+  mkdirSync(destDir, { recursive: true });
+  for (const name of referenced) {
+    const asset = join(dist, name);
+    if (!existsSync(asset)) {
+      // 非本包供给的引用不拷贝也不拦——守卫测试会按引用逐一检查缺谁报谁
+      continue;
+    }
+    cpSync(asset, join(destDir, name), { dereference: true });
+    console.log(`  Copied ${name}`);
+  }
 }
 
 /**
@@ -393,6 +446,7 @@ if (existsSync(resourcesDir)) {
 mkdirSync(resourcesDir, { recursive: true });
 
 await bundleDaemon();
+copyVecRuntimeAssets();
 await bundleVaultWorker();
 await bundleMonitoring();
 copyNativeDependencies();

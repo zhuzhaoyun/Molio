@@ -61,7 +61,8 @@ test.describe('引用区 — 台账形态', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('读几个文件');
     await page.locator('[data-testid="composer-send"]').click();
 
@@ -76,7 +77,8 @@ test.describe('引用区 — 台账形态', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('读很多文件');
     await page.locator('[data-testid="composer-send"]').click();
 
@@ -117,7 +119,8 @@ test.describe('引用区 — 台账形态', () => {
     await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
 
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('读更多文件');
     await page.locator('[data-testid="composer-send"]').click();
 
@@ -153,7 +156,8 @@ test.describe('引用区 — 台账形态', () => {
     await mockChatRun(page, { script });
     await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('构建');
     await page.locator('[data-testid="composer-send"]').click();
 
@@ -169,7 +173,8 @@ test.describe('引用区 — 台账形态', () => {
     await mockChatRun(page, { script: writeScript(20) });
     await page.goto(`/knowledge?vault=${vault.id}&file=test.md`);
     await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 5_000 });
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible({ timeout: 10_000 }); // selectedFile 就绪后再点：否则 filePath=null、面板不带 @文档
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]').fill('写页面');
     await page.locator('[data-testid="composer-send"]').click();
 

@@ -196,8 +196,9 @@ test('checklist 1/5 → 5/5：打开、导入、提问、存回都走通', async
     await dialog.locator('[data-testid="kb-import-submit"]').click();
     await expect(checklist).toContainText('3/5');
 
-    // 4. 就这份资料提一个问题：同样指向文档头的真实问答键。
-    const askBtn = page.locator('[data-testid="kb-btn-ask"]');
+    // 4. 就这份资料提一个问题：脉冲指向 Tab 栏常驻问答键（头部入口已移除，
+    //    Tab 栏那颗才是用户日常点的真实问答键）。
+    const askBtn = page.locator('[data-testid="kb-btn-ask-tab"]');
     await expect(askBtn).toHaveCSS('animation-name', 'kb-guide-pulse');
     await expect(askBtn).toHaveCSS('animation-iteration-count', 'infinite');
     await askBtn.click();
@@ -260,7 +261,7 @@ test('发送失败不完成提问步：没问成就不该被引导去保存', as
     await page.goto(`/knowledge?vault=${vault.id}`);
 
     await page.locator('.kb-tree-item').filter({ hasText: 'test.md' }).first().click();
-    await page.locator('[data-testid="kb-btn-ask"]').click();
+    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
     const panel = page.locator('[data-testid="kb-chat-panel"]');
     await panel.locator('[data-testid="composer-input"]').fill('这份资料讲了什么？');
     await panel.locator('[data-testid="composer-send"]').click();

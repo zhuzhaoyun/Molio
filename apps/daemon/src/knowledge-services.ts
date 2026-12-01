@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { VaultWatcher, VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './core/vault-watcher.js';
-import { VaultIndexSweeper } from './core/vault-search.js';
+import { VaultIndexSweeper, wireVaultSweeper } from './core/vault-search.js';
+import { ensureVecIndexed, getSharedEmbedder } from './core/vault-vec.js';
 import { GraphCache } from './core/graph-cache.js';
 import { TreeCache } from './core/tree-cache.js';
 
@@ -8,11 +9,14 @@ export function createKnowledgeServices(db: Database.Database) {
   const vaultWatcher = new VaultWatcher(db);
   // 检索 P0 层1：vault 文件索引新鲜度巡检。tree-changed（agent/外部落盘）防抖增量
   // 重建；启动时对已挂载 vault 各排一次，补齐停机期间的外部改动。
-  const vaultIndexSweeper = new VaultIndexSweeper(db);
-  vaultWatcher.on(VAULT_TREE_CHANGED_EVENT, (vaultId: string) => vaultIndexSweeper.scheduleVault(vaultId));
-  // 监听重臂（watch() 先关旧实例再开新的，落盘事件可能在盲窗里丢）也要巡检一次：
-  // 就绪态翻转说明「信号曾经断过」，断窗里的改动没有 tree-changed 可依赖。
-  vaultWatcher.on(VAULT_WATCH_STATE_CHANGED_EVENT, (vaultId: string) => vaultIndexSweeper.scheduleVault(vaultId));
+  // 切片②：对「已语义化」的库随 sweep 保鲜重嵌（fire-and-forget，见 sweeper 注释）；
+  // MOLIO_VEC_DISABLED=1 整体关闸（逃生门，见 server.ts 同名闸）。
+  const vaultIndexSweeper = new VaultIndexSweeper(db, process.env.MOLIO_VEC_DISABLED === '1' ? {} : {
+    vecWarmup: (vaultId, vaultPath, shouldStop) =>
+      ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), { shouldStop }),
+  });
+  // 两路事件（tree-changed ＋ 监听重臂）都排防抖 sweep，接线收敛进 wireVaultSweeper 以便单测。
+  wireVaultSweeper(vaultWatcher, vaultIndexSweeper);
   vaultIndexSweeper.scheduleAll();
   // 图谱全量结果按 vault 缓存：buildGraph 是同步整库扫描（实测移动盘大库 5.2s，
   // 期间阻塞整个 daemon），而打开图谱 / 每次切 scope 都在调它。

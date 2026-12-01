@@ -19,7 +19,19 @@ export interface Vault {
   path: string; // Local filesystem absolute path
   description?: string;
   fileCount?: number; // Omitted by metadata-only vault listings.
+  /**
+   * true = 磁盘上该路径已不存在（或不是目录）。daemon 在读取 vault 列表 /
+   * active-vault 时计算——文件夹被用户移动、改名、删除后，注册记录仍在，
+   * UI 据此给出「重新定位」引导而不是呈现一个静默的空库。
+   */
+  pathMissing?: boolean;
   createdAt: number;
+}
+
+/** PATCH /api/knowledge/vaults/:id — 迁移 vault 到新路径（文件夹被移动后重新定位）。 */
+export interface RelocateVaultRequest {
+  /** 新的本地绝对路径；必须已存在且是目录。 */
+  path: string;
 }
 
 export interface TreeNode {
@@ -200,14 +212,16 @@ export interface GraphData {
 
 /** trunk 对象 id 空间：簇 = "c1".."cn"（按成员最小 key 排序编号）；hub = 节点 key（相对路径，恒以 .md 结尾，无碰撞）。 */
 export interface GraphCluster {
-  /** "c1".."cn" */
+  /** 一级 "c1".."cn"；子域 "c3.c1"（父簇 id + "." + 序号，父簇内唯一） */
   id: string;
-  /** 簇名：成员主流顶层文件夹 → 主流 frontmatter type → 「簇 #n」；重名追加 ·size 消歧 */
+  /** 簇名：成员主流顶层文件夹 → 主流 frontmatter type → 「簇 #n」；重名追加 ·size 消歧。子域同规则但目录前缀取 2 级 */
   label: string;
-  /** 节点 key；hub 不在内，死链幻影/孤立/碎屑不在内 */
+  /** 节点 key；hub 不在内，死链幻影/孤立/碎屑不在内。有 children 时 ∪ children.memberIds ≡ 本簇 memberIds（覆盖不变量，「其他·N」兜底） */
   memberIds: string[];
   /** = memberIds.length */
   size: number;
+  /** 子域（递归分级，深度 ≤2）：仅 size > CLUSTER_RECURSE_CAP 的大簇携带；不可再分则缺省 */
+  children?: GraphCluster[];
 }
 
 /** trunk 聚合边：簇⇄簇 / 簇⇄hub / hub⇄hub；簇内边不计 */
@@ -236,6 +250,12 @@ export interface SearchResult {
   filePath: string;   // vault 相对路径
   fileName: string;   // basename
   snippet: string;    // 关键词前后各 30 字符
+  /**
+   * 命中来源（检索三期切片②）：fts=字面榜、vec=纯语义、hybrid=双榜同 hit。
+   * 仅在 daemon 注入向量侧（opts.vec）时出现——未注入/模型不可用的响应保持
+   * legacy 形状（无此字段）。UI 暂不消费，供续篇归因与后续来源标签用。
+   */
+  source?: 'fts' | 'vec' | 'hybrid';
 }
 
 export interface SearchResponse {
