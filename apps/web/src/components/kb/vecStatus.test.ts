@@ -1,74 +1,61 @@
 /**
- * VecStatusChip 的纯映射单测（切片③）。状态→文案/形态的映射表全枚举；
- * 组件本体只做轮询与渲染，逻辑集中在 vecStatus.ts。
- * 文案红线：全「向量」词族，任何 label 不出现「语义」二字。
+ * vecHintView 纯映射单测（切片③ 定稿形态）。状态→空结果提示的映射全枚举；
+ * 组件本体（轮询/按钮）只做薄渲染，逻辑集中在此。
+ * 文案红线：任何 text 不出现「语义」二字。
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { vecStatusView, type VecPreloadStatusResponse } from './vecStatus.ts';
+import { vecHintView, type VecPreloadStatusResponse } from './vecStatus.ts';
 
-const base: VecPreloadStatusResponse = { state: 'idle' };
+const base: VecPreloadStatusResponse = { state: 'ready' };
 
-describe('vecStatusView 状态映射', () => {
-  it('disabled/dismissed/idle → hidden（不渲染任何 DOM）', () => {
-    for (const state of ['disabled', 'dismissed', 'idle'] as const) {
-      const v = vecStatusView({ ...base, state });
-      assert.equal(v.kind, 'hidden', state);
+describe('vecHintView 空结果提示映射', () => {
+  it('ready+done / disabled / idle → none（真没结果或未到时机，不打扰）', () => {
+    for (const s of [
+      { ...base },
+      { ...base, index: { state: 'done' as const } },
+      { ...base, state: 'disabled' as const },
+      { ...base, state: 'idle' as const },
+    ]) {
+      assert.equal(vecHintView(s).kind, 'none', JSON.stringify(s));
     }
   });
 
-  it('downloading → download＋百分比取整', () => {
-    const v = vecStatusView({ ...base, state: 'downloading', progress: 62.4, message: '下载向量模型 tokenizer.json (2/4)' });
-    assert.deepEqual(v, {
-      kind: 'download',
-      label: '向量模型下载中',
-      pct: 62,
-      detail: '下载向量模型 tokenizer.json (2/4)',
-    });
+  it('downloading → progress＋百分比取整', () => {
+    const v = vecHintView({ ...base, state: 'downloading', progress: 62.4 });
+    assert.equal(v.kind, 'progress');
+    assert.equal(v.text, '向量检索准备中（62%），完成后可按意思匹配');
   });
 
-  it('downloading 无 progress → pct 缺省', () => {
-    const v = vecStatusView({ ...base, state: 'downloading' });
-    assert.equal(v.kind, 'download');
-    assert.equal(v.pct, undefined);
+  it('downloading 无 progress → 文案不带百分比段', () => {
+    const v = vecHintView({ ...base, state: 'downloading' });
+    assert.equal(v.text, '向量检索准备中，完成后可按意思匹配');
   });
 
-  it('failed → failed＋错误详情', () => {
-    const v = vecStatusView({ ...base, state: 'failed', error: '全部镜像失败 — modelscope: HTTP 500' });
-    assert.equal(v.kind, 'failed');
-    assert.equal(v.label, '向量模型下载失败');
-    assert.equal(v.detail, '全部镜像失败 — modelscope: HTTP 500');
+  it('ready＋building → progress＋N/M（total null 只显 N）', () => {
+    const v1 = vecHintView({ ...base, index: { state: 'building', processed: 34, total: 237 } });
+    assert.equal(v1.text, '向量索引建立中 34/237，稍后再试');
+    const v2 = vecHintView({ ...base, index: { state: 'building', processed: 5, total: null } });
+    assert.equal(v2.text, '向量索引建立中 5，稍后再试');
   });
 
-  it('ready＋index 缺省/pending/done → ready（静默小标）', () => {
-    for (const index of [undefined, { state: 'pending' as const }, { state: 'done' as const }]) {
-      const v = vecStatusView({ ...base, state: 'ready', index });
-      assert.equal(v.kind, 'ready', JSON.stringify(index));
-      assert.equal(v.label, '向量检索就绪');
-    }
+  it('failed → action＋retry', () => {
+    const v = vecHintView({ ...base, state: 'failed', error: '全部镜像失败' });
+    assert.deepEqual(v, { kind: 'action', text: '向量模型下载失败', action: 'retry' });
   });
 
-  it('ready＋building → index＋N/M（total null 只显 N）', () => {
-    const v1 = vecStatusView({ ...base, state: 'ready', index: { state: 'building', processed: 34, indexed: 30, total: 211 } });
-    assert.equal(v1.kind, 'index');
-    assert.equal(v1.label, '建向量索引中 34/211');
-    const v2 = vecStatusView({ ...base, state: 'ready', index: { state: 'building', processed: 5, indexed: 5, total: null } });
-    assert.equal(v2.kind, 'index');
-    assert.equal(v2.label, '建向量索引中 5');
+  it('dismissed → action＋enable（说清代价）', () => {
+    const v = vecHintView({ ...base, state: 'dismissed' });
+    assert.deepEqual(v, { kind: 'action', text: '向量检索未启用（当前仅字面匹配）', action: 'enable' });
   });
 
-  it('downloading＋index 并存 → 下载优先（建索引还没开始）', () => {
-    const v = vecStatusView({ ...base, state: 'downloading', progress: 10, index: { state: 'building', processed: 1, total: 5 } });
-    assert.equal(v.kind, 'download');
-  });
-
-  it('文案红线：任何 label 不出现「语义」', () => {
+  it('文案红线：任何 text 不出现「语义」', () => {
     const views = [
-      vecStatusView({ ...base, state: 'downloading', progress: 1 }),
-      vecStatusView({ ...base, state: 'ready' }),
-      vecStatusView({ ...base, state: 'ready', index: { state: 'building', processed: 1, total: 2 } }),
-      vecStatusView({ ...base, state: 'failed', error: 'x' }),
+      vecHintView({ ...base, state: 'downloading', progress: 1 }),
+      vecHintView({ ...base, index: { state: 'building', processed: 1, total: 2 } }),
+      vecHintView({ ...base, state: 'failed' }),
+      vecHintView({ ...base, state: 'dismissed' }),
     ];
-    for (const v of views) assert.ok(!v.label.includes('语义'), v.label);
+    for (const v of views) assert.ok(!v.text.includes('语义'), v.text);
   });
 });

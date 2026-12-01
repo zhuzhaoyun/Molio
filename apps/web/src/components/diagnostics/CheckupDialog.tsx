@@ -36,11 +36,12 @@ const CHEVRON = (
 
 /** 单条问题：标题 + 摘要 + 「你要做的事」编号步骤；严重度只用左侧 3px 色带，不堆卡片。 */
 function CheckIssueItem({
-  item, bridge, onOpenUrl, stepsLabel,
+  item, bridge, onOpenUrl, onVecAction, stepsLabel,
 }: {
   item: DiagnosticItem;
   bridge: DesktopBridge | null;
   onOpenUrl: (path: string) => void;
+  onVecAction: (code: 'vec-retry' | 'vec-enable') => void;
   stepsLabel: string;
 }) {
   // 桌面专属动作（重启 / 检查更新）在浏览器里没有桥——按钮不渲染，而不是点了没反应
@@ -55,7 +56,7 @@ function CheckIssueItem({
         {actionable.length > 0 && (
           <div className="checkup-item-actions">
             {actionable.map((a) => (
-              <button key={a.code} type="button" className="kb-btn" onClick={() => runDiagnosticAction(a, bridge, onOpenUrl)}>
+              <button key={a.code} type="button" className="kb-btn" onClick={() => runDiagnosticAction(a, bridge, onOpenUrl, onVecAction)}>
                 {a.label}
               </button>
             ))}
@@ -145,6 +146,13 @@ export function CheckupDialog({
   }, [open, onClose]);
 
   const onOpenUrl = useCallback((path: string) => navigate(path), [navigate]);
+
+  // 向量体检项的动作：重试下载/重新开启 → 调 daemon API 后立刻重新体检，
+  // 让用户看到状态翻转（failed→下载中 / dismissed→开启），不用手动点「重新检查」
+  const onVecAction = useCallback((code: 'vec-retry' | 'vec-enable') => {
+    const call = code === 'vec-retry' ? api.startVecPreload() : api.undismissVecPreload();
+    void call.catch(() => {}).then(() => runCheck());
+  }, [runCheck]);
 
   const openLogFolder = useCallback(async () => {
     // getLogPath 返回的是日志「文件」路径，openPath 要的是文件夹——剥掉最后一段
@@ -263,7 +271,7 @@ export function CheckupDialog({
 
               <div className="checkup-list">
                 {[...errors, ...warns].map((item) => (
-                  <CheckIssueItem key={item.code} item={item} bridge={bridge} onOpenUrl={onOpenUrl} stepsLabel={stepsLabel} />
+                  <CheckIssueItem key={item.code} item={item} bridge={bridge} onOpenUrl={onOpenUrl} onVecAction={onVecAction} stepsLabel={stepsLabel} />
                 ))}
               </div>
 

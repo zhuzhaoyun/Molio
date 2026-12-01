@@ -218,6 +218,14 @@ export function getVecBuildProgress(db: SqliteDb, vaultId: string): VecBuildProg
   return buildProgress.get(db)?.get(vaultId);
 }
 
+/** 任一库正在建向量索引（体检探针用，全局布尔，不分库）。 */
+export function hasActiveVecBuild(db: SqliteDb): boolean {
+  for (const snap of buildProgress.get(db)?.values() ?? []) {
+    if (snap.active) return true;
+  }
+  return false;
+}
+
 function reportProgress(
   db: SqliteDb, vaultId: string, active: boolean, processed: number, indexed: number,
   onProgress: VecBuildOpts['onProgress'], notify: boolean,

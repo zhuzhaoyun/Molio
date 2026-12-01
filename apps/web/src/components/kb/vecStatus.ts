@@ -1,6 +1,7 @@
 /**
- * 向量预载状态 → UI 形态的纯映射（切片③）。组件只轮询与渲染，逻辑在此可单测。
- * 文案红线：全「向量」词族——续篇发布前任何位置不出现「语义」二字（拍板 2026-12-01）。
+ * 向量状态 → 搜索空结果提示的纯映射（切片③ 定稿：状态进体检面板，搜索空态
+ * 给一句语境提示，KB 头部零常驻）。组件只轮询与渲染，逻辑在此可单测。
+ * 文案红线：全「向量」词族——任何文案不出现「语义」二字（续篇发布前）。
  */
 
 export interface VecIndexState {
@@ -18,37 +19,34 @@ export interface VecPreloadStatusResponse {
   index?: VecIndexState;
 }
 
-export interface VecStatusView {
-  kind: 'hidden' | 'download' | 'index' | 'ready' | 'failed';
-  label: string;
-  /** 0–100，仅 download 态 */
-  pct?: number;
-  /** 次要说明（下载文件名 / 失败原因） */
-  detail?: string;
+export interface VecHintView {
+  kind: 'none' | 'progress' | 'action';
+  text: string;
+  /** 仅 action 态：retry=重试下载；enable=重新开启 */
+  action?: 'retry' | 'enable';
 }
 
-export function vecStatusView(s: VecPreloadStatusResponse): VecStatusView {
-  // disabled（E2E/逃生门）、dismissed（用户跳过）、idle（自启前的瞬时态）一律
-  // 不渲染——idle 渲染会在每次自启前闪一下，没有信息量。
-  if (s.state === 'disabled' || s.state === 'dismissed' || s.state === 'idle') {
-    return { kind: 'hidden', label: '' };
-  }
+/**
+ * 空结果时的语境提示映射。原则：只在「向量未生效能解释这次空结果」时出现——
+ * 就绪/关闸/idle（自启前瞬态）一律不打扰；这行字回答的是用户此刻的问题：
+ * 「为什么搜不到」。
+ */
+export function vecHintView(s: VecPreloadStatusResponse): VecHintView {
   if (s.state === 'downloading') {
-    return {
-      kind: 'download',
-      label: '向量模型下载中',
-      pct: s.progress !== undefined ? Math.round(s.progress) : undefined,
-      detail: s.message,
-    };
+    const pct = s.progress !== undefined ? `（${Math.round(s.progress)}%）` : '';
+    return { kind: 'progress', text: `向量检索准备中${pct}，完成后可按意思匹配` };
   }
   if (s.state === 'failed') {
-    return { kind: 'failed', label: '向量模型下载失败', detail: s.error };
+    return { kind: 'action', text: '向量模型下载失败', action: 'retry' };
   }
-  // ready：建索引进度中 → index；否则静默小标
-  if (s.index?.state === 'building') {
+  if (s.state === 'dismissed') {
+    return { kind: 'action', text: '向量检索未启用（当前仅字面匹配）', action: 'enable' };
+  }
+  if (s.state === 'ready' && s.index?.state === 'building') {
     const n = s.index.processed ?? 0;
-    const label = s.index.total != null ? `建向量索引中 ${n}/${s.index.total}` : `建向量索引中 ${n}`;
-    return { kind: 'index', label };
+    const total = s.index.total != null ? `/${s.index.total}` : '';
+    return { kind: 'progress', text: `向量索引建立中 ${n}${total}，稍后再试` };
   }
-  return { kind: 'ready', label: '向量检索就绪' };
+  // ready+done / disabled / idle：真没有结果，或还没到该说话的时机
+  return { kind: 'none', text: '' };
 }

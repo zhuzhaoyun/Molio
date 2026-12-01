@@ -69,3 +69,19 @@ describe('checkupActions', () => {
     assert.doesNotThrow(() => runDiagnosticAction({ code: 'open-url', label: 'x' }, null, () => {}));
   });
 });
+
+describe('checkupActions × 向量动作（切片③）', () => {
+  it('vec-retry/vec-enable 恒可执行（纯 web API，不依赖桌面桥）', () => {
+    assert.equal(canRunAction({ code: 'vec-retry', label: '重试' }, null), true);
+    assert.equal(canRunAction({ code: 'vec-enable', label: '开启' }, null), true);
+  });
+
+  it('runDiagnosticAction: 向量动作走 onVecAction 回调，其他分支不受影响', () => {
+    const seen: string[] = [];
+    runDiagnosticAction({ code: 'vec-retry', label: '重试' }, null, () => {}, (c) => { seen.push(c); });
+    runDiagnosticAction({ code: 'vec-enable', label: '开启' }, null, () => {}, (c) => { seen.push(c); });
+    assert.deepEqual(seen, ['vec-retry', 'vec-enable']);
+    // 缺回调时静默（按钮本不该渲染出的场景兜底）
+    runDiagnosticAction({ code: 'vec-retry', label: '重试' }, null, () => {});
+  });
+});
