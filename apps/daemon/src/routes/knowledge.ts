@@ -47,6 +47,8 @@ import {
   ensureVaultDir,
   importFiles,
   isInsideProtected,
+  vaultPathMissing,
+  vaultPathMissingMessage,
   listPublishableTopDirs,
   assertWriteWithinVault,
   type ImportResult,
@@ -68,6 +70,16 @@ const treeErrorWarn = new ThrottledWarn();
 
 /** Characters a mount label may not contain (Windows-illegal + path separators). */
 const ILLEGAL_LABEL = /[\\/:*?"<>|]/;
+
+/**
+ * 知识库文件夹已不在磁盘上（被移动/删除）。读路径统一走这里给结构化错误——
+ * 让 UI 引导「重新定位」，而不是吞成静默空树（2026-12 排查：scanTree 的
+ * readdir catch 会把 ENOENT 呈现为「空库」，写路径更会在旧路径 mkdir 重建）。
+ * tree 请求 404；写请求 409（库记录在、磁盘实体不在的状态冲突）。
+ */
+const vaultMissingError = (vaultPath: string) => ({
+  error: { code: 'VAULT_PATH_MISSING', message: vaultPathMissingMessage(vaultPath) },
+});
 
 export function knowledgeRoutes(
   db: Database.Database,
@@ -115,11 +127,17 @@ export function knowledgeRoutes(
     const rows = listVaults(db);
     c.header('Vary', 'Prefer');
     if (c.req.header('Prefer') === 'return=minimal') {
-      return c.json({ vaults: rows.map(({ fileCount: _count, ...metadata }) => metadata) });
+      return c.json({
+        vaults: rows.map(({ fileCount: _count, ...metadata }) => ({
+          ...metadata,
+          pathMissing: vaultPathMissing(metadata.path),
+        })),
+      });
     }
     const vaults = rows.map((v) => ({
       ...v,
       fileCount: countFilesSafe(v.path),
+      pathMissing: vaultPathMissing(v.path),
     }));
     return c.json({ vaults });
   });
@@ -201,9 +219,16 @@ export function knowledgeRoutes(
     c.header('Vary', 'Prefer');
     if (c.req.header('Prefer') === 'return=minimal') {
       const { fileCount: _count, ...metadata } = vault;
-      return c.json({ vaultId: id, vault: metadata });
+      return c.json({ vaultId: id, vault: { ...metadata, pathMissing: vaultPathMissing(vault.path) } });
     }
-    return c.json({ vaultId: id, vault: { ...vault, fileCount: countFilesSafe(vault.path) } });
+    return c.json({
+      vaultId: id,
+      vault: {
+        ...vault,
+        fileCount: countFilesSafe(vault.path),
+        pathMissing: vaultPathMissing(vault.path),
+      },
+    });
   });
 
   // POST /api/knowledge/active-vault { id } — set the active vault.
@@ -230,6 +255,12 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+
+    // 根目录已不在磁盘（被移动/删除）：结构化 404 让 UI 引导重新定位。
+    // 不触发 onVaultTouched——失效路径上没有图可预热。
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 404);
     }
 
     try {
@@ -333,6 +364,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/files/`;
@@ -363,6 +397,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/files/`;
@@ -389,6 +426,9 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
     }
 
     const fullPath = c.req.path;
@@ -561,6 +601,9 @@ export function knowledgeRoutes(
   app.post('/vaults/:id/external-roots', async (c) => {
     const vault = getVault(db, c.req.param('id'));
     if (!vault) return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
     // A literal `null` body parses to null, so the fallback needs its own `??`.
     const body = (await c.req.json().catch(() => ({}))) ?? {};
     const target = String(body.target ?? '').trim();
@@ -689,6 +732,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     // Size check via Content-Length header (guard before reading body).
     // Parse strictly: a missing/non-numeric/oversized value is rejected
@@ -809,6 +855,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     // Size guard via Content-Length (if present — FormData uses chunked encoding)
     const rawLen = c.req.header('Content-Length');
@@ -906,6 +955,9 @@ export function knowledgeRoutes(
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
     }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
+    }
 
     const fullPath = c.req.path;
     const prefix = `/api/knowledge/vaults/${vault.id}/dirs/`;
@@ -926,6 +978,9 @@ export function knowledgeRoutes(
     const vault = getVault(db, c.req.param('id'));
     if (!vault) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    if (vaultPathMissing(vault.path)) {
+      return c.json(vaultMissingError(vault.path), 409);
     }
 
     const fullPath = c.req.path;
