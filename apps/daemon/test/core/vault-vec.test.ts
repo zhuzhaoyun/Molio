@@ -352,3 +352,110 @@ describe('vecBuildVault 收尾清理守卫', () => {
     assert.equal(rowCount(), 2);
   });
 });
+
+// ─── 切片③：进度注册表 / 本地加载判定 / 串行队列 ────────────────────────────
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  getVecBuildProgress,
+  resolveEmbedderEnv,
+  queueVecBuild,
+  TransformersEmbedder,
+} from '../../src/core/vault-vec.js';
+
+describe('切片③ 建索引进度注册表', () => {
+  test('vecBuildVault 后 active=false 且 processed=文件数；onProgress 递增', async () => {
+    write('a.md', 'alpha 内容一');
+    write('b.md', 'beta 内容二');
+    write('sub/c.md', 'gamma 内容三');
+    insertVaultRow();
+    const seen: Array<{ processed: number; indexed: number }> = [];
+    const stub = stubEmbedder({ 内容: [1, 0, 0, 0] });
+    await vecBuildVault(db, V, vaultDir, stub, {
+      onProgress: (p) => seen.push({ ...p }),
+    });
+    const prog = getVecBuildProgress(db, V);
+    assert.equal(prog?.active, false);
+    assert.equal(prog?.processed, 3);
+    assert.equal(prog?.indexed, 3);
+    assert.equal(seen.length, 3);
+    for (let i = 0; i < seen.length; i++) assert.equal(seen[i]!.processed, i + 1);
+  });
+
+  test('shouldStop 提前收工 → active=false（半途不悬挂）', async () => {
+    write('a.md', 'alpha');
+    write('b.md', 'beta');
+    write('c.md', 'gamma');
+    insertVaultRow();
+    let stop = false;
+    await vecBuildVault(db, V, vaultDir, stubEmbedder({ 内容: [1, 0, 0, 0] }), {
+      shouldStop: () => stop,
+      onProgress: () => {
+        stop = true; // 第一个文件处理后即停
+      },
+    });
+    const prog = getVecBuildProgress(db, V);
+    assert.equal(prog?.active, false);
+    assert.ok((prog?.processed ?? 0) < 3, 'stopped early');
+  });
+
+  test('未建过库的 vault → getVecBuildProgress 返回 undefined', () => {
+    assert.equal(getVecBuildProgress(db, 'never-built'), undefined);
+  });
+});
+
+describe('resolveEmbedderEnv（纯函数）', () => {
+  test('三态表', () => {
+    assert.deepEqual(resolveEmbedderEnv(null), {
+      allowLocalModels: false,
+      localModelPath: undefined,
+      remoteHost: 'https://hf-mirror.com',
+    });
+    assert.deepEqual(resolveEmbedderEnv('/models'), {
+      allowLocalModels: true,
+      localModelPath: '/models',
+      remoteHost: 'https://hf-mirror.com',
+    });
+    assert.deepEqual(resolveEmbedderEnv(null, 'https://override.example'), {
+      allowLocalModels: false,
+      localModelPath: undefined,
+      remoteHost: 'https://override.example',
+    });
+    assert.deepEqual(resolveEmbedderEnv('/models', 'https://override.example'), {
+      allowLocalModels: true,
+      localModelPath: '/models',
+      remoteHost: 'https://override.example',
+    });
+  });
+});
+
+describe('queueVecBuild 串行队列', () => {
+  test('并发任务执行区间不重叠', async () => {
+    let running = 0;
+    let overlap = false;
+    const job = async (): Promise<void> => {
+      running++;
+      if (running > 1) overlap = true;
+      await delay(5);
+      running--;
+    };
+    await Promise.all([queueVecBuild(job), queueVecBuild(job), queueVecBuild(job)]);
+    assert.equal(overlap, false, 'vec builds must never run concurrently');
+  });
+
+  test('任务结果与异常原样透传', async () => {
+    const v = await queueVecBuild(async () => 42);
+    assert.equal(v, 42);
+    await assert.rejects(queueVecBuild(async () => { throw new Error('boom'); }), /boom/);
+    // 失败后队列仍然可用（链不断）
+    assert.equal(await queueVecBuild(async () => 'after'), 'after');
+  });
+});
+
+describe('TransformersEmbedder.resetFailed', () => {
+  test('置 failed 后 reset 复位', () => {
+    const e = new TransformersEmbedder();
+    e.failed = true;
+    e.resetFailed();
+    assert.equal(e.failed, false);
+  });
+});

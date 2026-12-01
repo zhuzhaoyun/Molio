@@ -243,7 +243,7 @@ describe('downloadVecModel 成功路径', () => {
 
 describe('downloadVecModel 镜像回退与断点续传', () => {
   let tmp: string;
-  const mirrors: ReturnType<typeof startFakeMirror>[] = [];
+  const mirrors: Awaited<ReturnType<typeof startFakeMirror>>[] = [];
 
   const onnxSpec = () => VEC_MODEL_FILES.find((f) => f.path.endsWith('.onnx'))!;
 
@@ -373,7 +373,8 @@ interface DownloadCall {
 /** 可手工放行/拒绝的假下载器——观察 abort、计数单飞。 */
 function fakeDownload(delayMs = 0): { calls: DownloadCall[]; fn: VecPreloadDeps['__download'] } {
   const calls: DownloadCall[] = [];
-  const fn = async (opts: { signal?: AbortSignal; onProgress?: (pct: number, msg: string) => void }) => {
+  const fn = async (opts?: { signal?: AbortSignal; onProgress?: (pct: number, msg: string) => void }): Promise<void> => {
+    opts ??= {};
     const call: DownloadCall = { opts, resolve: () => {}, reject: () => {} };
     calls.push(call);
     let res: () => void = () => {};
@@ -452,10 +453,10 @@ describe('VecPreloadManager 状态机', () => {
   test('② 下载失败 → failed{error} → start() 重下成功 → ready', async () => {
     const fd = fakeDownload(0);
     let attempt = 0;
-    const flaky = async (opts: { signal?: AbortSignal; onProgress?: (p: number, m: string) => void }) => {
+    const flaky = async (opts?: { signal?: AbortSignal; onProgress?: (p: number, m: string) => void }): Promise<void> => {
       attempt++;
       if (attempt === 1) throw new Error('网络不可达');
-      return fd.fn(opts);
+      return fd.fn!(opts);
     };
     const indexed: string[] = [];
     initVecPreload({ listVaults: twoVaults, ensureIndex: async (id) => { indexed.push(id); }, __download: flaky });

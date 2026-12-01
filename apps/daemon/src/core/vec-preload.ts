@@ -286,6 +286,11 @@ class VecPreloadManager {
     return this.op?.catch(() => {}) ?? Promise.resolve();
   }
 
+  /** initVecPreload 专用接线口（deps 私有，测试/生产都从 initVecPreload 进）。 */
+  wire(deps: VecPreloadDeps): void {
+    this.deps = deps;
+  }
+
   private begin(): void {
     if (!this.deps) return; // 未接线（单测裸调/异常时序）绝不打真网络
     this.downloading = true;
@@ -339,8 +344,7 @@ export function getVecPreload(): VecPreloadManager {
 }
 
 export function initVecPreload(deps: VecPreloadDeps): void {
-  getVecPreload();
-  manager!.deps = deps;
+  getVecPreload().wire(deps);
 }
 
 /** 测试隔离：丢弃单例（含 dismissedCache，重新读 config）。 */
