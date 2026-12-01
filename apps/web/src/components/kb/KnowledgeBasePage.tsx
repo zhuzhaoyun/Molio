@@ -799,6 +799,47 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     kb.selectVault(id);
   }, [kb.selectVault, kb.setShowVaultSwitcher]);
 
+  // ── 知识库文件夹失效（vault.pathMissing）——引导卡的三个出口 ──
+  // 排查结论（2026-12）：文件夹被移动后 Molio 曾静默呈现为空库。现在 daemon
+  // 打 pathMissing 标记，面板换引导卡：重新定位（正规出口）/ 重试 / 移除记录。
+
+  const [relocating, setRelocating] = useState(false);
+  const [relocateError, setRelocateError] = useState<string | null>(null);
+
+  const handleRelocateSubmit = useCallback(async (nextPath: string) => {
+    if (!kb.activeVault) return;
+    setRelocating(true);
+    setRelocateError(null);
+    try {
+      await kb.relocateVault(kb.activeVault.id, nextPath);
+    } catch (err) {
+      // daemon 的拒绝原因（目标不存在 / 与其他库嵌套等）原样透给引导卡
+      setRelocateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRelocating(false);
+    }
+  }, [kb.activeVault, kb.relocateVault]);
+
+  const handleMissingRetry = useCallback(() => {
+    // 两条都要：refreshVaults 拿新 pathMissing（用户把文件夹挪回来了），
+    // refreshTree 直接重拉树内容
+    void kb.refreshVaults();
+    void handleRefreshTree();
+  }, [kb.refreshVaults, handleRefreshTree]);
+
+  const handleRemoveMissingVault = useCallback(() => {
+    const vault = kb.activeVault;
+    if (!vault) return;
+    setConfirmDialog({
+      show: true,
+      title: t('vault.removeTitle'),
+      message: t('vault.removeMessage', { name: vault.name, path: vault.path }),
+      confirmLabel: t('vault.remove'),
+      danger: true,
+      onConfirm: () => { void kb.deleteVault(vault.id); },
+    });
+  }, [kb.activeVault, kb.deleteVault, t]);
+
   // When URL navigation resolves, open in tab. The path from external
   // navigation (assistant links, molio://, graph) may omit the extension and/or
   // wiki/ prefix, so ask the daemon to canonicalize it before opening — this
@@ -1593,6 +1634,12 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
         onMoveFile={handleMoveFile}
         treeError={kb.treeError}
         onRetryTree={() => { void handleRefreshTree(); }}
+        vaultPathMissing={kb.activeVault?.pathMissing === true}
+        vaultPath={kb.activeVault?.path}
+        relocating={relocating}
+        relocateError={relocateError}
+        onRelocateSubmit={(p) => { void handleRelocateSubmit(p); }}
+        onRemoveMissingVault={handleRemoveMissingVault}
         onPublishVault={canPublishVault ? handlePublishActive : undefined}
       >
         <div className="kb-resize-handle" onMouseDown={handleResizeStart} />
