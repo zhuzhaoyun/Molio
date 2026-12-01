@@ -11,7 +11,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # 35：windows 侧含 NSIS 安装器真打包验证（installer.nsh 语法只有真编译才验得
+    # 出，本地 mac 打不了 win 包），electron-builder 首次下载 NSIS 工具链需数分钟
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +70,13 @@ jobs:
           if [ -f resources/daemon/daemon.js ]; then echo "❌ daemon.js must not exist, must be daemon.mjs"; exit 1; fi
 
           echo "✅ Desktop resources build verified"
+
+      # installer.nsh（安装期 build 号/Null 驱动检查）的语法只有真编译 NSIS 才验得
+      # 出——mac 打不了 win 包（arm64 已知限制），必须在 windows runner 上打一次。
+      # 不上传产物，只为让 NSIS 语法错误在 PR 期爆掉而不是发版期。
+      - name: Verify NSIS installer compiles (install-time checks)
+        if: matrix.os == 'windows-latest'
+        run: pnpm --filter @molio/desktop package:win
 
       - name: Typecheck
         run: pnpm typecheck
