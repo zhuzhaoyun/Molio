@@ -47,6 +47,7 @@ import { listVaults } from '../db.js';
 import { listSkills } from './store.js';
 import { reconcileSync, planSyncTargets } from './sync.js';
 import { reconcileBundledSync, RETIRED_BUNDLED_SKILLS } from '../skill-installer.js';
+import { vaultPathMissing } from '../knowledge.js';
 import type { SkillPathsOpts } from './paths.js';
 
 /**
@@ -76,6 +77,11 @@ export function getEffectiveSkillIds(db: Database.Database, vaultId: string): st
  */
 export function reconcileVault(db: Database.Database, vault: Vault, opts?: SkillPathsOpts): void {
   try {
+    // 库文件夹已不在（被移动/删除）：绝不动笔。下面的同步全是 mkdirSync(recursive)
+    // 写手，会对旧路径做「整链复活」——用户搬走的库被劈成两半，daemon 还会把
+    // pathMissing 报成 false（2026-12 E2E 抓现行）。跳过即可：路径恢复后下一次
+    // fan-out（启动/新建/技能变更）自然补上副本。
+    if (vaultPathMissing(vault.path)) return;
     if (process.env['MOLIO_HARNESS_SIDECAR'] === '1') return installHarnessProjectSkills(vault.path);
     const effective = getEffectiveSkills(db, vault.id);
 
