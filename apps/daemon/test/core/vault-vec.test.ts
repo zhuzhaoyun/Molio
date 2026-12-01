@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../../src/core/db.js';
-import { chunkText, meanPool, vecBuildVault, vecSearch, type Embedder } from '../../src/core/vault-vec.js';
+import { chunkText, meanPool, vecBuildVault, vecSearch, createVecSide, type Embedder } from '../../src/core/vault-vec.js';
+import { getInflight } from '../../src/core/vault-search.js';
 
 let vaultDir: string;
 let db: ReturnType<typeof openDatabase>;
@@ -217,5 +218,137 @@ describe('vecSearch', () => {
     assert.equal(a.available, false);
     assert.equal(b.available, false); // 修复点：等待方此前会随在途构建一起外抛
     assert.deepEqual(b.results, []);
+  });
+});
+
+// ─── createVecSide（切片② 接线：搜索侧注入的向量面）───
+
+describe('createVecSide', () => {
+  test('空表首调：available:false 立即返回（不等建库），后台建库落地后可搜', async () => {
+    insertVaultRow();
+    write('a.md', '盗刷语义笔记');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stub = stubEmbedder({ 盗刷: [1, 0, 0, 0] });
+    const gated: Embedder = {
+      modelId: stub.modelId,
+      embed: async (texts) => { await gate; return stub.embed(texts); },
+      dispose: stub.dispose,
+    };
+    const side = createVecSide(db, V, vaultDir, gated);
+    const first = await side.search('盗刷', 10); // 必须在建库完成前就 resolve
+    assert.equal(first.available, false); // 本轮降级纯字面
+    assert.deepEqual(first.results, []);
+    const rowCount = (): number =>
+      (db.prepare('SELECT COUNT(*) AS n FROM vault_files_vec WHERE vault_id = ?').get(V) as { n: number }).n;
+    assert.equal(rowCount(), 0); // 建库仍挂在 gate 上：没有阻塞等待的痕迹
+
+    release();
+    for (let i = 0; i < 200 && rowCount() === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(rowCount() > 0, '后台建库应已落地');
+    const second = await side.search('盗刷', 10);
+    assert.equal(second.available, true);
+    assert.equal(second.results[0]!.filePath, 'a.md');
+  });
+
+  test('建库失败（模型侧）：静默降级不外抛，seeded 标记防重复触发', async () => {
+    insertVaultRow();
+    write('a.md', '盗刷');
+    let calls = 0;
+    const boom: Embedder = {
+      modelId: 'boom',
+      async embed() { calls++; throw new Error('onnx exploded'); },
+      async dispose() {},
+    };
+    const side = createVecSide(db, V, vaultDir, boom);
+    const first = await side.search('盗刷', 10); // warmup 失败被吞
+    assert.equal(first.available, false);
+    // 等失败建库彻底收工（登记摘除），否则第二次调用会被 in-flight 守卫拦下，
+    // 断言就依赖时序了
+    for (let i = 0; i < 200 && getInflight(db, V, 'vec'); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const second = await side.search('盗刷', 10);
+    assert.equal(second.available, false); // 模型坏：诚实降级（空表短路，不再白付查询嵌入）
+    assert.deepEqual(second.results, []);
+    // seeded 生效的证据：只有建库(1)次调用——若无标记，第二次搜索会再付一次
+    // 建库 walk（embed 再 +1）
+    assert.equal(calls, 1);
+  });
+
+  test('并发双调共享同一在途构建（建库只付一次）', async () => {
+    insertVaultRow();
+    write('a.md', '盗刷独一份');
+    const stub = stubEmbedder({ 盗刷: [1, 0, 0, 0] });
+    const side = createVecSide(db, V, vaultDir, stub);
+    const [a, b] = await Promise.all([side.search('盗刷', 10), side.search('盗刷', 10)]);
+    // 1 次建库 embed（单文件单块）＋1 次查询嵌入（并入方）＝2；若无共享会多一份 walk
+    assert.equal(stub.embedCalls, 2);
+    assert.equal(a.available, false); // 触发方：本轮降级
+    assert.equal(b.available, true); // 并入方：等建库完成后直接可搜
+    assert.equal(b.results[0]!.filePath, 'a.md');
+  });
+
+  test('seeded-但-空表：诚实报 available:false（2 字查询据此落回 LIKE 兜底）', async () => {
+    insertVaultRow();
+    write('a.md', '盗刷');
+    let calls = 0;
+    const good = stubEmbedder({ 盗刷: [1, 0, 0, 0] });
+    const flaky: Embedder = {
+      modelId: 'flaky',
+      async embed(texts) {
+        calls++;
+        if (calls === 1) throw new Error('transient onnx'); // 首次建库失败（推理中抛，failed 不置位）
+        return good.embed(texts);
+      },
+      async dispose() {},
+    };
+    const side = createVecSide(db, V, vaultDir, flaky);
+    const first = await side.search('盗刷', 10);
+    assert.equal(first.available, false); // warmup 失败降级
+    for (let i = 0; i < 200 && getInflight(db, V, 'vec'); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const second = await side.search('盗刷', 10);
+    // 修复点：旧代码这里谎报 available:true＋空结果——2 字查询拿到空页而不是
+    // 落回 LIKE。诚实降级后调用方（searchVaultFiles）会走字面兜底。
+    assert.equal(second.available, false);
+    assert.deepEqual(second.results, []);
+    assert.equal(calls, 1); // 空表短路发生在查询嵌入之前——不再白付一次 embed
+  });
+});
+
+describe('vecBuildVault 收尾清理守卫', () => {
+  test('shouldStop 中途收工：跳过收尾清理，未走到的行不误删', async () => {
+    insertVaultRow();
+    write('a.md', '停测内容甲');
+    write('c.md', '停测内容丙');
+    const stub = stubEmbedder({ 停测: [1, 0, 0, 0] });
+    await vecBuildVault(db, V, vaultDir, stub, { yieldEvery: 0 }); // rows: a.md, c.md
+    db.prepare(
+      'INSERT INTO vault_files_vec (vault_id, file_path, model, mtime, size, chunks, vector) VALUES (?,?,?,?,?,?,?)',
+    ).run(V, 'ghost.md', 'stub', 1, 1, 1, Buffer.alloc(16)); // 磁盘上不存在
+    const rowCount = (): number =>
+      (db.prepare('SELECT COUNT(*) AS n FROM vault_files_vec WHERE vault_id = ?').get(V) as { n: number }).n;
+    assert.equal(rowCount(), 3);
+
+    // shouldStop 在第二个目录条目处翻真：seen 只含 1 个文件，walk 中途返回。
+    // 旧代码会把未走到的行当「已消失」删掉（a/c/ghost 只剩 1）——关停竞态把
+    // 已语义化的库整库打回空表。
+    let visits = 0;
+    const stopped = await vecBuildVault(db, V, vaultDir, stub, {
+      yieldEvery: 0,
+      shouldStop: () => ++visits > 1,
+    });
+    assert.equal(stopped.removed, 0); // 中途收工不清理
+    assert.equal(rowCount(), 3); // a/c/ghost 全保留
+
+    // 随后一次完整构建：ghost（磁盘已无）被正常清掉，a/c 三要素一致零重嵌
+    const full = await vecBuildVault(db, V, vaultDir, stub, { yieldEvery: 0 });
+    assert.equal(full.indexed, 0);
+    assert.equal(full.removed, 1);
+    assert.equal(rowCount(), 2);
   });
 });

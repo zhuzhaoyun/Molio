@@ -116,6 +116,11 @@ export default defineConfig({
         MOLIO_CLAUDE_HOME: join(E2E_DATA_DIR, 'claude'),
         MOLIO_CODEX_HOME: join(E2E_DATA_DIR, 'codex'),
         MOLIO_SAMPLE_VAULT_PATH: join(E2E_DATA_DIR, 'sample-vault'),
+        // 切片②：E2E 钉字面行为（kb-search 的 bm25 排序断言等）。向量路在单测
+        // （vault-search-hybrid/vault-vec）与 gate 预跑（E2 探针真模型）里验，
+        // 不进 Playwright 套件——CI 机器能通 hf-mirror，模型可能真下载成功，
+        // 不设闸则后段搜索变融合排序、字面断言时红时不红（不可判定）。
+        MOLIO_VEC_DISABLED: '1',
       },
     },
     {

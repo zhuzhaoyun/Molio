@@ -13,6 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SearchResult } from '@molio/contracts';
+// 类型-only：vault-search 对 vault-vec 保持零运行时依赖（真实现由组合根注入，
+// 见 VecSide），只有形状引用，避免 vault-search ↔ vault-vec 循环。
+import type { VecSearchResult } from './vault-vec.js';
 import { getActiveVaultId, getVault, listExternalRoots, type SqliteDb } from './db.js';
 import { resolveEntry, TEXT_EXTS, assertWithinVault } from './knowledge.js';
 import { isWithinRoot, safeRealpath } from './external-roots.js';
@@ -454,6 +457,42 @@ function sanitizeFtsQuery(query: string): { phrase: string; trimmed: string } {
   return { phrase: `"${trimmed.replace(/"/g, '""')}"`, trimmed };
 }
 
+/** 融合深窗（双侧同宽）：对齐 E2 的 Recall@50 观测口径——双榜同 hit 上浮要靠
+ *  足够深的 fts 窗才救得回「target 在 fts #20-#50 ＋ vec 前列」的页（E2 的
+ *  防卫限度案例）。注入向量侧时 fts 抓取上限从 limit+1 提到它。 */
+export const DEEP_N = 50;
+
+/**
+ * 向量侧注入口（检索三期切片②）：searchVaultFiles 对向量层只认这个形状——
+ * 真实现 createVecSide 在 vault-vec.ts，由路由层（组合根）注入。这样本文件
+ * 对向量实现（embedder/模型/建库策略）零依赖，测试注纯对象即可。
+ * `available:false` ＝ 模型不可用/未下载/建库中：调用方退纯字面，永不外抛。
+ */
+export interface VecSide {
+  search(query: string, limit: number): Promise<VecSearchResult>;
+}
+
+/** vec-only 命中活性检查：路径不出库 ＋ 文件还在盘上（vecSearch 全表扫描不做
+ *  校验，死链不许漏进结果）。 */
+function vecAlive(vaultPath: string, rel: string): boolean {
+  const vaultRoot = path.resolve(vaultPath);
+  const resolved = path.resolve(path.join(vaultPath, rel));
+  if (resolved !== vaultRoot && !resolved.startsWith(vaultRoot + path.sep)) return false;
+  try {
+    return fs.statSync(resolved).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** vec-only 命中的 snippet：fts 表的 content（层 1 影子索引，可索引文件必有）
+ *  取头 60 字——没有关键词可高亮，给「这页讲什么」的头提示。 */
+function ftsHeadSnippet(db: SqliteDb, vaultId: string, rel: string): string {
+  const row = db.prepare('SELECT substr(content, 1, 60) AS head FROM vault_files_fts WHERE vault_id = ? AND file_path = ?')
+    .get(vaultId, rel) as { head?: string } | undefined;
+  return (row?.head ?? '').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * vault 全文搜索（替代 knowledge.ts 的 walk+includes searchFiles）。
  * - 首搜建库：影子表为空 = 该 vault 从未索引，reindexVault（成本 ≈ 旧实现
@@ -463,12 +502,55 @@ function sanitizeFtsQuery(query: string): { phrase: string; trimmed: string } {
  * - <3 字符：trigram 无法成串，对 fts 表 content LIKE 回退（无 bm25，路径稳定序）。
  * - 惰性校验：逐命中 stat——ENOENT 出索引并剔除；mtime/size 变了重索引该文件且
  *   整榜重查一轮（只重试一次，防循环）。
+ * - 向量融合（检索三期切片②，拍板①②）：opts.vec 注入时——≥3 字走加权 RRF
+ *   （rrfMerge，k=60，w_fts=2:w_vec=1，fts 抓取上限提到 DEEP_N）；<3 字走纯向量
+ *   路（拍板①：LIKE 只作降级兜底，向量可用时 2 字查询不再全表扫描）；向量侧
+ *   available:false 或抛错一律退纯字面（结果统一标 source:'fts'）——层 2 永远
+ *   不能让层 1 变慢或变坏。不注入 opts.vec ＝ 今天行为逐字节不变（无 source）。
  */
 export async function searchVaultFiles(
   db: SqliteDb, vaultId: string, vaultPath: string, query: string, limit = 20,
-): Promise<{ results: SearchResult[]; truncated: boolean }> {
+  opts: { vec?: VecSide } = {},
+): Promise<{ results: Array<SearchResult & { source?: 'fts' | 'vec' | 'hybrid' }>; truncated: boolean }> {
   const { phrase, trimmed } = sanitizeFtsQuery(query);
   if (!trimmed) return { results: [], truncated: false };
+
+  // 抓取上限：注入向量侧时取深窗与 limit+1 的较大者——DEEP_N 保「双榜同 hit
+  // 上浮」需要的窗深，limit+1 保 matched>limit 的截断判定在任意 limit（路由
+  // 上限 100）下都成立；未注入维持 limit+1（原始口径，行为不变）。
+  // 声明须在 askVec 之前（短路面要用；const TDZ 不是可依赖的顺序）。
+  const deepN = opts.vec ? Math.max(DEEP_N, limit + 1) : limit + 1;
+
+  // 向量面询问（<3 短路与 ≥3 融合共用）：任何异常 ≈ 不可用，这条路径不外抛。
+  const askVec = async (): Promise<VecSearchResult> => {
+    if (!opts.vec) return { available: false, results: [] };
+    try {
+      return await opts.vec.search(trimmed, deepN);
+    } catch {
+      return { available: false, results: [] };
+    }
+  };
+
+  // 拍板① 短路：<3 字（整条 LIKE 路径）且向量面注入 → 先问向量，可用即返回。
+  // 这条路径不跑 LIKE 全表扫描、不跑惰性校验、不触发 fts 首建（fts 由启动
+  // sweep 与 ≥3 首搜负责）——s50k 档 117ms 丑数从主路径消失。不可用/抛错落回
+  // 下方字面路径（LIKE 兜底，行为与合并前一致）。2 字专名的字面损失是拍板时
+  // 明接受的取舍。
+  if (opts.vec && trimmed.length < 3) {
+    const early = await askVec();
+    if (early.available) {
+      const results = early.results
+        .filter((v) => vecAlive(vaultPath, v.filePath))
+        .slice(0, limit)
+        .map((v) => ({
+          filePath: v.filePath,
+          fileName: v.filePath.split('/').pop() ?? v.filePath,
+          snippet: ftsHeadSnippet(db, vaultId, v.filePath),
+          source: 'vec' as const,
+        }));
+      return { results, truncated: early.results.length > limit };
+    }
+  }
 
   // 有 in-flight 构建先等它：分片构建途中影子表已有行，光看 seeded 会查到半成品
   // （静默漏结果）。该 vault 从未建过库才由本请求触发一次构建；空/全不可索引库
@@ -498,13 +580,13 @@ export async function searchVaultFiles(
          FROM vault_files_fts
          WHERE vault_id = ? AND content LIKE ? ESCAPE '\\'
          ORDER BY file_path LIMIT ?`,
-      ).all(trimmed, trimmed, vaultId, like, limit + 1) as Array<{ file_path: string; snip: string }>;
+      ).all(trimmed, trimmed, vaultId, like, deepN) as Array<{ file_path: string; snip: string }>;
     }
     return db.prepare(
       `SELECT file_path, snippet(vault_files_fts, 0, '', '', '…', 24) AS snip
        FROM vault_files_fts WHERE vault_files_fts MATCH ? AND vault_id = ?
        ORDER BY bm25(vault_files_fts) LIMIT ?`,
-    ).all(phrase, vaultId, limit + 1) as Array<{ file_path: string; snip: string }>;
+    ).all(phrase, vaultId, deepN) as Array<{ file_path: string; snip: string }>;
   };
 
   let rows = runQuery();
@@ -546,12 +628,46 @@ export async function searchVaultFiles(
     matched = rows.length;
   }
 
-  const results = rows.slice(0, limit).map((r) => ({
+  const toResult = (r: { file_path: string; snip: string }, source?: 'fts') => ({
     filePath: r.file_path,
     fileName: r.file_path.split('/').pop() ?? r.file_path,
     snippet: r.snip.replace(/\s+/g, ' ').trim(),
-  }));
-  return { results, truncated: matched > limit };
+    ...(source ? { source } : {}),
+  });
+
+  // 未注入向量侧：今天的行为逐字节不变（无 source 字段）。
+  if (!opts.vec) {
+    return { results: rows.slice(0, limit).map((r) => toResult(r)), truncated: matched > limit };
+  }
+
+  // <3 字走到这里必然向量不可用（可用的在上方短路返回）——纯字面兜底。
+  // ≥3 字才需要向量榜参与融合。
+  const vecRes: VecSearchResult = trimmed.length >= 3
+    ? await askVec()
+    : { available: false, results: [] };
+
+  if (!vecRes.available) {
+    return { results: rows.slice(0, limit).map((r) => toResult(r, 'fts')), truncated: matched > limit };
+  }
+
+  // ≥3 字：加权 RRF 融合（拍板②）。fts rows 已过惰性校验（外部删除已剔除）；
+  // vec-only 行在此逐条活性检查（死链剔除）＋补头snippet。
+  const merged = rrfMerge(rows, vecRes.results);
+  const results: Array<SearchResult & { source: 'fts' | 'vec' | 'hybrid' }> = [];
+  for (const r of merged) {
+    if (results.length >= limit) break;
+    if (r.source === 'vec' && !vecAlive(vaultPath, r.file_path)) continue;
+    results.push({
+      filePath: r.file_path,
+      fileName: r.file_path.split('/').pop() ?? r.file_path,
+      snippet: (r.snip ?? ftsHeadSnippet(db, vaultId, r.file_path)).replace(/\s+/g, ' ').trim(),
+      source: r.source,
+    });
+  }
+  // 截断三信号：fts 原始命中超 limit（字面口径）、vec 榜打满深窗（语义口径）、
+  // 合并并集超 limit（两窗都没打满的中库——漏报它会让「还有更多」消失）。
+  // 三者都按「剔除前」口径计，宁过报不漏报（与 fts 侧 raw-matched 先例一致）。
+  return { results, truncated: matched > limit || vecRes.results.length >= deepN || merged.length > limit };
 }
 
 /**
@@ -577,9 +693,19 @@ export class VaultIndexSweeper {
   private serialTail: Promise<void> = Promise.resolve();
   private stopped = false;
   private readonly debounceMs: number;
+  private readonly vecWarmup?: (vaultId: string, vaultPath: string, shouldStop: () => boolean) => Promise<void>;
 
-  constructor(private readonly db: SqliteDb, opts: { debounceMs?: number } = {}) {
+  constructor(
+    private readonly db: SqliteDb,
+    opts: {
+      debounceMs?: number;
+      /** 向量保鲜钩子（切片②）：fts sweep 后对「已语义化」的库 fire-and-forget 重嵌。
+       *  组合根传入（ensureVecIndexed 适配）；不传 = 无向量保鲜（行为不变）。 */
+      vecWarmup?: (vaultId: string, vaultPath: string, shouldStop: () => boolean) => Promise<void>;
+    } = {},
+  ) {
     this.debounceMs = opts.debounceMs ?? 4000;
+    this.vecWarmup = opts.vecWarmup;
   }
 
   /** 排一次防抖 sweep；同 vault 连续触发合并为一次（重置定时器）。 */
@@ -646,6 +772,15 @@ export class VaultIndexSweeper {
       // shouldStop：关停时别拖着跑完整库（daemon 会在 gracefulShutdown 里
       // closeDatabase，索引器必须尽快收工，否则后续语句打在已关的连接上）。
       await ensureVaultIndexed(this.db, vaultId, vault.path, { shouldStop: () => this.stopped });
+      // 向量保鲜（切片②）：只对 vault_files_vec 已有行的库触发——空表 = 从未
+      // 语义化，不主动全库嵌入（万文件 ≈5 分钟不该在无人用过语义搜索时发生；
+      // 首建由搜索侧 createVecSide 负责）。fire-and-forget：不进 serialTail、
+      // 不阻塞他库的字面巡检；失败静默（下次 tree-changed 再试）。这里跨表查
+      // vault_files_vec 是刻意的政策判定——新鲜度责任在本类，政策判据与向量
+      // 建库解耦（不 import vault-vec，依赖方向不反转）。
+      if (this.vecWarmup && this.db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId)) {
+        void this.vecWarmup(vaultId, vault.path, () => this.stopped).catch(() => {});
+      }
     } catch {
       // 目录不可达 / 关停竞态——下次 tree-changed 再试，不打断服务
     }
@@ -679,4 +814,44 @@ export function wireVaultSweeper(
   // 监听重臂（watch() 先关旧实例再开新的，落盘事件可能在盲窗里丢）也要巡检一次：
   // 就绪态翻转说明「信号曾经断过」，断窗里的改动没有 tree-changed 可依赖。
   watcher.on(VAULT_WATCH_STATE_CHANGED_EVENT, (vaultId: string) => sweeper.scheduleVault(vaultId));
+}
+
+/**
+ * 加权 RRF 融合（检索三期切片②，拍板②）：score = Σ w/(k+rank+1)，k=60、
+ * w_fts=2 : w_vec=1。数学界：0-based i 的 fts 命中得分 2/(60+i+1) ≥ vec#1 的
+ * 1/61 ⟺ i ≤ 61——FTS 前 61 名严格不被任何纯语义命中挤出（L@5 结构性不劣化，
+ * E2 实测 L@5=60% 不能被融合再劣化），第 62 名精确同分按 fts 侧靠前判。
+ * 双榜同 hit 得分相加上浮，恰好对冲「提到压过主题」（目标页语义榜通常靠前）。
+ * vec-only 条目 snip 为 null——调用方负责补（fts 表头 60 字）。
+ */
+export function rrfMerge(
+  fts: Array<{ file_path: string; snip: string }>,
+  vec: Array<{ filePath: string }>,
+  k = 60,
+  wFts = 2,
+  wVec = 1,
+): Array<{ file_path: string; snip: string | null; source: 'fts' | 'vec' | 'hybrid' }> {
+  const scored = new Map<string, { score: number; ftsRank?: number; vecRank?: number; snip: string | null }>();
+  fts.forEach((r, i) => {
+    const e = scored.get(r.file_path) ?? { score: 0, snip: r.snip };
+    e.score += wFts / (k + i + 1);
+    e.ftsRank = i;
+    scored.set(r.file_path, e);
+  });
+  vec.forEach((r, j) => {
+    const e = scored.get(r.filePath) ?? { score: 0, snip: null };
+    e.score += wVec / (k + j + 1);
+    e.vecRank = j;
+    scored.set(r.filePath, e);
+  });
+  return [...scored.entries()]
+    .sort(([, a], [, b]) =>
+      b.score - a.score
+      || (a.ftsRank ?? Infinity) - (b.ftsRank ?? Infinity)
+      || (a.vecRank ?? Infinity) - (b.vecRank ?? Infinity))
+    .map(([file_path, e]) => ({
+      file_path,
+      snip: e.snip,
+      source: e.ftsRank !== undefined ? (e.vecRank !== undefined ? 'hybrid' : 'fts') : 'vec',
+    }));
 }

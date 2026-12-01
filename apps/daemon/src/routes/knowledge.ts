@@ -51,7 +51,7 @@ import {
   assertWriteWithinVault,
   type ImportResult,
 } from '../core/knowledge.js';
-import { searchVaultFiles, indexVaultFile, removeVaultFile, removeVaultDir, ensureVaultIndexed, hasInflightBuild } from '../core/vault-search.js';
+import { searchVaultFiles, indexVaultFile, removeVaultFile, removeVaultDir, ensureVaultIndexed, hasInflightBuild, type VecSide } from '../core/vault-search.js';
 import { buildTreeInWorker } from '../core/vault-worker.js';
 import { TreeCache } from '../core/tree-cache.js';
 import { VAULT_TREE_CHANGED_EVENT, type VaultWatcher } from '../core/vault-watcher.js';
@@ -86,6 +86,12 @@ export function knowledgeRoutes(
    * worker 布局预跑）。可选参数，不传 = 行为与之前完全一致（既有测试零改动）。
    */
   onVaultTouched?: (vault: { id: string; path: string }) => void,
+  /**
+   * 向量面工厂（检索三期切片②）：返回 undefined = 该库纯字面（legacy 形状，
+   * 响应无 source 字段）。组合根（server.ts）用 createVecSide 构造，并以
+   * MOLIO_VEC_DISABLED=1 整体关闸；本路由只做注入，不含任何策略。
+   */
+  vecFactory?: (vaultId: string, vaultPath: string) => VecSide | undefined,
 ): Hono {
   const app = new Hono();
 
@@ -992,7 +998,9 @@ export function knowledgeRoutes(
       : Math.min(rawLimit, 100);
 
     try {
-      const { results, truncated } = await searchVaultFiles(db, vault.id, vault.path, q, limit);
+      const { results, truncated } = await searchVaultFiles(db, vault.id, vault.path, q, limit, {
+        vec: vecFactory?.(vault.id, vault.path),
+      });
       return c.json({ results, truncated });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to search vault';
