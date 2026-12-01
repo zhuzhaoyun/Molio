@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { existsSync, mkdtempSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { Hono } from 'hono';
 import { knowledgeRoutes } from '../../src/routes/knowledge.js';
 import { openDatabase, closeDatabase, createVault } from '../../src/core/db.js';
@@ -39,6 +39,7 @@ describe('Vault path missing — detection, tree 404, write gate', () => {
   let extDir: string;
   let vaultId: string;
   let db: ReturnType<typeof openDatabase>;
+  let watcher: VaultWatcher;
 
   before(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'molio-vpm-db-'));
@@ -52,7 +53,8 @@ describe('Vault path missing — detection, tree 404, write gate', () => {
     const vault = createVault(db, 'kb-a', vaultDir);
     vaultId = vault.id;
     const root = new Hono();
-    root.route('/api/knowledge', knowledgeRoutes(db, new VaultWatcher(db)));
+    watcher = new VaultWatcher(db);
+    root.route('/api/knowledge', knowledgeRoutes(db, watcher));
     app = root;
     // 走 API 注册外部根（登记表 + 建链接），test 5 依赖该行存在。
     const mount = await app.request(`/api/knowledge/vaults/${vaultId}/external-roots`, {
@@ -63,7 +65,10 @@ describe('Vault path missing — detection, tree 404, write gate', () => {
     assert.ok(mount.status < 300, `mount external root in before() failed: ${mount.status}`);
   });
 
-  after(() => {
+  after(async () => {
+    // 路由级 watch() 会留下活的 fs.watch 句柄；不显式关掉，node --test 的
+    // 进程在用例全部通过后也挂住不退（事件循环被句柄拽住）。
+    await watcher.stop();
     closeDatabase();
     rmSync(tempDir, { recursive: true, force: true });
     rmSync(extDir, { recursive: true, force: true });
@@ -169,5 +174,125 @@ describe('Vault path missing — detection, tree 404, write gate', () => {
       vaults: VaultRow[];
     };
     assert.ok(!body.vaults.some((v) => v.id === vaultId));
+  });
+});
+
+interface TreeNodeRow {
+  name: string;
+  path: string;
+  type: string;
+}
+
+describe('PATCH /vaults/:id — relocate a missing vault to its new folder', () => {
+  let app: Hono;
+  let tempDir: string;
+  let vaultDir: string;
+  let vaultBDir: string;
+  let newDir: string;
+  let vaultAId: string;
+  let vaultBId: string;
+  let db: ReturnType<typeof openDatabase>;
+  let watcher: VaultWatcher;
+
+  before(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'molio-vpm-reloc-db-'));
+    vaultDir = mkdtempSync(join(tmpdir(), 'molio-vpm-reloc-a-'));
+    writeFileSync(join(vaultDir, '笔记.md'), '# hello\n');
+    vaultBDir = mkdtempSync(join(tmpdir(), 'molio-vpm-reloc-b-'));
+    writeFileSync(join(vaultBDir, 'b.md'), 'b\n');
+
+    db = openDatabase(tempDir);
+    vaultAId = createVault(db, 'reloc-a', vaultDir).id;
+    vaultBId = createVault(db, 'reloc-b', vaultBDir).id;
+    const root = new Hono();
+    watcher = new VaultWatcher(db);
+    root.route('/api/knowledge', knowledgeRoutes(db, watcher));
+    app = root;
+    // 模拟用户已把 A 文件夹搬走（此刻 A 处于失效态）
+    renameSync(vaultDir, vaultDir + '-moved');
+  });
+
+  after(async () => {
+    await watcher.stop();
+    closeDatabase();
+    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(vaultDir + '-moved', { recursive: true, force: true });
+    rmSync(vaultBDir, { recursive: true, force: true });
+    if (newDir) rmSync(newDir, { recursive: true, force: true });
+  });
+
+  const patch = (id: string, body: Record<string, unknown>): Promise<Response> =>
+    Promise.resolve(app.request(`/api/knowledge/vaults/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }));
+
+  const errorCode = async (res: Response): Promise<string> =>
+    ((await json(res))['error'] as { code: string }).code;
+
+  it('relocates to an existing folder and the tree follows', async () => {
+    newDir = join(tempDir, 'reloc-a-new-home');
+    mkdirSync(newDir, { recursive: true });
+    writeFileSync(join(newDir, 'moved.md'), 'moved\n');
+
+    const res = await patch(vaultAId, { path: newDir });
+    assert.equal(res.status, 200);
+    const updated = await json(res);
+    assert.equal(updated['path'], newDir);
+    assert.equal(updated['pathMissing'], false);
+
+    const list = (await json(await app.request('/api/knowledge/vaults'))) as unknown as {
+      vaults: VaultRow[];
+    };
+    const row = list.vaults.find((v) => v.id === vaultAId)!;
+    assert.equal(row.path, newDir);
+    assert.equal(row.pathMissing, false);
+
+    // 缓存不得串库：树必须反映新路径的真实内容
+    const treeRes = await app.request(`/api/knowledge/vaults/${vaultAId}/tree`);
+    assert.equal(treeRes.status, 200);
+    const tree = (await json(treeRes))['tree'] as TreeNodeRow[];
+    assert.ok(tree.some((n) => n.path === 'moved.md'), `tree should contain moved.md, got: ${JSON.stringify(tree)}`);
+
+    assert.equal(existsSync(vaultDir), false, 'old path must not be resurrected by relocation');
+  });
+
+  it('rejects invalid targets without touching the registration', async () => {
+    // 注册路径快照：前面的用例已把 A 迁到 newDir，这里只断言「不被本组用例改动」
+    const listBefore = (await json(await app.request('/api/knowledge/vaults'))) as unknown as {
+      vaults: VaultRow[];
+    };
+    const registeredBefore = listBefore.vaults.find((v) => v.id === vaultAId)!.path;
+
+    // 不存在的路径
+    assert.equal(await errorCode(await patch(vaultAId, { path: join(tempDir, 'no-such-dir') })), 'VAULT_PATH_NOT_FOUND');
+    // 存在但是普通文件
+    const filePath = join(tempDir, 'plain.md');
+    writeFileSync(filePath, 'x');
+    assert.equal(await errorCode(await patch(vaultAId, { path: filePath })), 'VAULT_PATH_NOT_FOUND');
+    // 与另一库重复
+    assert.equal(await errorCode(await patch(vaultAId, { path: vaultBDir })), 'VAULT_PATH_EXISTS');
+    // 嵌进另一库内部（两个方向都要拒，这里测 vaultA → vaultB 子目录）
+    const nested = join(vaultBDir, 'sub');
+    mkdirSync(nested, { recursive: true });
+    assert.equal(await errorCode(await patch(vaultAId, { path: nested })), 'VAULT_PATH_NESTED');
+    // 点目录
+    const dotDir = join(vaultBDir, '.claude');
+    mkdirSync(dotDir, { recursive: true });
+    assert.equal(await errorCode(await patch(vaultAId, { path: dotDir })), 'VAULT_PATH_DOT_DIR');
+    // 空 path
+    assert.equal(await errorCode(await patch(vaultAId, {})), 'BAD_REQUEST');
+
+    // 全部被拒后注册不得被改动
+    const list = (await json(await app.request('/api/knowledge/vaults'))) as unknown as {
+      vaults: VaultRow[];
+    };
+    assert.equal(list.vaults.find((v) => v.id === vaultAId)!.path, registeredBefore);
+  });
+
+  it('PATCH on unknown vault id → 404', async () => {
+    const res = await patch('no-such-vault', { path: vaultBDir });
+    assert.equal(res.status, 404);
   });
 });

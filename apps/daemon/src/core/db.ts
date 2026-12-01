@@ -1004,6 +1004,15 @@ export function createVault(db: SqliteDb, name: string, vaultPath: string, descr
   return { id, name, path: vaultPath, description, fileCount: 0, createdAt: now };
 }
 
+/**
+ * 迁移 vault 到新路径（PATCH /vaults/:id 重定位）。只改注册表里的 path——
+ * vault id 不变，会话关联、入库状态（相对路径）、外部素材根注册全部保留。
+ * 调用方负责先校验目标路径（存在、是目录、不与其他库重复/嵌套）。
+ */
+export function updateVaultPath(db: SqliteDb, id: string, nextPath: string): void {
+  db.prepare('UPDATE vaults SET path = ? WHERE id = ?').run(nextPath, id);
+}
+
 export function deleteVault(db: SqliteDb, id: string): void {
   // 检索 P0 层1：删库必须一并清索引，否则该库全部文件的原文会永久滞留在
   // vault_files_fts 里（rebuildVaultFtsAll 只遍历现存 vault，回收不了）。

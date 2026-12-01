@@ -7,7 +7,7 @@ import { stream } from 'hono/streaming';
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, TreeNode } from '@molio/contracts';
+import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, RelocateVaultRequest, TreeNode } from '@molio/contracts';
 import { MAX_IMPORT_FILE_SIZE, MAX_IMPORT_BATCH_SIZE } from '@molio/contracts';
 import {
   listVaults,
@@ -18,6 +18,7 @@ import {
   addKbHistory,
   getActiveVaultId,
   setActiveVaultId,
+  updateVaultPath,
   listExternalRoots,
   addExternalRoot,
   removeExternalRoot,
@@ -198,6 +199,41 @@ export function knowledgeRoutes(
     deleteVault(db, c.req.param('id'));
     void vaultWatcher.unwatch(c.req.param('id'));
     return c.body(null, 204);
+  });
+
+  // PATCH /api/knowledge/vaults/:id { path } — relocate the vault to a new folder.
+  // 文件夹被用户移动/改名后的正规出口：只改注册路径，vault id 不变——会话关联、
+  // 入库状态（相对路径）、外部素材根注册全部保留（删库重开会全丢，见 2026-12 排查）。
+  app.patch('/vaults/:id', async (c) => {
+    const vault = getVault(db, c.req.param('id'));
+    if (!vault) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+    const body = await c.req.json<RelocateVaultRequest>().catch(() => null);
+    const nextPath = typeof body?.path === 'string' ? body.path.trim() : '';
+    if (!nextPath) {
+      return c.json({ error: { code: 'BAD_REQUEST', message: 'path is required' } }, 400);
+    }
+    // 目标必须已经搬好（存在且是目录）——不代用户创建位置
+    try {
+      if (!statSync(nextPath).isDirectory()) {
+        return c.json({ error: { code: 'VAULT_PATH_NOT_FOUND', message: `目标不是文件夹：${nextPath}` } }, 400);
+      }
+    } catch {
+      return c.json({ error: { code: 'VAULT_PATH_NOT_FOUND', message: `目标文件夹不存在：${nextPath}` } }, 400);
+    }
+    const pathIssue = validateVaultPath(nextPath, listVaults(db), { excludeVaultId: vault.id });
+    if (pathIssue) {
+      return c.json({ error: { code: pathIssue.code, message: pathIssue.message } }, 400);
+    }
+    updateVaultPath(db, vault.id, nextPath);
+    // 缓存跟上：树缓存就地失效；watcher 重挂（内部先 unwatch 旧路径）——就绪前
+    // isReady=false ⇒ 树/图谱缓存按既有门控自然不吃旧路径的值。
+    treeCache.invalidate(vault.id);
+    void vaultWatcher.watch(vault.id, nextPath).catch(() => {});
+    addKbHistory(db, vault.id, 'edit', `知识库路径迁移至 ${nextPath}`);
+    const updated = getVault(db, vault.id)!;
+    return c.json({ ...updated, pathMissing: false, fileCount: countFilesSafe(updated.path) });
   });
 
   // ─── Active vault ───

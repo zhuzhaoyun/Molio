@@ -90,6 +90,7 @@ export type {
   FileContent,
   KbHistoryEntry,
   CreateVaultRequest,
+  RelocateVaultRequest,
   VaultListResponse,
   FileTreeResponse,
   KbHistoryListResponse,
