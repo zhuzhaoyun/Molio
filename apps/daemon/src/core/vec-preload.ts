@@ -17,6 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+// ─── 模型清单与本地就绪判定 ─────────────────────────────────────────────────
+
 /** 模型文件清单（相对模型目录）。下载序=小文件先行（onnx 压轴，进度条大头）。 */
 export const VEC_MODEL_FILES = [
   { path: 'config.json', size: 716 },
@@ -56,4 +58,96 @@ export function isVecModelPresent(): boolean {
     }
   }
   return true;
+}
+
+// ─── 镜像链下载器 ────────────────────────────────────────────────────────────
+
+/** 单次请求超时——本地假镜像毫秒级，公网 60s 足够辨认死腿。 */
+const REQUEST_TIMEOUT_MS = 60_000;
+
+export interface Mirror {
+  name: string;
+  /** 给定清单内相对路径（如 onnx/model_quantized.onnx），返回完整下载 URL。 */
+  fileUrl: (relPath: string) => string;
+}
+
+/** 默认镜像链（spec：ModelScope→hf-mirror→OSS；OSS 腿文件手动上传挂账）。 */
+export function defaultModelMirrors(): Mirror[] {
+  const base = MODEL_SCOPE;
+  return [
+    {
+      name: 'modelscope',
+      fileUrl: (rel) => `https://www.modelscope.cn/models/${base}/resolve/master/${rel}`,
+    },
+    {
+      name: 'hf-mirror',
+      fileUrl: (rel) => `https://hf-mirror.com/${base}/resolve/${VEC_MODEL_REVISION}/${rel}`,
+    },
+    {
+      name: 'oss',
+      fileUrl: (rel) =>
+        `https://molio-releases.oss-cn-guangzhou.aliyuncs.com/models/${base}/${VEC_MODEL_REVISION}/${rel}`,
+    },
+  ];
+}
+
+export interface DownloadOpts {
+  signal?: AbortSignal;
+  onProgress?: (pct: number, msg: string) => void;
+  /** 注入假镜像供测试；缺省用 defaultModelMirrors()。 */
+  mirrors?: Mirror[];
+}
+
+/** 清单总字节——进度分母。 */
+const TOTAL_BYTES = VEC_MODEL_FILES.reduce((s, f) => s + f.size, 0);
+
+/**
+ * 全量下载模型到本地目录。逐文件串行（清单序）；已就绪文件跳过（零请求）。
+ * 单文件下载到 `<final>.part`，字节数校验通过后 rename 落位（同目录原子）。
+ * abort：抛错且 .part 保留（续传由后续任务接）；单请求超时 60s。
+ */
+export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
+  const mirrors = opts.mirrors ?? defaultModelMirrors();
+  const dir = vecModelDir();
+  let doneBytes = 0;
+  for (let i = 0; i < VEC_MODEL_FILES.length; i++) {
+    const f = VEC_MODEL_FILES[i]!;
+    const finalAbs = path.join(dir, f.path);
+    const partAbs = finalAbs + '.part';
+    // 已就绪（存在且字节数对）→ 跳过，进度按满计
+    let already = false;
+    try {
+      already = fs.statSync(finalAbs).size === f.size;
+    } catch {
+      already = false;
+    }
+    if (already) {
+      doneBytes += f.size;
+      opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), `向量模型已就绪 ${f.path}`);
+      continue;
+    }
+    const msg = `下载向量模型 ${f.path} (${i + 1}/${VEC_MODEL_FILES.length})`;
+    opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
+    fs.mkdirSync(path.dirname(partAbs), { recursive: true });
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    const res = await fetch(mirrors[0]!.fileUrl(f.path), { signal, redirect: 'follow' });
+    if (!res.ok || !res.body) throw new Error(`下载 ${f.path} 失败：HTTP ${res.status}`);
+    const ws = fs.createWriteStream(partAbs, { flags: 'w' });
+    let received = 0;
+    for await (const chunk of res.body) {
+      received += (chunk as Buffer).length;
+      const pct = Math.floor(((doneBytes + received) / TOTAL_BYTES) * 100);
+      opts.onProgress?.(Math.min(pct, 100), msg);
+      if (!ws.write(chunk)) await new Promise<void>((r) => ws.once('drain', () => r()));
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.end(() => resolve());
+      ws.on('error', reject);
+    });
+    if (received !== f.size) throw new Error(`下载 ${f.path} 不完整：收到 ${received}B，预期 ${f.size}B`);
+    fs.renameSync(partAbs, finalAbs);
+    doneBytes += f.size;
+    opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
+  }
 }
