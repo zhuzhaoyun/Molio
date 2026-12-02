@@ -31,7 +31,7 @@ import { existsSync } from 'node:fs';
 import type { GraphData, GraphPositions, TreeNode } from '@molio/contracts';
 import type { ExternalRootRef } from './external-roots.js';
 import type { VaultJobMessage } from './vault-worker-entry.js';
-import { DEFAULT_TRUNK_MIN_NODES, CLUSTER_RECURSE_CAP } from './graph-communities.js';
+import { DEFAULT_TRUNK_MIN_NODES, CLUSTER_RECURSE_CAP, TRUNK_MAX_CLUSTERS } from './graph-communities.js';
 
 export type VaultJob =
   | {
@@ -42,6 +42,8 @@ export type VaultJob =
       trunkMinNodes?: number;
       /** 递归分级门（换核 §四）：client 侧从 MOLIO_GRAPH_RECURSE_CAP 现读随消息传入 */
       recurseCap?: number;
+      /** 一级真簇上限（其他容器 §二）：client 侧从 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS 现读随消息传入 */
+      trunkMaxClusters?: number;
       __testBlockMs?: number;
     }
   | { kind: 'tree'; vaultPath: string; externalRoots?: ExternalRootRef[]; __testBlockMs?: number }
@@ -243,6 +245,19 @@ export function readClusterRecurseCapEnv(): number {
   return n <= 0 ? 0 : n;
 }
 
+/**
+ * 一级真簇上限（其他容器 §二）：MOLIO_GRAPH_TRUNK_MAX_CLUSTERS，未设/非法/<1 →
+ * TRUNK_MAX_CLUSTERS(40)（0 或负数没有「显示 0 个真簇」的合理语义，视为非法）。
+ * E2E 用小值（如 4）造超额场景。每次调用现读。
+ */
+export function readTrunkMaxClustersEnv(): number {
+  const raw = process.env.MOLIO_GRAPH_TRUNK_MAX_CLUSTERS;
+  if (raw === undefined || raw.trim() === '') return TRUNK_MAX_CLUSTERS;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return TRUNK_MAX_CLUSTERS;
+  return Math.floor(n);
+}
+
 /** 全量图谱构建（整库扫描）——路由与 worker 的接缝。 */
 export function buildGraphInWorker(
   vaultPath: string,
@@ -254,6 +269,7 @@ export function buildGraphInWorker(
     externalRoots,
     trunkMinNodes: readTrunkMinNodesEnv(),
     recurseCap: readClusterRecurseCapEnv(),
+    trunkMaxClusters: readTrunkMaxClustersEnv(),
   });
 }
 

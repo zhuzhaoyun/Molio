@@ -16,8 +16,10 @@
  * （只连 hub 的节点）因此无社区结构，计入碎屑。hub 本身照旧不进任何
  * memberIds（§4.1 评审 #7）。
  *
- * trunk 渲染预算：簇数 ≤ TRUNK_MAX_CLUSTERS，超出按尺寸保留前 N、其余整簇
- * 折入碎屑；cap 折叠占比过大时 quality=degenerate 如实告知。
+ * trunk 渲染预算：簇数 ≤ TRUNK_MAX_CLUSTERS，超出按尺寸保留前 N，其余整簇
+ * 折进「其他」容器（带 children，2026-12-02——Louvain 形态下真簇小而多，落碎屑
+ * 曾把真库 46% 成员扫进散点）；容器（含溢出落碎屑的）持有占比过大时
+ * quality=degenerate 如实告知。设计 docs/2026-12-02-graph-other-fold-plan.md。
  *
  * 数据口径（§4.1 评审 #7）：死链幻影（deadLink）与孤立节点不进社区发现输入、
  * 不计入聚合边，只计入 crumbCount；簇 size/命名统计只数 memberIds。
@@ -50,15 +52,25 @@ export interface DetectCommunitiesOptions {
   recurseCap?: number;
   /** 内部：递归分级深度（0=顶层）。递归自身用来守「深度 ≤2」，调用方勿设 */
   recursionDepth?: number;
+  /** 一级真簇保留数，默认 TRUNK_MAX_CLUSTERS(40)；env MOLIO_GRAPH_TRUNK_MAX_CLUSTERS 可覆盖（测试注入小值） */
+  maxClusters?: number;
+  /** 每个「其他」容器最多装的超额簇数，默认 OTHER_CHUNK_CLUSTERS(30)；测试注入小值 */
+  otherChunkClusters?: number;
+  /** 「其他」容器个数上限，默认 OTHER_MAX_CONTAINERS(8)；测试注入小值 */
+  otherMaxContainers?: number;
 }
 
-/** trunk 簇数量上限：渲染对象 = 簇 + hub，可读预算「几十」（设计 §4.2） */
+/** trunk 真簇数量上限：渲染对象 = 簇 + 其他容器 + hub，可读预算「几十」（设计 §4.2） */
 export const TRUNK_MAX_CLUSTERS = 40;
+/** 每个「其他」容器最多装的超额簇数：子域排布贴近已验证尺度（真库最大容器 21 子域） */
+export const OTHER_CHUNK_CLUSTERS = 30;
+/** 「其他」容器个数上限：一级屏面对象总数封顶在 40 + 8 + hub（病态碎片化库的溢出部分仍落碎屑） */
+export const OTHER_MAX_CONTAINERS = 8;
 /** 尘埃合并门：size < 此值的社区若与其他社区有边 → 并入边数最多的邻接社区（换核设计 §四） */
 export const DUST_MERGE_MIN = 5;
 /** 递归分级门：簇 size > 此值 → 诱导子图再切挂 children（深度 ≤2；换核设计 §四） */
 export const CLUSTER_RECURSE_CAP = 300;
-/** cap 折叠成员占非 hub 输入的比例超过此值 → quality degenerate（碎片化信号） */
+/** 「其他」容器（含溢出落碎屑）持有成员占非 hub 输入的比例超过此值 → quality degenerate（碎片化信号） */
 const CAP_FOLD_DEGENERATE_SHARE = 0.2;
 
 export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptions = {}): GraphCommunities {
@@ -129,20 +141,61 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     else candidates.push(members);
   }
 
-  // 簇数量上限：按尺寸降序（Array.prototype.sort 稳定 → 同尺寸保持 min-key 序）
-  // 保留前 TRUNK_MAX_CLUSTERS，其余整簇折入碎屑；trunk 渲染对象（簇+hub）
-  // 必须停留在「几十」预算内（弱内聚库会碎片化出上百小簇，bench 实测 183）。
+  // 簇数量上限与「其他」容器（2026-12-02，docs/2026-12-02-graph-other-fold-plan.md）：
+  // 按尺寸降序（Array.prototype.sort 稳定 → 同尺寸保持 min-key 序）保留前
+  // maxClusters 个真簇；超额簇按 otherChunkClusters 分块折进「其他」容器（至多
+  // otherMaxContainers 个——trunk 渲染对象（簇+容器+hub）停留在「几十」预算内，
+  // 弱内聚库会碎片化出上百小簇，bench 实测 183），溢出预算的整簇仍落碎屑。
+  // 容器以超额簇为 children，渲染/下钻/搜索全走 #443 嵌套机器，契约零变更。
+  const maxClusters = opts.maxClusters ?? TRUNK_MAX_CLUSTERS;
+  const otherChunk = opts.otherChunkClusters ?? OTHER_CHUNK_CLUSTERS;
+  const otherMaxContainers = opts.otherMaxContainers ?? OTHER_MAX_CONTAINERS;
   candidates.sort((a, b) => b.length - a.length);
-  const capped = candidates.slice(0, TRUNK_MAX_CLUSTERS);
-  for (const members of candidates.slice(TRUNK_MAX_CLUSTERS)) crumbCount += members.length;
-  capped.sort((a, b) => (a[0]! < b[0]! ? -1 : 1)); // 簇 id 恢复「按成员最小 key 编号」
+  const kept = candidates.slice(0, maxClusters);
+  const excess = candidates.slice(maxClusters);
+  const overflow = excess.slice(otherChunk * otherMaxContainers);
+  for (const members of overflow) crumbCount += members.length;
+  const containered = excess.slice(0, otherChunk * otherMaxContainers);
+  const containerChunks: string[][][] = [];
+  for (let i = 0; i < containered.length; i += otherChunk) {
+    containerChunks.push(containered.slice(i, i + otherChunk));
+  }
+
+  // 一级簇统一按最小成员 key 编号（真簇与容器同序——确定性不变式不变）
+  const drafts: { members: string[]; chunk: string[][] | null }[] = [
+    ...kept.map((members) => ({ members, chunk: null as string[][] | null })),
+    ...containerChunks.map((chunk) => ({ members: chunk.flat().sort(), chunk })),
+  ];
+  drafts.sort((a, b) => (a.members[0]! < b.members[0]! ? -1 : 1));
 
   const idOf = new Map<string, string>();
-  const clusters: GraphCluster[] = capped.map((members, i) => {
+  const otherIds = new Set<string>();
+  const clusters: GraphCluster[] = drafts.map((d, i) => {
     const id = `c${i + 1}`;
-    for (const k of members) idOf.set(k, id);
-    return { id, label: '', memberIds: members, size: members.length };
+    for (const k of d.members) idOf.set(k, id);
+    if (d.chunk) otherIds.add(id);
+    return { id, label: '', memberIds: d.members, size: d.members.length };
   });
+
+  // 容器 children：超额簇原样成为子域（id 在容器定号后补；标签规则同递归子域：
+  // 目录众数 2 级 → nodeType → 子域 #n，容器内重名 ·size 消歧）
+  for (let i = 0; i < clusters.length; i++) {
+    const d = drafts[i]!;
+    if (!d.chunk) continue;
+    const c = clusters[i]!;
+    const children: GraphCluster[] = d.chunk.map((members, j) => ({
+      id: `${c.id}.${j + 1}`,
+      label: clusterName(members, nodeByKey, 2) ?? `子域 #${j + 1}`,
+      memberIds: members,
+      size: members.length,
+    }));
+    const childCounts = new Map<string, number>();
+    for (const ch of children) childCounts.set(ch.label, (childCounts.get(ch.label) ?? 0) + 1);
+    for (const ch of children) {
+      if ((childCounts.get(ch.label) ?? 0) > 1) ch.label = `${ch.label}·${ch.size}`;
+    }
+    c.children = children;
+  }
 
   // 聚合边：两端都属 trunk 对象（簇或 hub）且异对象；端点字典序规范化后聚合
   const resolveTrunk = (key: string): string | null => {
@@ -167,11 +220,20 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     })
     .sort((a, b) => (a.source === b.source ? (a.target < b.target ? -1 : 1) : a.source < b.source ? -1 : 1));
 
-  // 簇命名：顶层文件夹众数 → nodeType 众数 → 「簇 #n」；重名簇全部追加 ·size
+  // 簇命名：顶层文件夹众数 → nodeType 众数 → 「簇 #n」；重名簇全部追加 ·size。
+  // 容器跳过——其标签在下方强制赋「其他·成员数」（异质成员的文件夹众数会冒充真簇名）
   for (let i = 0; i < clusters.length; i++) {
     const c = clusters[i]!;
+    if (otherIds.has(c.id)) continue;
     const name = clusterName(c.memberIds, nodeByKey) ?? `簇 #${i + 1}`;
     c.label = name;
+  }
+  const seenOther = new Map<string, number>();
+  for (const c of clusters) {
+    if (!otherIds.has(c.id)) continue;
+    const n = (seenOther.get(String(c.size)) ?? 0) + 1;
+    seenOther.set(String(c.size), n);
+    c.label = n === 1 ? `其他·${c.size}` : `其他·${c.size}-${n}`;
   }
   const nameCounts = new Map<string, number>();
   for (const c of clusters) nameCounts.set(c.label, (nameCounts.get(c.label) ?? 0) + 1);
@@ -190,6 +252,7 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
   const recurseCap = opts.recurseCap ?? CLUSTER_RECURSE_CAP;
   if (depth < 2) {
     for (const c of clusters) {
+      if (otherIds.has(c.id)) continue; // 容器 children=折叠子域，递归重挂会抹掉它（Review Focus #1）
       if (c.size <= recurseCap) continue;
       const memberSet = new Set(c.memberIds);
       const subNodes: GraphNode[] = [];
@@ -234,14 +297,16 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     }
   }
 
-  // 退化：①最大簇吞掉 >50% 非 hub 输入节点（巨团）；②cap 折叠成员占比 >
-  // CAP_FOLD_DEGENERATE_SHARE（碎片化——社区信号稀薄，trunk 只能呈现冰山一角）
+  // 退化：①最大簇吞掉 >50% 非 hub 输入节点（巨团）；②「其他」容器（含溢出落
+  // 碎屑的）持有占比 > CAP_FOLD_DEGENERATE_SHARE（碎片化——社区信号稀薄，大量
+  // 内容收在「其他」里，横幅文案「簇结构不明显」语义仍真）
   const nonHubTotal = input.length; // hub 已不在 LPA 输入里
   const maxClusterSize = clusters.reduce((m, c) => Math.max(m, c.size), 0);
-  const capFoldedMembers = candidates.slice(TRUNK_MAX_CLUSTERS).reduce((s, m) => s + m.length, 0);
+  const otherHeldMembers =
+    containered.reduce((s, m) => s + m.length, 0) + overflow.reduce((s, m) => s + m.length, 0);
   const degenerate =
     (nonHubTotal > 0 && maxClusterSize / nonHubTotal > 0.5) ||
-    (nonHubTotal > 0 && capFoldedMembers / nonHubTotal > CAP_FOLD_DEGENERATE_SHARE);
+    (nonHubTotal > 0 && otherHeldMembers / nonHubTotal > CAP_FOLD_DEGENERATE_SHARE);
   const quality: GraphCommunities['quality'] = degenerate ? 'degenerate' : 'ok';
 
   return { clusters, hubIds: [...hubSet].sort(), links, crumbCount, quality };

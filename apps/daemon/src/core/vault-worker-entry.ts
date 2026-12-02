@@ -25,6 +25,8 @@ export interface VaultJobMessage {
   trunkMinNodes?: number;
   /** 递归分级门（换核 §四）：client 侧 readClusterRecurseCapEnv() 现读随消息传入 */
   recurseCap?: number;
+  /** 一级真簇上限（其他容器 §二）：client 侧 readTrunkMaxClustersEnv() 现读随消息传入 */
+  trunkMaxClusters?: number;
   /**
    * 测试钩子：干正事前空转这么久（毫秒），模拟一次长 CPU 构建。事件循环不被
    * 阻塞的保证靠它来断言——真实 vault 的扫描时长在 CI 上不可控。
@@ -164,7 +166,7 @@ async function runJob({ id, job }: { id: number; job: VaultJobMessage }): Promis
       const g = buildGraph(vaultPath, { externalRoots: job.externalRoots });
       const result = {
         ...g,
-        communities: detectCommunities(g, { minNodes: job.trunkMinNodes, recurseCap: job.recurseCap }),
+        communities: detectCommunities(g, { minNodes: job.trunkMinNodes, recurseCap: job.recurseCap, maxClusters: job.trunkMaxClusters }),
       };
       post({ id, ok: true, result });
       // H3：结果已回，本线程后台分片预跑布局种子（不阻塞下一任务——片间让路）
