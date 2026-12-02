@@ -31,7 +31,11 @@ jobs:
             platform: win
             arch-flag: ""
             label: "Windows x64"
-          - os: macos-latest
+          # Pinned: macos-latest now resolves to the macos-26 arm64 pool, which
+          # has a sustained runner-acquisition incident (jobs queue 15min, cancel
+          # with "not acquired by Runner of type hosted"; GitHub discussion 211885).
+          # macos-15 pool was reported to allocate instantly.
+          - os: macos-15
             platform: mac
             arch-flag: "--arm64"
             label: "macOS arm64"
@@ -207,7 +211,8 @@ jobs:
             platform: win
             arch-flag: ""
             label: "Windows x64"
-          - os: macos-latest
+          # Same pinning rationale as the smoke-test matrix above.
+          - os: macos-15
             platform: mac
             arch-flag: "--arm64"
             label: "macOS arm64"
