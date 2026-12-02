@@ -34,7 +34,8 @@ function parseArgs(argv) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function getJson(url) {
-  const res = await fetch(url);
+  // 单请求 15s 硬超时：daemon 完全挂死时轮询循环才能继续走（deadline 仍兜总时长）
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`GET ${url} → HTTP ${res.status}`);
   return res.json();
 }
@@ -56,7 +57,7 @@ async function main() {
   let vaultId = opts.vaultId;
   if (!vaultId) {
     console.log(`创建样例知识库（POST ${opts.base}/api/knowledge/sample-vault）...`);
-    const res = await fetch(`${opts.base}/api/knowledge/sample-vault`, { method: 'POST' });
+    const res = await fetch(`${opts.base}/api/knowledge/sample-vault`, { method: 'POST', signal: AbortSignal.timeout(15_000) });
     if (!res.ok) fail(`sample-vault → HTTP ${res.status}`, undefined);
     const body = await res.json();
     vaultId = body?.vault?.id ?? body?.id;
