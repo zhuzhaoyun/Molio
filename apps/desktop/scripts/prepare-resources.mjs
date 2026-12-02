@@ -56,7 +56,9 @@ function findPackageDir(pkgName) {
 function findOwnGroupDir(pkgName) {
   const pnpmDir = join(monorepoRoot, 'node_modules', '.pnpm');
   if (!existsSync(pnpmDir)) return null;
-  const prefix = `${pkgName.replace(/^@/, '').replace('/', '+')}@`;
+  // store 条目保留前导 @（'@img+colour@1.1.0'）——scoped 包前缀须带 @（CI 实锤：
+  // 剥掉后 scoped 包永远 miss，靠 findPackageDir 兜底继续碰运气）
+  const prefix = `${pkgName.startsWith('@') ? '@' : ''}${pkgName.replace(/^@/, '').replace('/', '+')}@`;
   for (const entry of readdirSync(pnpmDir)) {
     if (!entry.startsWith(prefix)) continue;
     const candidate = join(pnpmDir, entry, 'node_modules', pkgName);
@@ -429,10 +431,17 @@ function copySharp() {
     console.log(`  Copied ${pkg}`);
   };
 
-  // @img 平台包：binding + libvips。找不到（如 Linux 交叉打包形态）只 warn，
-  // 守卫测试按当前平台兜底。
-  for (const pkg of [`@img/sharp-${process.platform}-${process.arch}`, `@img/sharp-libvips-${process.platform}-${process.arch}`]) {
-    const src = findPackageDir(pkg);
+  // @img 平台包：按 sharp 自己 optionalDependencies 的声明集拷（CI 实锤 46835532816：
+  // win32 没有独立 libvips 包——libvips DLL 打在 @img/sharp-win32-x64 内；darwin/linux
+  // 才有 @img/sharp-libvips-*。硬编码平台清单会跟着 sharp 的打包方式漂移）。
+  // 解析走 findGroupDepDir（真身组），不走 readdir 碰运气。
+  const declared = JSON.parse(readFileSync(join(sharpSrc, 'package.json'), 'utf-8')).optionalDependencies ?? {};
+  const platPkgs = Object.keys(declared).filter((n) => n.endsWith(`-${process.platform}-${process.arch}`));
+  if (platPkgs.length === 0) {
+    console.warn(`  WARNING: sharp declares no native package for ${process.platform}/${process.arch}`);
+  }
+  for (const pkg of platPkgs) {
+    const src = findGroupDepDir('sharp', pkg);
     if (!src) {
       console.warn(`  WARNING: ${pkg} not found, sharp may fail to load in packaged app on ${process.platform}/${process.arch}`);
       continue;

@@ -76,8 +76,8 @@ describe('prepare-resources.mjs: copyOnnxRuntimeNative (vec-packaging)', () => {
       'must copy sharp — @huggingface/transformers 静态 import sharp，缺包=整个模块 init 失败=向量静默降级'
     );
     assert.ok(
-      prepareResourcesJs.includes('@img/'),
-      'must copy sharp 的 @img 平台原生包（sharp 本体 JS 能加载、原生 binding 缺了照样死）'
+      prepareResourcesJs.includes('optionalDependencies'),
+      'must derive the @img platform-package list from sharp 的 optionalDependencies 声明集（CI 实锤：硬编码 libvips 在 win32 不存在）'
     );
     assert.ok(
       prepareResourcesJs.includes("'sharp'") &&
@@ -200,18 +200,24 @@ describe('resources/daemon: onnxruntime native present after prepare (integratio
     }
   });
 
-  it('sharp + its @img platform binding ship (transformers 静态 import)', { skip: !hasBundle }, () => {
+  it('sharp 的 @img 平台包按其 optionalDependencies 声明集进包（CI 实锤：win32 无独立 libvips 包，DLL 在 binding 内）', { skip: !hasBundle }, () => {
     const nm = path.join(resourcesDaemonDir, 'node_modules');
     assert.ok(existsSync(path.join(nm, 'sharp', 'package.json')), 'sharp must ship');
-    const plat = `@img/sharp-${process.platform}-${process.arch}`;
-    assert.ok(
-      existsSync(path.join(nm, ...plat.split('/'), 'package.json')),
-      `${plat} must ship — sharp 的原生 binding（缺了=加载即死）`
-    );
-    const libvips = `@img/sharp-libvips-${process.platform}-${process.arch}`;
-    assert.ok(
-      existsSync(path.join(nm, ...libvips.split('/'), 'package.json')),
-      `${libvips} must ship — libvips 动态库（darwin/win 都走预编译包）`
-    );
+    const pnpmDir = path.resolve(__dirname, '../../../node_modules/.pnpm');
+    const sharpGroup = existsSync(pnpmDir)
+      ? readdirSync(pnpmDir).find((e) => e.startsWith('sharp@'))
+      : null;
+    if (!sharpGroup) return; // 非 pnpm 布局（不应发生）；由文本断言兜底
+    const declared = JSON.parse(
+      readFileSync(path.join(pnpmDir, sharpGroup, 'node_modules', 'sharp', 'package.json'), 'utf-8')
+    ).optionalDependencies ?? {};
+    const wanted = Object.keys(declared).filter((n) => n.endsWith(`-${process.platform}-${process.arch}`));
+    assert.ok(wanted.length >= 1, `sharp 必须为 ${process.platform}/${process.arch} 声明至少一个平台包`);
+    for (const name of wanted) {
+      assert.ok(
+        existsSync(path.join(nm, ...name.split('/'), 'package.json')),
+        `${name} must ship（按声明集拷贝；darwin/linux 有独立 libvips 包，win32 没有）`
+      );
+    }
   });
 });
