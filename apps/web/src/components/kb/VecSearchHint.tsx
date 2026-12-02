@@ -56,7 +56,7 @@ export function VecSearchHint({ vaultId }: { vaultId: string | null }) {
             data-testid={`vec-hint-${view.action}`}
             onClick={act}
           >
-            {view.action === 'retry' ? '重试' : '开启'}
+            {view.action === 'retry' ? '重试' : view.action === 'skip' ? '跳过' : '开启'}
           </button>
         </>
       )}

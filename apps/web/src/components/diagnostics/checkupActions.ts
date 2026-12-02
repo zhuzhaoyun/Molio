@@ -52,6 +52,7 @@ export function canRunAction(action: DiagnosticAction, bridge: DesktopBridge | n
     // 向量动作是 daemon API 调用（重试下载/重新开启），浏览器即可执行
     case 'vec-retry': return true;
     case 'vec-enable': return true;
+    case 'vec-skip': return true;
     case 'restart-app': return !!bridge?.restartApp;
     case 'check-updates': return !!bridge?.checkForUpdates;
     case 'open-folder': return !!bridge?.openPath;
@@ -67,7 +68,7 @@ export function runDiagnosticAction(
   bridge: DesktopBridge | null,
   onOpenUrl: (path: string) => void,
   /** 向量动作处理器（体检面板注入：调 daemon API 后刷新报告）；缺省静默 */
-  onVecAction?: (code: 'vec-retry' | 'vec-enable') => void,
+  onVecAction?: (code: 'vec-retry' | 'vec-enable' | 'vec-skip') => void,
 ): void {
   switch (action.code) {
     case 'restart-app':
@@ -88,6 +89,9 @@ export function runDiagnosticAction(
       break;
     case 'vec-enable':
       onVecAction?.('vec-enable');
+      break;
+    case 'vec-skip':
+      onVecAction?.('vec-skip');
       break;
   }
 }

@@ -21,10 +21,11 @@ describe('vecHintView 空结果提示映射', () => {
     }
   });
 
-  it('downloading → progress＋百分比取整', () => {
+  it('downloading → progress＋百分比取整＋跳过动作', () => {
     const v = vecHintView({ ...base, state: 'downloading', progress: 62.4 });
     assert.equal(v.kind, 'progress');
     assert.equal(v.text, '向量检索准备中（62%），完成后可按意思匹配');
+    assert.equal(v.action, 'skip');
   });
 
   it('downloading 无 progress → 文案不带百分比段', () => {

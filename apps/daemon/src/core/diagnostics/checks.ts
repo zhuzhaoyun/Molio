@@ -299,6 +299,7 @@ export function checkDisk(usages: DiskUsage[]): DiagnosticItem {
 
 const VEC_RETRY: DiagnosticAction = { code: 'vec-retry', label: '重试' };
 const VEC_ENABLE: DiagnosticAction = { code: 'vec-enable', label: '开启向量检索' };
+const VEC_SKIP: DiagnosticAction = { code: 'vec-skip', label: '跳过' };
 
 /** 向量层状态快照（runner 注入；纯数据，check 不做 I/O）。 */
 export interface VecSearchSnapshot {
@@ -325,7 +326,7 @@ export function checkVecSearch(snap: VecSearchSnapshot | null): DiagnosticItem[]
       summary: `向量模型下载失败：${snap.error ?? '未知原因'}`,
       ...(snap.error != null ? { detail: snap.error } : {}),
       steps: ['检查电脑的网络或代理设置后点「重试」', '也可以先不用：搜索仍可用字面匹配'],
-      actions: [VEC_RETRY],
+      actions: [VEC_RETRY, VEC_SKIP],
     }];
   }
   if (snap.state === 'dismissed') {

@@ -22,8 +22,8 @@ export interface VecPreloadStatusResponse {
 export interface VecHintView {
   kind: 'none' | 'progress' | 'action';
   text: string;
-  /** 仅 action 态：retry=重试下载；enable=重新开启 */
-  action?: 'retry' | 'enable';
+  /** retry=重试下载；enable=重新开启；skip=跳过（下载中语境里提供） */
+  action?: 'retry' | 'enable' | 'skip';
 }
 
 /**
@@ -34,7 +34,7 @@ export interface VecHintView {
 export function vecHintView(s: VecPreloadStatusResponse): VecHintView {
   if (s.state === 'downloading') {
     const pct = s.progress !== undefined ? `（${Math.round(s.progress)}%）` : '';
-    return { kind: 'progress', text: `向量检索准备中${pct}，完成后可按意思匹配` };
+    return { kind: 'progress', text: `向量检索准备中${pct}，完成后可按意思匹配`, action: 'skip' };
   }
   if (s.state === 'failed') {
     return { kind: 'action', text: '向量模型下载失败', action: 'retry' };

@@ -41,7 +41,7 @@ function CheckIssueItem({
   item: DiagnosticItem;
   bridge: DesktopBridge | null;
   onOpenUrl: (path: string) => void;
-  onVecAction: (code: 'vec-retry' | 'vec-enable') => void;
+  onVecAction: (code: 'vec-retry' | 'vec-enable' | 'vec-skip') => void;
   stepsLabel: string;
 }) {
   // 桌面专属动作（重启 / 检查更新）在浏览器里没有桥——按钮不渲染，而不是点了没反应
@@ -149,8 +149,12 @@ export function CheckupDialog({
 
   // 向量体检项的动作：重试下载/重新开启 → 调 daemon API 后立刻重新体检，
   // 让用户看到状态翻转（failed→下载中 / dismissed→开启），不用手动点「重新检查」
-  const onVecAction = useCallback((code: 'vec-retry' | 'vec-enable') => {
-    const call = code === 'vec-retry' ? api.startVecPreload() : api.undismissVecPreload();
+  const onVecAction = useCallback((code: 'vec-retry' | 'vec-enable' | 'vec-skip') => {
+    const call = code === 'vec-retry'
+      ? api.startVecPreload()
+      : code === 'vec-skip'
+        ? api.dismissVecPreload()
+        : api.undismissVecPreload();
     void call.catch(() => {}).then(() => runCheck());
   }, [runCheck]);
 

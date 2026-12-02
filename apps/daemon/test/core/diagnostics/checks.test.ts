@@ -529,7 +529,7 @@ describe('checkVecSearch', () => {
     const [item] = checkVecSearch(snap({ state: 'failed', error: '全部镜像失败' }));
     assert.equal(item?.level, 'error');
     assert.equal(item?.summary, '向量模型下载失败：全部镜像失败');
-    assert.deepEqual(item?.actions, [{ code: 'vec-retry', label: '重试' }]);
+    assert.deepEqual(item?.actions, [{ code: 'vec-retry', label: '重试' }, { code: 'vec-skip', label: '跳过' }]);
     assert.ok((item?.steps ?? []).length > 0);
   });
 
