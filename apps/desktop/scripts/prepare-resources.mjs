@@ -44,6 +44,41 @@ function findPackageDir(pkgName) {
   return null;
 }
 
+/**
+ * Resolve a package's OWN pnpm group dir (vec-packaging, 终审 Important).
+ *
+ * findPackageDir 用 readdir 扫整个 .pnpm——同名包出现在多个虚拟组里（嵌套在别的
+ * 包的 node_modules 下）时捡到哪个看文件系统序：实测 findPackageDir('sharp')
+ * 命中的是 transformers 组里的嵌套副本，不是 .pnpm/sharp@… 的真身；而真身组里
+ * 才有 sharp 声明的确切依赖（semver ^7.8.5 等）。自己的组以「包名@版本」开头
+ * （scoped 包 @img/colour → @img+colour@…），确定性定位。
+ */
+function findOwnGroupDir(pkgName) {
+  const pnpmDir = join(monorepoRoot, 'node_modules', '.pnpm');
+  if (!existsSync(pnpmDir)) return null;
+  const prefix = `${pkgName.replace(/^@/, '').replace('/', '+')}@`;
+  for (const entry of readdirSync(pnpmDir)) {
+    if (!entry.startsWith(prefix)) continue;
+    const candidate = join(pnpmDir, entry, 'node_modules', pkgName);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Resolve a dep from CONSUMER's own pnpm group（真值源＝消费方组内嵌套副本——
+ * store 里同名多版本（semver 6 个、onnxruntime-common 2 个）时 readdir 碰运气
+ * ＝打包形态独有漂移，dev 的 pnpm 嵌套解析永远给消费方声明的那个）。
+ */
+function findGroupDepDir(consumerName, depName) {
+  const own = findOwnGroupDir(consumerName);
+  if (own) {
+    const candidate = join(dirname(own), depName);
+    if (existsSync(candidate)) return candidate;
+  }
+  return findPackageDir(depName);
+}
+
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -280,7 +315,7 @@ function copyNativeDependencies() {
  */
 function copyOnnxRuntimeNative() {
   console.log('Copying onnxruntime-node native runtime (vec-packaging)...');
-  const src = findPackageDir('onnxruntime-node');
+  const src = findOwnGroupDir('onnxruntime-node') ?? findPackageDir('onnxruntime-node');
   if (!src) {
     console.warn('  WARNING: onnxruntime-node not found, vector search will be dead in packaged app');
     return;
@@ -317,8 +352,9 @@ function copyOnnxRuntimeNative() {
     copied += statSync(join(destPlatDir, f)).size;
   }
 
-  // ort-node 的 dist/binding.js 运行时裸 require('onnxruntime-common')——必须同层就位
-  const commonSrc = findPackageDir('onnxruntime-common');
+  // ort-node 的 dist/binding.js 运行时裸 require('onnxruntime-common')——必须同层就位。
+  // 版本取 ort-node 自己组内的嵌套副本（store 里另有 1.31.0-dev，readdir 碰运气不行）
+  const commonSrc = findGroupDepDir('onnxruntime-node', 'onnxruntime-common');
   if (commonSrc) {
     const commonDest = join(resourcesDir, 'daemon', 'node_modules', 'onnxruntime-common');
     mkdirSync(commonDest, { recursive: true });
@@ -356,7 +392,7 @@ function copySharp() {
   const destNodeModules = join(resourcesDir, 'daemon', 'node_modules');
   mkdirSync(destNodeModules, { recursive: true });
 
-  const sharpSrc = findPackageDir('sharp');
+  const sharpSrc = findOwnGroupDir('sharp') ?? findPackageDir('sharp');
   if (!sharpSrc) {
     console.warn('  WARNING: sharp not found, transformers will fail to load in packaged app');
     return;
@@ -375,8 +411,10 @@ function copySharp() {
 
   // sharp 的 JS 运行时依赖（bundle 里 import sharp 是静态顶层——daemon 启动即解析，
   // 缺一个依赖整个 daemon 起不来）。@img/colour 由 sharp/lib 间接 require。
+  // 版本取 sharp 自己组内的嵌套副本（semver 在 store 里有 6 个版本，readdir 碰运气
+  // =终审 Important 的打包形态独有漂移）
   for (const pkg of ['detect-libc', 'semver', '@img/colour']) {
-    const src = findPackageDir(pkg);
+    const src = findGroupDepDir('sharp', pkg);
     if (!src) {
       console.warn(`  WARNING: ${pkg} not found, sharp load will fail in packaged app`);
       continue;

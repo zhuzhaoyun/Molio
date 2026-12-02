@@ -86,6 +86,17 @@ describe('prepare-resources.mjs: copyOnnxRuntimeNative (vec-packaging)', () => {
     );
   });
 
+  it('should resolve shared-name deps from the parent package own pnpm group (终审 Important：readdir 碰运气=打包形态独有漂移)', () => {
+    assert.ok(
+      prepareResourcesJs.includes('function findGroupDepDir'),
+      'prepare-resources.mjs must define findGroupDepDir() — sharp 声明 semver ^7.8.5 而 store 里有 6 个 semver，findPackageDir 的 readdir 顺序不可依赖'
+    );
+    assert.ok(
+      (prepareResourcesJs.match(/findGroupDepDir\(/g) || []).length >= 3,
+      'findGroupDepDir must be used for the group-owned deps (sharp 三依赖 + ort-common) — 至少 3 处调用'
+    );
+  });
+
   it('should reference the vec-packaging slice context', () => {
     assert.ok(
       prepareResourcesJs.includes('vec-packaging'),
@@ -161,6 +172,32 @@ describe('resources/daemon: onnxruntime native present after prepare (integratio
       existsSync(path.join(resourcesDaemonDir, 'node_modules', 'onnxruntime-common', 'package.json')),
       'onnxruntime-common must ship next to onnxruntime-node — binding.js bare-requires it at runtime'
     );
+  });
+
+  it('shipped semver/onnxruntime-common come from the consumer own pnpm group (版本确定性)', { skip: !hasBundle }, () => {
+    const nm = path.join(resourcesDaemonDir, 'node_modules');
+    const pnpmDir = path.resolve(__dirname, '../../../node_modules/.pnpm');
+    if (!existsSync(pnpmDir)) return;
+    // sharp 组里的 semver（^7.8.5 的真身）——shipped 必须是它，不是 readdir 碰到的任意一个
+    const sharpGroup = readdirSync(pnpmDir).find((e) => e.startsWith('sharp@'));
+    if (sharpGroup) {
+      const expected = JSON.parse(readFileSync(path.join(pnpmDir, sharpGroup, 'node_modules', 'semver', 'package.json'), 'utf-8')).version;
+      const shipped = JSON.parse(readFileSync(path.join(nm, 'semver', 'package.json'), 'utf-8')).version;
+      assert.equal(
+        shipped, expected,
+        `shipped semver=${shipped} 但 sharp 自己 pnpm 组的是 ${expected}——copySharp 必须从消费方的组解析（终审 Important：readdir 碰运气）`
+      );
+    }
+    // ort-node 组里的 onnxruntime-common——同理
+    const ortGroup = readdirSync(pnpmDir).find((e) => e.startsWith('onnxruntime-node@'));
+    if (ortGroup) {
+      const expected = JSON.parse(readFileSync(path.join(pnpmDir, ortGroup, 'node_modules', 'onnxruntime-common', 'package.json'), 'utf-8')).version;
+      const shipped = JSON.parse(readFileSync(path.join(nm, 'onnxruntime-common', 'package.json'), 'utf-8')).version;
+      assert.equal(
+        shipped, expected,
+        `shipped onnxruntime-common=${shipped} 但 ort-node 组内的是 ${expected}——binding.js 的消费方组才是真值源`
+      );
+    }
   });
 
   it('sharp + its @img platform binding ship (transformers 静态 import)', { skip: !hasBundle }, () => {
