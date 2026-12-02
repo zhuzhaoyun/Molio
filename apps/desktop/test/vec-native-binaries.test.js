@@ -1,0 +1,149 @@
+/**
+ * 切片④（vec-packaging）守卫：打包形态的向量路依赖 onnxruntime-node 原生二进制。
+ *
+ * Root cause: daemon.mjs（esbuild 单文件）里 transformers.node 入口的
+ * requireFromHere("onnxruntime-node") 是顶层裸 require、无 try/catch——打包形态
+ * 缺这个包则整个 transformers import 直接死（无 wasm 回退），向量路静默降级纯字面，
+ * 层 1 不受影响但向量功能全灭。修法＝prepare-resources.mjs 的
+ * copyOnnxRuntimeNative() 把本平台二进制拷进 resources/daemon/node_modules/
+ * （daemon.mjs 的 createRequire 向上查找解析，与 better-sqlite3 同款布局）。
+ *
+ * 与 trash-binaries.test.js 同范式：文本断言钉实现存在，integration 断言钉产物
+ * 存在（daemon.mjs 未生成时 skip——fresh checkout 未 build）。
+ *
+ * 体积纪律（≤80MB 安装包增量闸的文件级抓手）：
+ *   - darwin 只拷 soname dylib：onnxruntime_binding.node 经 @rpath/
+ *     libonnxruntime.1.dylib 链接（otool 实测），与 libonnxruntime.1.30.0.dylib
+ *     字节相同（md5 b0737d45…）——拷两个＝白送 44.6MB。
+ *   - 只拷 process.platform/process.arch 子目录：全平台 bin 共 293MB 不进包。
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const prepareResourcesPath = path.resolve(__dirname, '../scripts/prepare-resources.mjs');
+const prepareResourcesJs = readFileSync(prepareResourcesPath, 'utf-8');
+const resourcesDaemonDir = path.resolve(__dirname, '../resources/daemon');
+
+describe('prepare-resources.mjs: copyOnnxRuntimeNative (vec-packaging)', () => {
+  it('should define copyOnnxRuntimeNative and call it in the main flow', () => {
+    assert.ok(
+      prepareResourcesJs.includes('function copyOnnxRuntimeNative'),
+      'prepare-resources.mjs must define copyOnnxRuntimeNative() to ship onnxruntime-node for the current platform'
+    );
+    assert.ok(
+      prepareResourcesJs.includes('copyOnnxRuntimeNative()'),
+      'prepare-resources.mjs must invoke copyOnnxRuntimeNative() in the main flow'
+    );
+  });
+
+  it('should whitelist the binding and the darwin soname dylib by literal name', () => {
+    assert.ok(
+      prepareResourcesJs.includes("'onnxruntime_binding.node'") || prepareResourcesJs.includes('"onnxruntime_binding.node"'),
+      'must copy onnxruntime_binding.node (the N-API binding ort-node loads)'
+    );
+    assert.ok(
+      prepareResourcesJs.includes("'libonnxruntime.1.dylib'") || prepareResourcesJs.includes('"libonnxruntime.1.dylib"'),
+      'darwin must ship libonnxruntime.1.dylib (the soname the binding links via @rpath)'
+    );
+  });
+
+  it('should copy onnxruntime-common too (binding.js runtime-requires it)', () => {
+    assert.ok(
+      prepareResourcesJs.includes("'onnxruntime-common'") || prepareResourcesJs.includes('"onnxruntime-common"'),
+      'must copy onnxruntime-common — ort-node dist/binding.js does a bare require of it at runtime'
+    );
+  });
+
+  it('should whitelist win32 to binding + onnxruntime.dll (DML trio pruned)', () => {
+    assert.ok(
+      prepareResourcesJs.includes("'onnxruntime.dll'") || prepareResourcesJs.includes('"onnxruntime.dll"'),
+      'win32 must ship onnxruntime.dll (the CPU EP implementation)'
+    );
+    assert.ok(
+      prepareResourcesJs.includes('DirectML.dll'),
+      'prepare-resources.mjs should name DirectML.dll in the prune rationale (PE import table: dynamic load only)'
+    );
+  });
+
+  it('should reference the vec-packaging slice context', () => {
+    assert.ok(
+      prepareResourcesJs.includes('vec-packaging'),
+      'prepare-resources.mjs should mention vec-packaging so future edits find the constraint'
+    );
+  });
+});
+
+// Integration: 若 prepare 已实际跑过（resources/daemon/daemon.mjs 存在），原生二进制
+// 必须按本平台就位。fresh checkout 未 build 时 skip（与 trash-binaries 同约定）。
+describe('resources/daemon: onnxruntime native present after prepare (integration)', () => {
+  const daemonBundle = path.join(resourcesDaemonDir, 'daemon.mjs');
+  const hasBundle = existsSync(daemonBundle);
+  const ortNodeDest = path.join(resourcesDaemonDir, 'node_modules', 'onnxruntime-node');
+
+  it('binding exists for the current platform/arch', { skip: !hasBundle }, () => {
+    const binding = path.join(
+      ortNodeDest, 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node'
+    );
+    assert.ok(
+      existsSync(binding),
+      `${binding} must exist after prepare — 打包形态 daemon.mjs 的顶层 require("onnxruntime-node") 缺它即整体失败`
+    );
+  });
+
+  it('win32: ships binding + onnxruntime.dll only (DirectML trio pruned)', { skip: !hasBundle || process.platform !== 'win32' }, () => {
+    const dir = path.join(ortNodeDest, 'bin', 'napi-v6', 'win32', process.arch);
+    assert.ok(existsSync(path.join(dir, 'onnxruntime.dll')), 'onnxruntime.dll must ship (CPU EP)');
+    for (const f of ['DirectML.dll', 'dxcompiler.dll', 'dxil.dll']) {
+      assert.ok(
+        !existsSync(path.join(dir, f)),
+        `${f} must not ship — CPU-only 路不需要（静态导入表无引用，DML 是运行时动态加载），三件套白送 ~38MB`
+      );
+    }
+  });
+
+  it('darwin: ships only the soname dylib, not its byte-identical twin', { skip: !hasBundle || process.platform !== 'darwin' }, () => {
+    const dir = path.join(ortNodeDest, 'bin', 'napi-v6', 'darwin', process.arch);
+    assert.ok(existsSync(path.join(dir, 'libonnxruntime.1.dylib')), 'soname dylib must ship');
+    assert.ok(
+      !existsSync(path.join(dir, 'libonnxruntime.1.30.0.dylib')),
+      'libonnxruntime.1.30.0.dylib is byte-identical to libonnxruntime.1.dylib — shipping both wastes 44.6MB'
+    );
+  });
+
+  it('ships no foreign platform/arch dirs (全平台 293MB 不进包)', { skip: !hasBundle }, () => {
+    const napi = path.join(ortNodeDest, 'bin', 'napi-v6');
+    if (!existsSync(napi)) return; // 由上一条用例报告缺失
+    for (const plat of readdirSync(napi)) {
+      assert.ok(
+        plat === process.platform,
+        `foreign platform dir shipped: ${plat} (only ${process.platform} belongs in this package)`
+      );
+      for (const arch of readdirSync(path.join(napi, plat))) {
+        assert.ok(
+          arch === process.arch,
+          `foreign arch dir shipped: ${plat}/${arch} (only ${process.arch} belongs in this package)`
+        );
+      }
+    }
+  });
+
+  it('package.json + dist present for main resolution; onnxruntime-common present', { skip: !hasBundle }, () => {
+    assert.ok(
+      existsSync(path.join(ortNodeDest, 'package.json')),
+      'onnxruntime-node/package.json must ship — require() needs it to resolve main: dist/index.js'
+    );
+    assert.ok(
+      existsSync(path.join(ortNodeDest, 'dist', 'index.js')),
+      'onnxruntime-node/dist must ship (binding.js + index.js)'
+    );
+    assert.ok(
+      existsSync(path.join(resourcesDaemonDir, 'node_modules', 'onnxruntime-common', 'package.json')),
+      'onnxruntime-common must ship next to onnxruntime-node — binding.js bare-requires it at runtime'
+    );
+  });
+});

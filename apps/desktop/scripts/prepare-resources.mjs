@@ -9,7 +9,7 @@
  */
 
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { join, resolve, dirname } from 'node:path';
@@ -252,6 +252,90 @@ function copyNativeDependencies() {
 }
 
 /**
+ * Copy the onnxruntime-node native runtime for THIS platform only (vec-packaging).
+ *
+ * daemon.mjs（esbuild 单文件）里 transformers.node 入口的
+ * requireFromHere("onnxruntime-node") 是顶层裸 require、无 try/catch——打包形态缺包
+ * 则整个 transformers import 直接死（无 wasm 回退），向量路静默降级纯字面。
+ * daemon.mjs 的 createRequire(import.meta.url) 从 resources/daemon/ 向上查找
+ * node_modules，所以包放 resources/daemon/node_modules/（与 better-sqlite3 同款布局，
+ * electron-builder 的 extraResources 全量带走、asar 之外可 dlopen）。
+ *
+ * 体积纪律（≤80MB 安装包增量闸）：
+ *   - 只拷 process.platform/process.arch 子目录——全平台 bin 共 293MB 不进包；
+ *   - darwin 白名单只拷 binding＋soname dylib：onnxruntime_binding.node 经
+ *     @rpath/libonnxruntime.1.dylib 链接（otool 实测），与 libonnxruntime.1.30.0.dylib
+ *     字节相同（md5 一致）——拷两个＝白送 44.6MB；
+ *   - win32 白名单只拷 binding＋onnxruntime.dll：PE 静态导入表（objdump -p 实测）只有
+ *     OS/CRT 依赖，DirectML.dll/dxcompiler.dll/dxil.dll 均为 DML EP 运行时动态加载——
+ *     我们只走 CPU EP，三件套白送 ~38MB，剪；
+ *   - linux 无发版目标，整目录拷（不设白名单，反正没人打 linux 包）。
+ *
+ * 守卫：apps/desktop/test/vec-native-binaries.test.js（拷什么、查什么不许分叉）。
+ * 与 copyVecRuntimeAssets 同约定：找不到包时 warn 不打断，守卫测试兜底门禁。
+ */
+function copyOnnxRuntimeNative() {
+  console.log('Copying onnxruntime-node native runtime (vec-packaging)...');
+  const src = findPackageDir('onnxruntime-node');
+  if (!src) {
+    console.warn('  WARNING: onnxruntime-node not found, vector search will be dead in packaged app');
+    return;
+  }
+  const dest = join(resourcesDir, 'daemon', 'node_modules', 'onnxruntime-node');
+  mkdirSync(dest, { recursive: true });
+
+  cpSync(join(src, 'package.json'), join(dest, 'package.json'));
+  // dist 纯 JS（约 52K）：require() 经 main: dist/index.js 解析到 binding.js
+  for (const f of readdirSync(join(src, 'dist'))) {
+    if (f.endsWith('.map')) continue;
+    cpSync(join(src, 'dist', f), join(dest, 'dist', f), { dereference: true });
+  }
+
+  const platDir = join(src, 'bin', 'napi-v6', process.platform, process.arch);
+  if (!existsSync(platDir)) {
+    console.warn(`  WARNING: ${platDir} not found, vector search will be dead in packaged app`);
+    return;
+  }
+  const destPlatDir = join(dest, 'bin', 'napi-v6', process.platform, process.arch);
+  mkdirSync(destPlatDir, { recursive: true });
+  const PLATFORM_WHITELIST = {
+    darwin: new Set(['onnxruntime_binding.node', 'libonnxruntime.1.dylib']),
+    win32: new Set(['onnxruntime_binding.node', 'onnxruntime.dll']),
+  };
+  const whitelist = PLATFORM_WHITELIST[process.platform];
+  let copied = 0;
+  for (const f of readdirSync(platDir)) {
+    if (whitelist && !whitelist.has(f)) {
+      console.log(`  Skipped ${f} (not needed by the CPU-only path; see whitelist rationale above)`);
+      continue;
+    }
+    cpSync(join(platDir, f), join(destPlatDir, f), { dereference: true });
+    copied += statSync(join(destPlatDir, f)).size;
+  }
+
+  // ort-node 的 dist/binding.js 运行时裸 require('onnxruntime-common')——必须同层就位
+  const commonSrc = findPackageDir('onnxruntime-common');
+  if (commonSrc) {
+    const commonDest = join(resourcesDir, 'daemon', 'node_modules', 'onnxruntime-common');
+    mkdirSync(commonDest, { recursive: true });
+    for (const entry of readdirSync(commonSrc)) {
+      if (entry === 'node_modules') continue;
+      cpSync(join(commonSrc, entry), join(commonDest, entry), {
+        recursive: true,
+        dereference: true,
+        filter: (s) => !s.endsWith('.map'),
+      });
+    }
+  } else {
+    console.warn('  WARNING: onnxruntime-common not found, ort-node binding will fail to load in packaged app');
+  }
+
+  console.log(
+    `  Copied onnxruntime-node native (${(copied / 1024 / 1024).toFixed(1)}MB binaries for ${process.platform}/${process.arch})`
+  );
+}
+
+/**
  * Copy platform-specific binaries used by the `trash` package.
  *
  * esbuild inlines the `trash` JS source into daemon.mjs, but `trash` spawns
@@ -450,6 +534,7 @@ copyVecRuntimeAssets();
 await bundleVaultWorker();
 await bundleMonitoring();
 copyNativeDependencies();
+copyOnnxRuntimeNative();
 copyTrashBinaries();
 downloadElectronPrebuilds();
 copyWebBuild();
