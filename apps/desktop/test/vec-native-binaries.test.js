@@ -70,6 +70,22 @@ describe('prepare-resources.mjs: copyOnnxRuntimeNative (vec-packaging)', () => {
     );
   });
 
+  it('should ship sharp (transformers 顶层 import，原生平台包必须同层就位)', () => {
+    assert.ok(
+      prepareResourcesJs.includes("'sharp'") || prepareResourcesJs.includes('"sharp"'),
+      'must copy sharp — @huggingface/transformers 静态 import sharp，缺包=整个模块 init 失败=向量静默降级'
+    );
+    assert.ok(
+      prepareResourcesJs.includes('@img/'),
+      'must copy sharp 的 @img 平台原生包（sharp 本体 JS 能加载、原生 binding 缺了照样死）'
+    );
+    assert.ok(
+      prepareResourcesJs.includes("'sharp'") &&
+        /external:\s*\[[^\]]*'sharp'[^\]]*\]/.test(prepareResourcesJs),
+      'esbuild 必须把 sharp 设为 external——内联进 bundle 会丢 @img 平台包解析基点'
+    );
+  });
+
   it('should reference the vec-packaging slice context', () => {
     assert.ok(
       prepareResourcesJs.includes('vec-packaging'),
@@ -144,6 +160,21 @@ describe('resources/daemon: onnxruntime native present after prepare (integratio
     assert.ok(
       existsSync(path.join(resourcesDaemonDir, 'node_modules', 'onnxruntime-common', 'package.json')),
       'onnxruntime-common must ship next to onnxruntime-node — binding.js bare-requires it at runtime'
+    );
+  });
+
+  it('sharp + its @img platform binding ship (transformers 静态 import)', { skip: !hasBundle }, () => {
+    const nm = path.join(resourcesDaemonDir, 'node_modules');
+    assert.ok(existsSync(path.join(nm, 'sharp', 'package.json')), 'sharp must ship');
+    const plat = `@img/sharp-${process.platform}-${process.arch}`;
+    assert.ok(
+      existsSync(path.join(nm, ...plat.split('/'), 'package.json')),
+      `${plat} must ship — sharp 的原生 binding（缺了=加载即死）`
+    );
+    const libvips = `@img/sharp-libvips-${process.platform}-${process.arch}`;
+    assert.ok(
+      existsSync(path.join(nm, ...libvips.split('/'), 'package.json')),
+      `${libvips} must ship — libvips 动态库（darwin/win 都走预编译包）`
     );
   });
 });

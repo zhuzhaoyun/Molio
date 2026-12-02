@@ -55,17 +55,14 @@ describe('vecSmokeVerdict：状态 JSON → 冒烟阶段', () => {
     );
   });
 
-  it('ready 且 done 且 processed>=1 → ready（冒烟完成态）', () => {
+  it('ready 且 done → ready（完成态不带 processed，契约如此）', () => {
     assert.deepEqual(
       vecSmokeVerdict({ state: 'ready', index: { state: 'done', processed: 7, total: 7 } }),
       { phase: 'ready' }
     );
-  });
-
-  it('ready 且 done 但 processed=0 → index-empty（样例库没进来，失败）', () => {
     assert.deepEqual(
-      vecSmokeVerdict({ state: 'ready', index: { state: 'done', processed: 0, total: 0 } }),
-      { phase: 'index-empty' }
+      vecSmokeVerdict({ state: 'ready', index: { state: 'done' } }),
+      { phase: 'ready' }
     );
   });
 
@@ -82,9 +79,9 @@ describe('sleepReady / indexDone：轮询收敛谓词', () => {
     assert.equal(sleepReady(null), false);
   });
 
-  it('indexDone 认 done 且 processed>=1（0 或缺 index 都不算）', () => {
+  it('indexDone 认 done（行存在即至少 1 篇；缺 index/building 都不算）', () => {
     assert.equal(indexDone({ state: 'ready', index: { state: 'done', processed: 1 } }), true);
-    assert.equal(indexDone({ state: 'ready', index: { state: 'done', processed: 0 } }), false);
+    assert.equal(indexDone({ state: 'ready', index: { state: 'done' } }), true);
     assert.equal(indexDone({ state: 'ready', index: { state: 'building', processed: 5 } }), false);
     assert.equal(indexDone({ state: 'ready' }), false);
     assert.equal(indexDone(null), false);

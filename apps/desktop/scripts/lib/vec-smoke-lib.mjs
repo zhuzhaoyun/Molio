@@ -33,10 +33,8 @@ export function vecSmokeVerdict(status) {
         const total = idx.total !== undefined && idx.total !== null ? String(idx.total) : '?';
         return { phase: 'indexing', detail: `${idx.processed ?? 0}/${total}` };
       }
-      // done
-      return (idx.processed ?? 0) >= 1
-        ? { phase: 'ready' }
-        : { phase: 'index-empty' };
+      // done：完成态不带 processed（契约如此）——「嵌入真跑过」由最终搜索断言兜底
+      return { phase: 'ready' };
     }
     default:
       return { phase: 'waiting' };
@@ -48,13 +46,12 @@ export function sleepReady(status) {
   return !!status && status.state === 'ready';
 }
 
-/** 索引完成谓词：done 且至少 1 篇被索引（0 篇＝样例库没进来，不算通过） */
+/** 索引完成谓词：done 即完成（行存在＝至少 1 篇被索引过；契约里 done 不带 processed） */
 export function indexDone(status) {
   return (
     !!status &&
     status.state === 'ready' &&
     !!status.index &&
-    status.index.state === 'done' &&
-    (status.index.processed ?? 0) >= 1
+    status.index.state === 'done'
   );
 }

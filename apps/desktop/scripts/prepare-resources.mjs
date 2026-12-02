@@ -75,7 +75,9 @@ async function bundleDaemon() {
     target: 'node24',
     format: 'esm',
     outfile,
-    external: ['better-sqlite3', 'qrcode'],
+    // sharp：transformers 顶层静态 import（vec-packaging）。内联会把 @img 平台
+    // 原生包的解析基点丢进 bundle——必须 external＋resources 同层拷贝（copySharp）。
+    external: ['better-sqlite3', 'qrcode', 'sharp'],
     banner: { js: ESM_SHIM_BANNER },
     logLevel: 'info',
   });
@@ -158,7 +160,9 @@ async function bundleVaultWorker() {
     target: 'node24',
     format: 'esm',
     outfile,
-    external: ['better-sqlite3', 'qrcode'],
+    // sharp 同 daemon bundle：本 worker 现在够不到 transformers，external 只是
+    // 防御（哪天 worker 引了向量路，别在打包形态再炸一次）。
+    external: ['better-sqlite3', 'qrcode', 'sharp'],
     banner: { js: ESM_SHIM_BANNER },
     logLevel: 'info',
   });
@@ -333,6 +337,77 @@ function copyOnnxRuntimeNative() {
   console.log(
     `  Copied onnxruntime-node native (${(copied / 1024 / 1024).toFixed(1)}MB binaries for ${process.platform}/${process.arch})`
   );
+}
+
+/**
+ * Copy sharp + its @img platform-native packages (vec-packaging).
+ *
+ * @huggingface/transformers 顶层静态 import sharp（图像预处理；文本嵌入不用它，
+ * 但 import 失败＝整个 transformers 模块 init 死＝向量路静默降级纯字面——切片④
+ * 打包冒烟实锤：dev 形态好、打包形态永远 pending，唯一症状一行错误都没有）。
+ *
+ * sharp 本体是 JS（esbuild 已设 external，运行时从 resources/daemon/node_modules
+ * 解析），但它在运行时按平台加载 @img/sharp-<platform>-<arch>（binding）与
+ * @img/sharp-libvips-<platform>-<arch>（libvips 动态库）——这两个必须按本平台
+ * 拷到同层。体积记账：darwin ~18.3MB / win 类似（ Tripwire 130MiB 抓总量）。
+ */
+function copySharp() {
+  console.log('Copying sharp (transformers image backend, vec-packaging)...');
+  const destNodeModules = join(resourcesDir, 'daemon', 'node_modules');
+  mkdirSync(destNodeModules, { recursive: true });
+
+  const sharpSrc = findPackageDir('sharp');
+  if (!sharpSrc) {
+    console.warn('  WARNING: sharp not found, transformers will fail to load in packaged app');
+    return;
+  }
+  const sharpDest = join(destNodeModules, 'sharp');
+  mkdirSync(sharpDest, { recursive: true });
+  for (const entry of readdirSync(sharpSrc)) {
+    if (entry === 'node_modules' || entry === 'src' || entry === 'install') continue;
+    cpSync(join(sharpSrc, entry), join(sharpDest, entry), {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
+  }
+  console.log('  Copied sharp (JS)');
+
+  // sharp 的 JS 运行时依赖（bundle 里 import sharp 是静态顶层——daemon 启动即解析，
+  // 缺一个依赖整个 daemon 起不来）。@img/colour 由 sharp/lib 间接 require。
+  for (const pkg of ['detect-libc', 'semver', '@img/colour']) {
+    const src = findPackageDir(pkg);
+    if (!src) {
+      console.warn(`  WARNING: ${pkg} not found, sharp load will fail in packaged app`);
+      continue;
+    }
+    const dest = join(destNodeModules, ...pkg.split('/'));
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest, {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
+    console.log(`  Copied ${pkg}`);
+  };
+
+  // @img 平台包：binding + libvips。找不到（如 Linux 交叉打包形态）只 warn，
+  // 守卫测试按当前平台兜底。
+  for (const pkg of [`@img/sharp-${process.platform}-${process.arch}`, `@img/sharp-libvips-${process.platform}-${process.arch}`]) {
+    const src = findPackageDir(pkg);
+    if (!src) {
+      console.warn(`  WARNING: ${pkg} not found, sharp may fail to load in packaged app on ${process.platform}/${process.arch}`);
+      continue;
+    }
+    const dest = join(destNodeModules, ...pkg.split('/'));
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest, {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
+    console.log(`  Copied ${pkg}`);
+  }
 }
 
 /**
@@ -535,6 +610,7 @@ await bundleVaultWorker();
 await bundleMonitoring();
 copyNativeDependencies();
 copyOnnxRuntimeNative();
+copySharp();
 copyTrashBinaries();
 downloadElectronPrebuilds();
 copyWebBuild();

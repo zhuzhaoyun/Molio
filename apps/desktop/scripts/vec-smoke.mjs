@@ -49,6 +49,7 @@ function fail(msg, lastStatus) {
 async function main() {
   const opts = parseArgs(process.argv);
   const deadline = Date.now() + opts.timeoutMs;
+  const startedAt = Date.now();
   let lastStatus;
 
   // ① 样例库（幂等；--vault-id 跳过创建，便于本地复用现成库）
@@ -64,6 +65,11 @@ async function main() {
   console.log(`vaultId = ${vaultId}`);
 
   // ② 轮询：模型就绪 → 索引建成（processed>=1 ⇒ 嵌入真跑过）
+  //    启动后才建的库（冒烟就是这种）索引在首次搜索时 bootstrap（切片② 设计：
+  //    createVecSide 懒注册）——所以模型就绪但 index 一直 pending 超过 15s 时，
+  //    先打一次搜索把构建踢起来，再继续等。
+  let bootstrapped = false;
+  let lastPhase = '';
   while (Date.now() < deadline) {
     try {
       lastStatus = await getJson(`${opts.base}/api/vec-preload/status?vaultId=${encodeURIComponent(vaultId)}`);
@@ -71,12 +77,22 @@ async function main() {
       if (v.phase === 'failed') fail(`向量模型下载失败（${v.detail ?? '未知错误'}）`, lastStatus);
       if (v.phase === 'disabled') fail('向量链被 MOLIO_VEC_DISABLED 关闸——冒烟环境配错（不应设此变量）', lastStatus);
       if (v.phase === 'dismissed') fail('向量链处于已跳过状态——冒烟环境不应有 dismiss 残留', lastStatus);
-      if (v.phase === 'index-empty') fail('索引完成但 processed=0：样例库文件没进索引', lastStatus);
-      if (sleepReady(lastStatus)) console.log('✅ 向量模型就绪');
-      else if (v.phase === 'downloading') console.log(`向量模型下载中 ${v.detail ?? ''}...`);
-      else if (v.phase === 'indexing') console.log(`向量索引建立中 ${v.detail}...`);
+      if (v.phase !== lastPhase) {
+        // 只打状态变化，避免每 2s 刷屏
+        lastPhase = v.phase;
+        if (v.phase === 'downloading') console.log(`向量模型下载中 ${v.detail ?? ''}...`);
+        else if (v.phase === 'indexing') console.log(`向量索引建立中 ${v.detail}...`);
+        else if (v.phase === 'ready') console.log('✅ 向量模型就绪');
+        else console.log(`状态：${v.phase}${v.detail ? `（${v.detail}）` : ''}`);
+      }
+      if (sleepReady(lastStatus) && v.phase === 'index-pending' && !bootstrapped && Date.now() > startedAt + 15000) {
+        // 模型就绪但索引迟迟不启动：首次搜索触发 bootstrap
+        console.log('索引未自动启动——用一次搜索触发向量索引 bootstrap...');
+        bootstrapped = true;
+        await getJson(`${opts.base}/api/knowledge/vaults/${vaultId}/search?q=${encodeURIComponent(opts.query)}&limit=5`);
+      }
       if (indexDone(lastStatus)) {
-        console.log(`✅ 向量索引建成（processed=${lastStatus.index.processed}）`);
+        console.log('✅ 向量索引建成（向量表有行＝嵌入跑过）');
         break;
       }
     } catch (err) {

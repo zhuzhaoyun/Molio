@@ -32,7 +32,7 @@ function walk(dir, prefix = '') {
   return out;
 }
 
-const totals = { 'ort-native': 0, 'ort-common': 0, wasm: 0 };
+const totals = { 'ort-native': 0, 'ort-common': 0, wasm: 0, sharp: 0 };
 const biggest = [];
 for (const [rel, size] of walk(root)) {
   const kind = classifyVecPath(rel);
@@ -40,13 +40,14 @@ for (const [rel, size] of walk(root)) {
   totals[kind] += size;
   biggest.push([rel, size, kind]);
 }
-const total = totals['ort-native'] + totals['ort-common'] + totals.wasm;
+const total = totals['ort-native'] + totals['ort-common'] + totals.wasm + totals.sharp;
 const mib = (n) => (n / 1024 / 1024).toFixed(1);
 
 console.log(`向量路体积（未压缩，资源根 ${root}）：`);
 console.log(`  onnxruntime-node 原生 : ${mib(totals['ort-native'])} MiB`);
 console.log(`  onnxruntime-common    : ${mib(totals['ort-common'])} MiB`);
 console.log(`  onnxruntime-web wasm  : ${mib(totals.wasm)} MiB`);
+console.log(`  sharp 子树            : ${mib(totals.sharp)} MiB`);
 console.log(`  合计                  : ${mib(total)} MiB（tripwire ${mib(TRIPWIRE_BYTES)} MiB）`);
 biggest.sort((a, b) => b[1] - a[1]);
 for (const [rel, size] of biggest.slice(0, 5)) {

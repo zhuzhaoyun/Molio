@@ -23,6 +23,15 @@ describe('classifyVecPath：资源路径 → 向量体积记账分类', () => {
     assert.equal(classifyVecPath('daemon/ort-wasm-simd-threaded.asyncify.wasm'), 'wasm');
   });
 
+  it('sharp 及其 @img 平台包/依赖 → sharp（transformers 必需品，切片④ 实锤）', () => {
+    assert.equal(classifyVecPath('daemon/node_modules/sharp/lib/index.js'), 'sharp');
+    assert.equal(classifyVecPath('daemon/node_modules/@img/sharp-darwin-arm64/index.cjs'), 'sharp');
+    assert.equal(classifyVecPath('daemon/node_modules/@img/sharp-libvips-darwin-arm64/lib/libvips.dylib'), 'sharp');
+    assert.equal(classifyVecPath('daemon/node_modules/detect-libc/lib/detect-libc.js'), 'sharp');
+    assert.equal(classifyVecPath('daemon/node_modules/semver/index.js'), 'sharp');
+    assert.equal(classifyVecPath('daemon/node_modules/@img/colour/xxx.js'), 'sharp');
+  });
+
   it('其余一律不计（daemon.mjs / better-sqlite3 / web / skills 等）', () => {
     assert.equal(classifyVecPath('daemon/daemon.mjs'), null);
     assert.equal(classifyVecPath('daemon/node_modules/better-sqlite3/build/Release/better_sqlite3.node'), null);

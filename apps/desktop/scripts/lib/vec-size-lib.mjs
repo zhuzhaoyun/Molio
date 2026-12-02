@@ -16,12 +16,19 @@ export const TRIPWIRE_BYTES = 130 * 1024 * 1024;
 /**
  * @param {string} relPath 相对打包资源根（extraResources 根）的路径，
  *        分隔符 / 或 \ 都认（readdirSync 递归遍历时归一为 /）。
- * @returns {'ort-native'|'ort-common'|'wasm'|null}
+ * @returns {'ort-native'|'ort-common'|'wasm'|'sharp'|null}
  */
 export function classifyVecPath(relPath) {
   const p = relPath.replaceAll('\\', '/');
   if (p.startsWith('daemon/node_modules/onnxruntime-node/')) return 'ort-native';
   if (p.startsWith('daemon/node_modules/onnxruntime-common/')) return 'ort-common';
+  // sharp 子树：本体 + @img 平台包 + JS 依赖（transformers 静态 import，切片④ 实锤必需）
+  if (
+    p.startsWith('daemon/node_modules/sharp/') ||
+    p.startsWith('daemon/node_modules/@img/') ||
+    p.startsWith('daemon/node_modules/detect-libc/') ||
+    p.startsWith('daemon/node_modules/semver/')
+  ) return 'sharp';
   if (p.startsWith('daemon/') && p.endsWith('.wasm')) return 'wasm';
   return null;
 }
