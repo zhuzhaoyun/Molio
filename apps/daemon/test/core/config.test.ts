@@ -212,6 +212,19 @@ describe('Config module', () => {
       assert.equal(config.agents.claude?.env?.['ANTHROPIC_AUTH_TOKEN'], 'sk-key');
     });
 
+    it('should deep-merge vecModel section without touching preload section', () => {
+      backupConfig();
+      setupBaseConfig({});
+      saveConfig(mergeConfig({ preload: { dismissed: ['docling'] }, vecModel: { dismissed: true } }));
+
+      // 局部更新 vecModel：只改 dismissed，preload 同节不得被清掉
+      saveConfig(mergeConfig({ vecModel: { dismissed: false } }));
+
+      const config = loadConfig();
+      assert.deepEqual(config.vecModel, { dismissed: false });
+      assert.deepEqual(config.preload, { dismissed: ['docling'] });
+    });
+
     it('should prefer ~/.claude/settings.json env for claude agent reads', () => {
       backupConfig();
       setupBaseConfig({

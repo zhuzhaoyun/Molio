@@ -4745,3 +4745,24 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── 向量语境提示（切片③ 定稿）——搜索空结果时的一行说明；就绪零渲染 ── */
+.kb-search-vec-hint {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.kb-search-vec-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--accent, #4a7dff);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.kb-search-vec-btn:focus-visible {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 1px;
+}

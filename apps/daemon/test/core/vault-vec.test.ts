@@ -278,17 +278,22 @@ describe('createVecSide', () => {
     assert.equal(calls, 1);
   });
 
-  test('并发双调共享同一在途构建（建库只付一次）', async () => {
+  test('并发双调共享同一在途构建（建库只付一次；排队期并入方诚实降级）', async () => {
     insertVaultRow();
     write('a.md', '盗刷独一份');
     const stub = stubEmbedder({ 盗刷: [1, 0, 0, 0] });
     const side = createVecSide(db, V, vaultDir, stub);
     const [a, b] = await Promise.all([side.search('盗刷', 10), side.search('盗刷', 10)]);
-    // 1 次建库 embed（单文件单块）＋1 次查询嵌入（并入方）＝2；若无共享会多一份 walk
-    assert.equal(stub.embedCalls, 2);
+    // 切片③ 队列语义：bootstrap 进队列，第二搜在排队窗口内见空表→诚实降级
+    //（不再并入 in-flight——层 1 绝不等队列）；建库仍只付一次（seeded 挡重复入队）
     assert.equal(a.available, false); // 触发方：本轮降级
-    assert.equal(b.available, true); // 并入方：等建库完成后直接可搜
-    assert.equal(b.results[0]!.filePath, 'a.md');
+    assert.equal(b.available, false); // 并入方：排队窗口内诚实降级
+    await queueVecBuild(async () => {}); // FIFO 哨兵：其后两库构建必然已完成
+    assert.equal(stub.embedCalls, 1, '只付一次建库 embed（单文件单块）');
+    // 构建完成后搜索恢复可用
+    const after = await side.search('盗刷', 10);
+    assert.equal(after.available, true);
+    assert.equal(after.results[0]!.filePath, 'a.md');
   });
 
   test('seeded-但-空表：诚实报 available:false（2 字查询据此落回 LIKE 兜底）', async () => {
@@ -308,9 +313,7 @@ describe('createVecSide', () => {
     const side = createVecSide(db, V, vaultDir, flaky);
     const first = await side.search('盗刷', 10);
     assert.equal(first.available, false); // warmup 失败降级
-    for (let i = 0; i < 200 && getInflight(db, V, 'vec'); i++) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
+    await queueVecBuild(async () => {}); // FIFO 哨兵：其前已入队的构建已尝试（首嵌即抛）
     const second = await side.search('盗刷', 10);
     // 修复点：旧代码这里谎报 available:true＋空结果——2 字查询拿到空页而不是
     // 落回 LIKE。诚实降级后调用方（searchVaultFiles）会走字面兜底。
@@ -350,5 +353,196 @@ describe('vecBuildVault 收尾清理守卫', () => {
     assert.equal(full.indexed, 0);
     assert.equal(full.removed, 1);
     assert.equal(rowCount(), 2);
+  });
+});
+
+// ─── 切片③：进度注册表 / 本地加载判定 / 串行队列 ────────────────────────────
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  ensureVecIndexed,
+  getVecBuildProgress,
+  resolveEmbedderEnv,
+  queueVecBuild,
+  vecSearch as vecSearchDirect,
+  TransformersEmbedder,
+} from '../../src/core/vault-vec.js';
+
+describe('切片③ 建索引进度注册表', () => {
+  test('vecBuildVault 后 active=false 且 processed=文件数；onProgress 递增', async () => {
+    write('a.md', 'alpha 内容一');
+    write('b.md', 'beta 内容二');
+    write('sub/c.md', 'gamma 内容三');
+    insertVaultRow();
+    const seen: Array<{ processed: number; indexed: number }> = [];
+    const stub = stubEmbedder({ 内容: [1, 0, 0, 0] });
+    await vecBuildVault(db, V, vaultDir, stub, {
+      onProgress: (p) => seen.push({ ...p }),
+    });
+    const prog = getVecBuildProgress(db, V);
+    assert.equal(prog?.active, false);
+    assert.equal(prog?.processed, 3);
+    assert.equal(prog?.indexed, 3);
+    assert.equal(seen.length, 3);
+    for (let i = 0; i < seen.length; i++) assert.equal(seen[i]!.processed, i + 1);
+  });
+
+  test('shouldStop 提前收工 → active=false（半途不悬挂）', async () => {
+    write('a.md', 'alpha');
+    write('b.md', 'beta');
+    write('c.md', 'gamma');
+    insertVaultRow();
+    let stop = false;
+    await vecBuildVault(db, V, vaultDir, stubEmbedder({ 内容: [1, 0, 0, 0] }), {
+      shouldStop: () => stop,
+      onProgress: () => {
+        stop = true; // 第一个文件处理后即停
+      },
+    });
+    const prog = getVecBuildProgress(db, V);
+    assert.equal(prog?.active, false);
+    assert.ok((prog?.processed ?? 0) < 3, 'stopped early');
+  });
+
+  test('未建过库的 vault → getVecBuildProgress 返回 undefined', () => {
+    assert.equal(getVecBuildProgress(db, 'never-built'), undefined);
+  });
+});
+
+describe('resolveEmbedderEnv（纯函数）', () => {
+  test('三态表', () => {
+    assert.deepEqual(resolveEmbedderEnv(null), {
+      allowLocalModels: false,
+      localModelPath: undefined,
+      remoteHost: 'https://hf-mirror.com',
+    });
+    assert.deepEqual(resolveEmbedderEnv('/models'), {
+      allowLocalModels: true,
+      localModelPath: '/models',
+      remoteHost: 'https://hf-mirror.com',
+    });
+    assert.deepEqual(resolveEmbedderEnv(null, 'https://override.example'), {
+      allowLocalModels: false,
+      localModelPath: undefined,
+      remoteHost: 'https://override.example',
+    });
+    assert.deepEqual(resolveEmbedderEnv('/models', 'https://override.example'), {
+      allowLocalModels: true,
+      localModelPath: '/models',
+      remoteHost: 'https://override.example',
+    });
+  });
+});
+
+describe('queueVecBuild 串行队列', () => {
+  test('并发任务执行区间不重叠', async () => {
+    let running = 0;
+    let overlap = false;
+    const job = async (): Promise<void> => {
+      running++;
+      if (running > 1) overlap = true;
+      await delay(5);
+      running--;
+    };
+    await Promise.all([queueVecBuild(job), queueVecBuild(job), queueVecBuild(job)]);
+    assert.equal(overlap, false, 'vec builds must never run concurrently');
+  });
+
+  test('任务结果与异常原样透传', async () => {
+    const v = await queueVecBuild(async () => 42);
+    assert.equal(v, 42);
+    await assert.rejects(queueVecBuild(async () => { throw new Error('boom'); }), /boom/);
+    // 失败后队列仍然可用（链不断）
+    assert.equal(await queueVecBuild(async () => 'after'), 'after');
+  });
+});
+
+describe('TransformersEmbedder.resetFailed', () => {
+  test('置 failed 后 reset 复位', () => {
+    const e = new TransformersEmbedder();
+    e.failed = true;
+    e.resetFailed();
+    assert.equal(e.failed, false);
+  });
+});
+
+describe('切片③ createVecSide bootstrap 过串行队列', () => {
+  test('两库并发首搜的 bootstrap 构建不重叠（embed 不并发）', async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-vv2-'));
+    try {
+      write('a.md', '内容一盗刷');
+      write('b.md', '内容二冒用');
+      fs.writeFileSync(path.join(dir2, 'c.md'), '内容三保释', 'utf-8');
+      insertVaultRow();
+      db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES (?, 'v2', ?, ?)")
+        .run('v2', dir2, Date.now());
+      let running = 0;
+      let overlap = false;
+      const stub: Embedder = {
+        modelId: 'stub',
+        async embed(texts: string[]) {
+          running++;
+          if (running > 1) overlap = true;
+          await delay(5);
+          running--;
+          return texts.map(() => {
+            const v = new Float32Array(4);
+            v[0] = 1;
+            return v;
+          });
+        },
+        async dispose() { /* noop */ },
+      };
+      const s1 = createVecSide(db, V, vaultDir, stub);
+      const s2 = createVecSide(db, 'v2', dir2, stub);
+      const [r1, r2] = await Promise.all([s1.search('盗刷', 10), s2.search('盗刷', 10)]);
+      // 首搜本轮降级（fire-and-forget 语义不变）
+      assert.equal(r1.available, false);
+      assert.equal(r2.available, false);
+      await queueVecBuild(async () => {}); // FIFO 哨兵：其前入队的两库构建必然已完成
+      assert.equal(overlap, false, 'bootstrap builds must serialize via queueVecBuild');
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('切片③ 终审修复：搜索等在途构建有界', () => {
+  test('在途构建超过等待界 → 搜索快速诚实降级（不陪跑整段构建）', async () => {
+    write('big.md', '内容盗刷大文件一');
+    write('big2.md', '内容盗刷大文件二');
+    insertVaultRow();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const gated: Embedder = {
+      modelId: 'gated',
+      async embed(texts: string[]) {
+        await gate; // 构建被卡住 → in-flight 长时间不结束
+        const out: Float32Array[] = texts.map(() => {
+          const v = new Float32Array(4);
+          v[0] = 1;
+          return v;
+        });
+        return out;
+      },
+      async dispose() { /* noop */ },
+    };
+    const building = ensureVecIndexed(db, V, vaultDir, gated);
+    void building.catch(() => {});
+    for (let i = 0; i < 200 && !getInflight(db, V, 'vec'); i++) {
+      await delay(5);
+    }
+    assert.ok(getInflight(db, V, 'vec'), 'build registered');
+    // 搜索路径撞上在途长构建：必须快速降级，而不是 await 到构建结束
+    const t0 = Date.now();
+    const blocked = delay(3000).then(() => {
+      throw new Error('search blocked >3s awaiting in-flight build');
+    });
+    const r = await Promise.race([vecSearchDirect(db, V, vaultDir, '盗刷', gated, 10), blocked]);
+    const elapsed = Date.now() - t0;
+    assert.equal(r.available, false);
+    assert.deepEqual(r.results, []);
+    assert.ok(elapsed < 1500, `search must degrade fast, took ${elapsed}ms`);
+    release();
+    await building.catch(() => {});
   });
 });

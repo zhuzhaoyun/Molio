@@ -18,11 +18,20 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getVault, type SqliteDb } from './db.js';
 import { isIndexableExt, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
+import { isVecModelPresent, vecModelsRoot } from './vec-preload.js';
 
 export const EMBED_MODEL_ID = 'Xenova/bge-small-zh-v1.5';
+
+/**
+ * 搜索等在途向量构建的等待界（ms）。覆盖「并发双搜共享同一次构建」的并入窗口
+ * （小构建毫秒级）；超过即降级纯字面——排队/长构建绝不上搜索路径（层 2 永不
+ * 拖慢层 1 红线的量化口径）。
+ */
+export const VEC_SEARCH_JOIN_TIMEOUT_MS = 300;
 
 /** 单块上限（字符）。bge 的 512 token ≈ 300–500 汉字，留余量给 tokenizer 差异。 */
 export const CHUNK_CHARS = 400;
@@ -96,6 +105,22 @@ export function meanPool(vectors: Float32Array[]): Float32Array | undefined {
  */
 const IDLE_UNLOAD_MS = 10 * 60_000;
 
+/**
+ * 嵌入器加载环境判定（纯函数，单测钉行为）：本地模型目录在 → 从磁盘加载
+ * （预载链下载产物，打包后唯一可行路径——node_modules 缓存在 Program Files
+ * 只读）；不在 → 维持今天已发布的远端路径（hf-mirror 直下，缓存到
+ * transformers 默认目录，dev 场景）。MOLIO_HF_REMOTE_HOST 覆盖语义不变。
+ */
+export function resolveEmbedderEnv(
+  modelsRoot: string | null, remoteHostOverride?: string,
+): { allowLocalModels: boolean; localModelPath?: string; remoteHost: string } {
+  return {
+    allowLocalModels: modelsRoot != null,
+    localModelPath: modelsRoot ?? undefined,
+    remoteHost: remoteHostOverride ?? 'https://hf-mirror.com',
+  };
+}
+
 export class TransformersEmbedder implements Embedder {
   readonly modelId = EMBED_MODEL_ID;
   /** 加载失败后置位：调用方据此走降级，不再反复尝试（重试时机=进程重启或显式 reset）。 */
@@ -111,8 +136,13 @@ export class TransformersEmbedder implements Embedder {
     if (this.extractor) return;
     this.loadPromise ??= (async () => {
       const tf = await import('@huggingface/transformers');
-      tf.env.remoteHost = process.env.MOLIO_HF_REMOTE_HOST ?? 'https://hf-mirror.com';
-      tf.env.allowLocalModels = false;
+      const env = resolveEmbedderEnv(
+        isVecModelPresent() ? vecModelsRoot() : null,
+        process.env.MOLIO_HF_REMOTE_HOST,
+      );
+      tf.env.allowLocalModels = env.allowLocalModels;
+      if (env.localModelPath !== undefined) tf.env.localModelPath = env.localModelPath;
+      tf.env.remoteHost = env.remoteHost;
       const pipe = await tf.pipeline('feature-extraction', EMBED_MODEL_ID, { dtype: 'q8' });
       this.extractor = (texts, opts) =>
         pipe(texts, { pooling: opts.pooling as 'cls', normalize: opts.normalize }) as Promise<{ data: Float32Array }>;
@@ -150,6 +180,12 @@ export class TransformersEmbedder implements Embedder {
     // transformers.js v3 无显式释放 API；丢引用交 onnxruntime GC（Task 0 实测
     // 卸载路径=丢 pipeline 引用后 RSS 回落）。
   }
+
+  /** failed 复位（预载链重试的前置动作）；已加载的 extractor 保留不动。 */
+  resetFailed(): void {
+    this.failed = false;
+    this.loadPromise = undefined;
+  }
 }
 
 /** daemon 运行时共享的单例（接线切片使用；测试各造各的 stub，不经这里）。 */
@@ -164,6 +200,58 @@ export interface VecBuildOpts {
   maxTotal?: number;
   yieldEvery?: number;
   shouldStop?: () => boolean;
+  /** 每文件处理完回报（切片③ 进度 UI 的数据源之一；注册表同款数值）。 */
+  onProgress?: (p: { processed: number; indexed: number }) => void;
+}
+
+/** 建索引进度快照（切片③：状态条「建向量索引中 N/M」的数据源）。 */
+export interface VecBuildProgressSnapshot {
+  active: boolean;
+  processed: number;
+  indexed: number;
+}
+
+/** 进度注册表——vecBuildVault 无论被谁触发（搜索 bootstrap/sweeper/预载链）都写入。 */
+const buildProgress = new WeakMap<SqliteDb, Map<string, VecBuildProgressSnapshot>>();
+
+export function getVecBuildProgress(db: SqliteDb, vaultId: string): VecBuildProgressSnapshot | undefined {
+  return buildProgress.get(db)?.get(vaultId);
+}
+
+/** 任一库正在建向量索引（体检探针用，全局布尔，不分库）。 */
+export function hasActiveVecBuild(db: SqliteDb): boolean {
+  for (const snap of buildProgress.get(db)?.values() ?? []) {
+    if (snap.active) return true;
+  }
+  return false;
+}
+
+function reportProgress(
+  db: SqliteDb, vaultId: string, active: boolean, processed: number, indexed: number,
+  onProgress: VecBuildOpts['onProgress'], notify: boolean,
+): void {
+  let byVault = buildProgress.get(db);
+  if (!byVault) {
+    byVault = new Map();
+    buildProgress.set(db, byVault);
+  }
+  byVault.set(vaultId, { active, processed, indexed });
+  // 首末两次是注册表状态翻转（开始/收尾），只记账不通知——onProgress 语义=
+  // 「又处理完一个文件」，UI 进度按它递增。
+  if (notify) onProgress?.({ processed, indexed });
+}
+
+/**
+ * 全 daemon 向量构建串行队列（切片③）：搜索 bootstrap / sweeper 保鲜 / 预载链
+ * bootstrap 三个 fire-and-forget 入口统一过此队列——onnxruntime 的 CPU 线程
+ * 不给并发构建抢（多库同时暖机就是 CPU 争用），串行换来可预测。搜索侧 await
+ * 的路径不经此队列（ensureVecIndexed 原样），层 1 零新增等待。
+ */
+let buildChain: Promise<unknown> = Promise.resolve();
+export function queueVecBuild<T>(fn: () => Promise<T>): Promise<T> {
+  const next = buildChain.then(fn, fn);
+  buildChain = next.catch(() => {}); // 链不被单个失败打断
+  return next;
 }
 
 /**
@@ -180,91 +268,100 @@ export async function vecBuildVault(
   const seen = new Set<string>();
   let indexed = 0;
   let processed = 0;
+  let removed = 0;
+  reportProgress(db, vaultId, true, 0, 0, opts.onProgress, false);
+  try {
 
-  const upsert = db.prepare(
-    `INSERT INTO vault_files_vec(vault_id, file_path, model, mtime, size, chunks, vector)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(vault_id, file_path) DO UPDATE SET
-       model = excluded.model, mtime = excluded.mtime, size = excluded.size,
-       chunks = excluded.chunks, vector = excluded.vector`,
-  );
-  const delRow = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
-  const walk = async (absDir: string, relBase: string): Promise<void> => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    if (entries.length > MAX_DIR_ENTRIES) return;
-    for (const entry of entries) {
-      if (shouldStop()) return;
-      if (seen.size >= maxTotal) return;
-      if (isPrunedDirName(entry.name)) continue;
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      const abs = path.join(absDir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(abs, rel);
-      } else if (entry.isFile() && isIndexableExt(rel)) {
-        seen.add(rel);
-        const stat = await fs.promises.stat(abs).catch(() => undefined);
-        // 消失/过大：与层 1 同款即时清行（过大留着旧向量是语义 stale）
-        if (!stat?.isFile() || stat.size > MAX_INDEX_FILE_BYTES) {
-          delRow.run(vaultId, rel);
+    const upsert = db.prepare(
+      `INSERT INTO vault_files_vec(vault_id, file_path, model, mtime, size, chunks, vector)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(vault_id, file_path) DO UPDATE SET
+         model = excluded.model, mtime = excluded.mtime, size = excluded.size,
+         chunks = excluded.chunks, vector = excluded.vector`,
+    );
+    const delRow = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
+    const walk = async (absDir: string, relBase: string): Promise<void> => {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(absDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      if (entries.length > MAX_DIR_ENTRIES) return;
+      for (const entry of entries) {
+        if (shouldStop()) return;
+        if (seen.size >= maxTotal) return;
+        if (isPrunedDirName(entry.name)) continue;
+        const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+        const abs = path.join(absDir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(abs, rel);
+        } else if (entry.isFile() && isIndexableExt(rel)) {
+          seen.add(rel);
+          const stat = await fs.promises.stat(abs).catch(() => undefined);
+          // 消失/过大：与层 1 同款即时清行（过大留着旧向量是语义 stale）
+          if (!stat?.isFile() || stat.size > MAX_INDEX_FILE_BYTES) {
+            delRow.run(vaultId, rel);
+            processed++;
+            reportProgress(db, vaultId, true, processed, indexed, opts.onProgress, true);
+            if (yieldEvery > 0 && processed % yieldEvery === 0) {
+              await new Promise((resolve) => setImmediate(resolve));
+            }
+            continue;
+          }
+          const row = db.prepare(
+            'SELECT 1 FROM vault_files_vec WHERE vault_id = ? AND file_path = ? AND model = ? AND mtime = ? AND size = ?',
+          ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size);
+          if (!row) {
+            const content = await fs.promises.readFile(abs, 'utf-8').catch(() => undefined);
+            if (content !== undefined) {
+              const chunks = chunkText(content);
+              const vec = meanPool(chunks.length ? await embedder.embed(chunks) : []);
+              if (vec) {
+                upsert.run(
+                  vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size,
+                  chunks.length, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength),
+                );
+                indexed++;
+              }
+            }
+          }
           processed++;
+          reportProgress(db, vaultId, true, processed, indexed, opts.onProgress, true);
           if (yieldEvery > 0 && processed % yieldEvery === 0) {
             await new Promise((resolve) => setImmediate(resolve));
           }
-          continue;
-        }
-        const row = db.prepare(
-          'SELECT 1 FROM vault_files_vec WHERE vault_id = ? AND file_path = ? AND model = ? AND mtime = ? AND size = ?',
-        ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size);
-        if (!row) {
-          const content = await fs.promises.readFile(abs, 'utf-8').catch(() => undefined);
-          if (content !== undefined) {
-            const chunks = chunkText(content);
-            const vec = meanPool(chunks.length ? await embedder.embed(chunks) : []);
-            if (vec) {
-              upsert.run(
-                vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size,
-                chunks.length, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength),
-              );
-              indexed++;
-            }
-          }
-        }
-        processed++;
-        if (yieldEvery > 0 && processed % yieldEvery === 0) {
-          await new Promise((resolve) => setImmediate(resolve));
         }
       }
-    }
-  };
-  await walk(vaultPath, '');
+    };
+    await walk(vaultPath, '');
 
-  // 收尾清除磁盘上已消失的路径（含换模型后的旧行——seen 按 rel 记，模型切换的
-  // 行还在 seen 里，由「三要素不一致→重算」处理，不在此误删）。
-  // shouldStop 中途收工时必须跳过：seen 不完整，未走到的文件不是「已消失」——
-  // 误删会让「已语义化」的库整库打回空表（保鲜门槛失活 + 首搜重付全库嵌入），
-  // 与 reindexVault 的中途防误删同款。
-  let removed = 0;
-  if (!shouldStop()) {
-    const known = db.prepare('SELECT file_path FROM vault_files_vec WHERE vault_id = ?')
-      .all(vaultId) as Array<{ file_path: string }>;
-    const stale = known.map((r) => r.file_path).filter((p) => !seen.has(p));
-    removed = stale.length;
-    if (removed > 0) {
-      const del = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
-      const batch = db.transaction((paths: string[]) => {
-        for (const p of paths) del.run(vaultId, p);
-      });
-      const chunk = yieldEvery > 0 ? yieldEvery : removed;
-      for (let i = 0; i < removed; i += chunk) {
-        if (i > 0) await new Promise((resolve) => setImmediate(resolve));
-        batch(stale.slice(i, i + chunk));
+    // 收尾清除磁盘上已消失的路径（含换模型后的旧行——seen 按 rel 记，模型切换的
+    // 行还在 seen 里，由「三要素不一致→重算」处理，不在此误删）。
+    // shouldStop 中途收工时必须跳过：seen 不完整，未走到的文件不是「已消失」——
+    // 误删会让「已语义化」的库整库打回空表（保鲜门槛失活 + 首搜重付全库嵌入），
+    // 与 reindexVault 的中途防误删同款。
+    if (!shouldStop()) {
+      const known = db.prepare('SELECT file_path FROM vault_files_vec WHERE vault_id = ?')
+        .all(vaultId) as Array<{ file_path: string }>;
+      const stale = known.map((r) => r.file_path).filter((p) => !seen.has(p));
+      removed = stale.length;
+      if (removed > 0) {
+        const del = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
+        const batch = db.transaction((paths: string[]) => {
+          for (const p of paths) del.run(vaultId, p);
+        });
+        const chunk = yieldEvery > 0 ? yieldEvery : removed;
+        for (let i = 0; i < removed; i += chunk) {
+          if (i > 0) await new Promise((resolve) => setImmediate(resolve));
+          batch(stale.slice(i, i + chunk));
+        }
       }
     }
+  } finally {
+    // 无论成败（含 shouldStop 提前收工/嵌入抛错）都翻 active=false——悬挂的
+    // active 会让状态条永远「建索引中」。
+    reportProgress(db, vaultId, false, processed, indexed, opts.onProgress, false);
   }
   return { indexed, removed };
 }
@@ -299,17 +396,18 @@ export async function vecSearch(
   if (!trimmed) return { available: true, results: [] };
   if (embedder.failed) return { available: false, results: [] };
 
-  // 有 in-flight 向量构建先等它（避免读到半成品）；空表且没建过才触发一次。
-  // 并发首次搜索会在 ensureVecIndexed 的登记口合并成同一次构建，不重复 walk。
+  // 有 in-flight 向量构建先「有界地」等它（切片③ 终审修复：预载链自动 bootstrap
+  // 让 in-flight 可能是分钟级整库构建——无界 await 会把 HTTP 搜索挂死，层 1 红线）。
+  // 300ms 内并上（并发双搜共享构建的窗口语义保留，小构建毫秒级完成）；超界立即
+  // 诚实降级纯字面，构建在后台继续，下次搜索自然可搜。空表且没建过才触发一次。
   const building = getInflight(db, vaultId, 'vec');
   if (building) {
-    try {
-      await building;
-    } catch {
-      // 在途构建失败（多为模型侧）：等待方同样降级，不外抛——与下方直接触发
-      // 建库的 catch 同口径，这条路径上不许抛错（本文件头红线）。
-      return { available: false, results: [] };
-    }
+    const JOIN_TIMEOUT = Symbol('vec-join-timeout');
+    const joined = await Promise.race([
+      building.then(() => undefined, () => JOIN_TIMEOUT),
+      delay(VEC_SEARCH_JOIN_TIMEOUT_MS).then(() => JOIN_TIMEOUT),
+    ]);
+    if (joined === JOIN_TIMEOUT) return { available: false, results: [] };
   } else if (!db.prepare('SELECT 1 FROM vault_files_vec WHERE vault_id = ? LIMIT 1').get(vaultId)) {
     if (!vecSeeded.get(db)?.has(vaultId)) {
       const vault = getVault(db, vaultId);
@@ -374,7 +472,10 @@ export function createVecSide(db: SqliteDb, vaultId: string, vaultPath: string, 
           vecSeeded.set(db, seeded);
         }
         seeded.add(vaultId);
-        void registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder))
+        // 过串行队列（切片③）：registerBuild 在队列轮到时才注册——排队期间没有
+        // inflight，并发到达的搜索见 空表→诚实降级纯字面（层 1 绝不等队列，红线
+        // 不破）；构建仍全 daemon 只付一次（seeded 挡重复入队）。
+        void queueVecBuild(() => registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder)))
           .catch(() => {});
         return { available: false, results: [] };
       }

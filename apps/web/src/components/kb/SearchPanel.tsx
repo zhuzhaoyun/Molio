@@ -7,6 +7,7 @@ import type { SearchResult } from '@molio/contracts';
 import { api } from '../../api/client';
 import { FileIcon, SearchIcon } from '../icons';
 import { useI18n } from '../../i18n';
+import { VecSearchHint } from './VecSearchHint';
 import './SearchPanel.css';
 
 interface SearchPanelProps {
@@ -95,7 +96,11 @@ export function SearchPanel({ vaultId, onOpenFile, onClose }: SearchPanelProps) 
         <div className="kb-search-results">
           {loading && <p className="kb-search-hint">{t('kb.searchLoading')}</p>}
           {!loading && query.trim() && results.length === 0 && (
-            <p className="kb-search-hint">{t('kb.searchNoResults')}</p>
+            <>
+              <p className="kb-search-hint">{t('kb.searchNoResults')}</p>
+              {/* 切片③ 定稿：空结果时的向量语境提示（准备中/未启用→动作），就绪时零渲染 */}
+              <VecSearchHint vaultId={vaultId} />
+            </>
           )}
           {results.map((r) => {
             const [before, match, after] = highlight(r.snippet, query.trim());

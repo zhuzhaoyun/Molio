@@ -85,6 +85,10 @@ export interface AppConfig {
   preload?: {
     dismissed: string[];
   };
+  /** 向量模型预载偏好（切片③）——用户点「跳过」后不再自动下载/建索引。 */
+  vecModel?: {
+    dismissed?: boolean;
+  };
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -153,6 +157,9 @@ export function mergeConfig(partial: Partial<AppConfig>): AppConfig {
     preload: partial.preload !== undefined
       ? { ...(existing.preload ?? { dismissed: [] }), ...partial.preload }
       : existing.preload,
+    vecModel: partial.vecModel !== undefined
+      ? { ...(existing.vecModel ?? {}), ...partial.vecModel }
+      : existing.vecModel,
   };
 }
 

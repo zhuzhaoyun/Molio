@@ -121,6 +121,8 @@ export async function launchMolioApp(
       MOLIO_CLAUDE_HOME: path.join(dataDir, 'claude'),
       MOLIO_CODEX_HOME: path.join(dataDir, 'codex'),
       MOLIO_DEBUG_LOG_DIR: path.join(dataDir, 'debug'),
+      // 切片③：CI 桌面 E2E 禁止真下载向量模型（23MB 网络抖动会拖 nightly）
+      MOLIO_VEC_DISABLED: '1',
     },
   });
 

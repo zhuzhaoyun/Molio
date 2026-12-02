@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getVecPreload } from '../vec-preload.js';
+import { hasActiveVecBuild } from '../vault-vec.js';
 import type Database from 'better-sqlite3';
 import type { AgentInfo, DiagnosticItem, DiagnosticsReport, Vault } from '@molio/contracts';
 import { listVaults } from '../db.js';
@@ -22,8 +24,9 @@ import {
   checkUpdateChannel,
   checkVaults,
   checkVersion,
+  checkVecSearch,
 } from './checks.js';
-import type { DiskUsage, VaultProbe } from './checks.js';
+import type { DiskUsage, VaultProbe, VecSearchSnapshot } from './checks.js';
 
 /**
  * 体检编排层：按 DiagnosticsDeps 采集事实（每项带超时，单项失败/超时不影响其他项），
@@ -56,6 +59,8 @@ export interface DiagnosticsDeps {
   detectAgents: () => Promise<AgentInfo[]>;
   listSecuritySoftware: () => Promise<string[] | null>;
   readMainLog: () => string[] | null; // null = 没有日志可读；抛错 → null 同义
+  /** 向量层状态快照；null = 关闸（MOLIO_VEC_DISABLED）或探针失败 → 体检项不产出 */
+  vecStatus?: () => VecSearchSnapshot | null;
   timeouts?: { agentProbeMs: number; securitySoftwareMs: number };
 }
 
@@ -146,6 +151,7 @@ export async function runDiagnostics(deps: DiagnosticsDeps): Promise<Diagnostics
     checkSecuritySoftware(security, deps.platform),
     checkAgents(agents),
     ...checkVaults(vaultProbes, deps.platform),
+    ...checkVecSearch(probe(() => deps.vecStatus?.() ?? null)),
     checkDisk(diskUsages),
   ];
 
@@ -237,6 +243,12 @@ export function createDiagnosticsDeps(opts: {
 }): DiagnosticsDeps {
   const { db, runManager } = opts;
   return {
+    // 向量层体检探针：关闸返回 null（体检项不产出）；开着则合并状态机快照与
+    // 「任一库在建索引」全局探针（dismissedCache 已内存化，零 I/O）
+    vecStatus: () => {
+      if (process.env.MOLIO_VEC_DISABLED === '1') return null;
+      return { ...getVecPreload().status(), building: hasActiveVecBuild(db) };
+    },
     now: () => Date.now(),
     env: process.env,
     platform: process.platform,

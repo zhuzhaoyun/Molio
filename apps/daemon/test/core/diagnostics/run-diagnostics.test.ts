@@ -181,3 +181,23 @@ describe('createDiagnosticsDeps', () => {
     },
   );
 });
+
+describe('runDiagnostics × 向量体检项（切片③）', () => {
+  it('vecStatus 缺省/null → 体检项不产出（关闸零扰动）', async () => {
+    const r1 = await runDiagnostics(makeDeps());
+    assert.equal(r1.items.some((i) => i.code === 'vec.search'), false);
+    const r2 = await runDiagnostics(makeDeps({ vecStatus: () => null }));
+    assert.equal(r2.items.some((i) => i.code === 'vec.search'), false);
+  });
+
+  it('dismissed → warn 项产出且带 vec-enable 动作；failed → error 排前', async () => {
+    const r = await runDiagnostics(makeDeps({ vecStatus: () => ({ state: 'dismissed' }) }));
+    const item = r.items.find((i) => i.code === 'vec.search');
+    assert.equal(item?.level, 'warn');
+    assert.deepEqual(item?.actions, [{ code: 'vec-enable', label: '开启向量检索' }]);
+    const r2 = await runDiagnostics(makeDeps({ vecStatus: () => ({ state: 'failed', error: 'x' }) }));
+    const item2 = r2.items.find((i) => i.code === 'vec.search');
+    assert.equal(item2?.level, 'error');
+    assert.equal(r2.items[0]?.code, 'vec.search', 'error 级别应排最前');
+  });
+});

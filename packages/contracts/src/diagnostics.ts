@@ -5,7 +5,7 @@
 export type DiagnosticLevel = 'error' | 'warn' | 'ok' | 'skip';
 
 /** 诊断项可以携带的动作 */
-export type DiagnosticActionCode = 'restart-app' | 'check-updates' | 'open-folder' | 'open-url';
+export type DiagnosticActionCode = 'restart-app' | 'check-updates' | 'open-folder' | 'open-url' | 'vec-retry' | 'vec-enable' | 'vec-skip';
 
 export interface DiagnosticAction {
   code: DiagnosticActionCode;

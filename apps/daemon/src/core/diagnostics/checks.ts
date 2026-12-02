@@ -294,3 +294,58 @@ export function checkDisk(usages: DiskUsage[]): DiagnosticItem {
     summary: `剩余空间充足（最少 ${formatGB(min.freeBytes)}）`,
   };
 }
+
+// ─── 向量检索体检项（切片③；2026-12-01 用户拍板：状态进体检，KB 头部零常驻） ──
+
+const VEC_RETRY: DiagnosticAction = { code: 'vec-retry', label: '重试' };
+const VEC_ENABLE: DiagnosticAction = { code: 'vec-enable', label: '开启向量检索' };
+const VEC_SKIP: DiagnosticAction = { code: 'vec-skip', label: '跳过' };
+
+/** 向量层状态快照（runner 注入；纯数据，check 不做 I/O）。 */
+export interface VecSearchSnapshot {
+  state: 'disabled' | 'dismissed' | 'idle' | 'downloading' | 'failed' | 'ready';
+  progress?: number;
+  message?: string;
+  error?: string;
+  /** 任一库正在后台建向量索引（全局探针，不分库）。 */
+  building?: boolean;
+}
+
+/**
+ * 向量检索体检项。null（MOLIO_VEC_DISABLED 关闸或探针失败）→ 整项不产出：
+ * 关闸下体检报告与合并前逐字节一致（E2E 零扰动），探针失败遵「宁缺不误报」。
+ * 文案红线：全「向量」词族，不出现「语义」。
+ */
+export function checkVecSearch(snap: VecSearchSnapshot | null): DiagnosticItem[] {
+  if (snap === null || snap.state === 'disabled') return [];
+  const base = { code: 'vec.search', title: '向量检索' };
+  if (snap.state === 'failed') {
+    return [{
+      ...base,
+      level: 'error',
+      summary: `向量模型下载失败：${snap.error ?? '未知原因'}`,
+      ...(snap.error != null ? { detail: snap.error } : {}),
+      steps: ['检查电脑的网络或代理设置后点「重试」', '也可以先不用：搜索仍可用字面匹配'],
+      actions: [VEC_RETRY, VEC_SKIP],
+    }];
+  }
+  if (snap.state === 'dismissed') {
+    return [{
+      ...base,
+      level: 'warn',
+      summary: '已跳过向量模型，搜索仅按字面匹配',
+      steps: ['想按意思匹配（如「盗刷」搜到「冒用」）就点「开启向量检索」'],
+      actions: [VEC_ENABLE],
+    }];
+  }
+  if (snap.state === 'downloading' || snap.state === 'idle') {
+    const pct = snap.state === 'downloading' && snap.progress !== undefined ? ` ${snap.progress}%` : '';
+    const verb = snap.state === 'downloading' ? '下载中' : '准备中';
+    return [{ ...base, level: 'ok', summary: `向量模型${verb}${pct}（完成后自动启用）` }];
+  }
+  // ready：建索引也算「进行中」，但明确告诉用户搜索不受影响（验收关切）
+  if (snap.building) {
+    return [{ ...base, level: 'ok', summary: '建向量索引中（后台进行，搜索不受影响）' }];
+  }
+  return [{ ...base, level: 'ok', summary: '就绪（搜索不止字面匹配）' }];
+}

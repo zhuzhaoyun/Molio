@@ -489,3 +489,60 @@ describe('checkDisk', () => {
     assert.ok(!('steps' in item));
   });
 });
+
+// ─── 切片③：向量检索体检项（用户拍板：状态进体检，头部零常驻） ───────────────
+import { checkVecSearch, type VecSearchSnapshot } from '../../../src/core/diagnostics/checks.js';
+
+describe('checkVecSearch', () => {
+  const snap = (s: Partial<VecSearchSnapshot>): VecSearchSnapshot => ({ state: 'ready', ...s });
+
+  it('null（关闸/探针失败）→ 整项不产出（E2E 关闸零扰动）', () => {
+    assert.deepEqual(checkVecSearch(null), []);
+  });
+
+  it('ready → ok，就绪文案不含「语义」', () => {
+    const [item] = checkVecSearch(snap({}));
+    assert.equal(item?.level, 'ok');
+    assert.equal(item?.title, '向量检索');
+    assert.equal(item?.summary, '就绪（搜索不止字面匹配）');
+    assert.ok(!item?.summary.includes('语义'));
+  });
+
+  it('ready＋building → ok，建索引中且声明搜索不受影响', () => {
+    const [item] = checkVecSearch(snap({ building: true }));
+    assert.equal(item?.level, 'ok');
+    assert.equal(item?.summary, '建向量索引中（后台进行，搜索不受影响）');
+  });
+
+  it('downloading → ok，带百分比', () => {
+    const [item] = checkVecSearch(snap({ state: 'downloading', progress: 62 }));
+    assert.equal(item?.level, 'ok');
+    assert.equal(item?.summary, '向量模型下载中 62%（完成后自动启用）');
+  });
+
+  it('downloading 无 progress → 文案不带百分比段', () => {
+    const [item] = checkVecSearch(snap({ state: 'downloading' }));
+    assert.equal(item?.summary, '向量模型下载中（完成后自动启用）');
+  });
+
+  it('failed → error＋steps＋vec-retry 动作', () => {
+    const [item] = checkVecSearch(snap({ state: 'failed', error: '全部镜像失败' }));
+    assert.equal(item?.level, 'error');
+    assert.equal(item?.summary, '向量模型下载失败：全部镜像失败');
+    assert.deepEqual(item?.actions, [{ code: 'vec-retry', label: '重试' }, { code: 'vec-skip', label: '跳过' }]);
+    assert.ok((item?.steps ?? []).length > 0);
+  });
+
+  it('dismissed → warn＋vec-enable 动作，说清代价', () => {
+    const [item] = checkVecSearch(snap({ state: 'dismissed' }));
+    assert.equal(item?.level, 'warn');
+    assert.equal(item?.summary, '已跳过向量模型，搜索仅按字面匹配');
+    assert.deepEqual(item?.actions, [{ code: 'vec-enable', label: '开启向量检索' }]);
+  });
+
+  it('idle → ok 准备中（自启前的瞬时态）', () => {
+    const [item] = checkVecSearch(snap({ state: 'idle' }));
+    assert.equal(item?.level, 'ok');
+    assert.equal(item?.summary, '向量模型准备中（完成后自动启用）');
+  });
+});
