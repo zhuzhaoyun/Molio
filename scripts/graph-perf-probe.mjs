@@ -223,9 +223,15 @@ if (seedCoverage > 0) {
       if (c.children?.length) for (const ch of c.children) leaves.push(ch.size);
       else leaves.push(c.size);
     }
-    const maxShare = ((Math.max(...cls.map((c) => c.size)) / total) * 100).toFixed(1);
+    // 「其他」容器（2026-12-02）：label 以 其他· 开头的一级簇；held = 容器成员 + 碎屑。
+    // maxShare 只算真簇（口径与 #443 验收连续——容器是聚合视图，混入会掩盖巨团信号）
+    const real = cls.filter((c) => !c.label?.startsWith('其他'));
+    const maxShare = ((Math.max(...real.map((c) => c.size)) / total) * 100).toFixed(1);
+    const others = cls.filter((c) => c.label?.startsWith('其他'));
+    const otherHeld = others.reduce((s, c) => s + c.size, 0) + cg.communities.crumbCount;
+    const otherShare = ((otherHeld / total) * 100).toFixed(1);
     console.log(
-      `communities: L1=${cls.length} maxShare=${maxShare}% withChildren=${withChildren.length} leafMax=${Math.max(...leaves)} quality=${cg.communities.quality} crumb=${cg.communities.crumbCount}`,
+      `communities: L1=${cls.length} maxShare=${maxShare}% withChildren=${withChildren.length} leafMax=${Math.max(...leaves)} otherContainers=${others.length} otherHeld=${otherHeld}(${otherShare}%) quality=${cg.communities.quality} crumb=${cg.communities.crumbCount}`,
     );
   } else {
     console.log('communities: 无（trunk 未启用或旧 daemon）');

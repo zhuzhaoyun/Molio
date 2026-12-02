@@ -844,3 +844,68 @@ test('嵌套子域：容器+子域在场、点子域下钻、收起复原', asyn
     )
     .toBeTruthy(); // 子域层随 blob 复建
 });
+
+// ─── 「其他」容器（2026-12-02：超额簇折容器带子域）───
+// 门控：本用例需要 daemon 以 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4
+// 启动（小图 + 低 cap 造超额场景；fixture 与 RECURSE_CAP 用例互不波及——各自独立门控）。
+// 默认 e2e 运行不带 env → 跳过；手动/专项：
+//   MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 pnpm --filter @molio/web exec playwright test graph-trunk -g 其他
+const otherEnv = !!process.env.MOLIO_GRAPH_TRUNK_MAX_CLUSTERS;
+
+test('其他容器：超额簇折容器带子域、碎屑指示消失、点子域下钻', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  // 6 个互不相连的 K5（da..df）→ 6 真簇；cap=4 保留 4，超额 2 折 1 个容器（children [5,5]）。
+  // 旧语义（落碎屑）下碎屑指示 = 10；新语义 crumb=0 → 指示不渲染。
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-other-'));
+  for (const folder of ['da', 'db', 'dc', 'dd', 'de', 'df']) {
+    mkdirSync(path.join(dir, folder), { recursive: true });
+    for (let i = 0; i < 5; i++) {
+      const links = Array.from({ length: 5 }, (_, j) => (j === i ? null : `[[${folder}/n${j}]]`)).filter(Boolean);
+      writeFileSync(path.join(dir, folder, `n${i}.md`), `# n${i}\n\n${links.map((l) => `- ${l}`).join('\n')}\n`);
+    }
+  }
+  const vid = await createVault('e2e-graph-trunk-other', dir);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  await waitForTrunkNodes(page);
+
+  // ① 容器在场：唯一带 children 的一级簇，children [5,5]
+  await expect
+    .poll(
+      async () => {
+        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
+        return v.length === 1 && v[0]!.children.length === 2 ? v : null;
+      },
+      { timeout: 10000 },
+    )
+    .toBeTruthy();
+  const info = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
+  const container = info[0]!;
+  expect(container.children.map((c) => c.size).sort((a, b) => a - b)).toEqual([5, 5]);
+
+  // ② 碎屑指示消失：crumbCount=0（旧语义这里是 10）
+  await expect(page.locator('[data-testid="graph-trunk-indicator"] .graph-trunk-crumbs')).toHaveCount(0);
+
+  // ③ 点容器子域下钻：走 H2 展开机器（嵌套 id）
+  const child = container.children[0]!;
+  const click = await page.evaluate(
+    ({ parentId, dx, dy }) => {
+      const eng = window.__graphEngine;
+      const snap = eng?.getSnapshot();
+      const node = snap?.nodes.find((n) => n.key === parentId);
+      if (!node) return null;
+      const rect = eng!.canvas.getBoundingClientRect();
+      const t = eng!.getViewport();
+      return {
+        sx: rect.left + (node.x + dx + rect.width / 2) * t.k + t.tx,
+        sy: rect.top + (node.y + dy + rect.height / 2) * t.k + t.ty,
+      };
+    },
+    { parentId: container.id, dx: child.x, dy: child.y },
+  );
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? []), { timeout: 15000 })
+    .toContain(child.id);
+});
