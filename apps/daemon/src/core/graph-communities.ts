@@ -278,7 +278,11 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
       });
       const children: GraphCluster[] = sub.clusters.map((sc, i) => ({
         ...remapTree(sc, `${c.id}.${i + 1}`),
-        label: clusterName(sc.memberIds, nodeByKey, 2) ?? `子域 #${i + 1}`,
+        // 子调用的「其他」容器强制标签原样保留（终审 Important #1）：子图碎成
+        // >maxClusters 块时子调用也会折容器——若走 clusterName，异质成员的
+        // 文件夹众数会冒充真簇名（Review Focus #4 在子层同样成立）
+        label:
+          sc.label.startsWith('其他·') ? sc.label : (clusterName(sc.memberIds, nodeByKey, 2) ?? `子域 #${i + 1}`),
       }));
       if (rest.length > 0) {
         children.push({

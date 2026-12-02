@@ -450,6 +450,41 @@ describe('detectCommunities 递归分级', () => {
     // 同图两次 deepEqual（children 逐字段确定性）
     assert.deepEqual(c, detectCommunities(graph(nodes, edges), { minNodes: 0, recurseCap: 8 }));
   });
+
+  it('27. 子层「其他」容器标签在递归 remap 后保持强制名（不被文件夹众数冒充）', () => {
+    // 终审 Important #1：>recurseCap 的巨簇其子图碎成 >maxClusters(40) 块时，
+    // 子调用会创建「其他」容器；父级 remap 的 clusterName(depth2) 会无条件覆盖
+    // 强制标签——异质成员的文件夹众数并列 → 冒充 'document'。
+    // fixture 放大 test 20 的 H 胶水：61×K5 + H 平行边×5 连全部成员 → 306 巨簇；
+    // K320 膨胀器把 P90 抬到 319（阈值 1595 > H 1525，H 不进顶层 hub，胶水成立）。
+    // 子图里 H 是子级 hub（阈值 50）被排除 → 61 候选 > 40 → 子层容器 2 个（40+21 块）。
+    const blobs = Array.from({ length: 61 }, (_, i) => kClique('k', `f${String(i).padStart(2, '0')}`));
+    const infl = kClique('x', 'fx', 320);
+    const hubNode = md('hub.md', { folder: 'fh' });
+    const nodes = [...blobs.flatMap((x) => x.nodes), ...infl.nodes, hubNode];
+    const edges = [...blobs.flatMap((x) => x.edges), ...infl.edges];
+    blobs.forEach((_, i) => {
+      for (let j = 0; j < 5; j++) {
+        for (let r = 0; r < 5; r++) edges.push({ source: 'fh/hub.md', target: `f${String(i).padStart(2, '0')}/k${j}.md` });
+      }
+    });
+    const g = graph(nodes, edges);
+    const c = detectCommunities(g, { minNodes: 0, recurseCap: 300 });
+
+    assert.ok(!c.hubIds.includes('fh/hub.md'), 'H 不进顶层 hub（膨胀器抬 P90）');
+    const mega = c.clusters.find((x) => x.size === 306);
+    assert.ok(mega, 'H 胶水 61 团成 306 巨簇');
+    const otherLabels = mega!.children!.filter((x) => x.label.startsWith('其他·')).map((x) => x.size);
+    // 61 子候选 > 40：保留 40、超额 21 → 单容器（105）+ H 进「其他·1」兜底
+    assert.deepEqual(
+      otherLabels.sort((a, b) => a - b),
+      [1, 105],
+      `子层容器的「其他·N」标签必须存活（remap 后实际：${mega!.children!.filter((x) => x.label.startsWith('其他')).map((x) => `${x.label}/${x.size}`).join(',') || '无'}）`,
+    );
+    const union = mega!.children!.flatMap((x) => x.memberIds).sort();
+    assert.deepEqual(union, [...mega!.memberIds].sort(), '覆盖不变量：∪children ≡ parent（容器在 children 里）');
+    assert.deepEqual(c, detectCommunities(g, { minNodes: 0, recurseCap: 300 }), '子层容器逐字段确定性');
+  });
 });
 
 // ─── cap 折叠·「其他」容器（2026-12-02，计划 docs/2026-12-02-graph-other-fold-plan.md）───

@@ -908,4 +908,13 @@ test('其他容器：超额簇折容器带子域、碎屑指示消失、点子�
   await expect
     .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? []), { timeout: 15000 })
     .toContain(child.id);
+
+  // ④ 搜索联动（Review Focus #5 实测）：搜索框默认收起，先点开；容器子域拍平
+  // 进搜索候选——'de' 只命中子域簇一项（文件节点 label 是 n0 等，不会撞，
+  // 簇候选项带 ◍ 前缀；label span 无 testid 只有 class），点选走 topIdOf 高亮不炸
+  await page.locator('[data-testid="graph-search-open"]').click();
+  await page.locator('[data-testid="graph-search-input"]').fill('de');
+  await expect(page.locator('[data-testid="graph-search-results"]')).toBeVisible();
+  await expect(page.locator('[data-testid="graph-search-option"]')).toHaveCount(1);
+  await page.locator('[data-testid="graph-search-option"]').click();
 });
