@@ -250,7 +250,11 @@ function reportProgress(
 let buildChain: Promise<unknown> = Promise.resolve();
 export function queueVecBuild<T>(fn: () => Promise<T>): Promise<T> {
   const next = buildChain.then(fn, fn);
-  buildChain = next.catch(() => {}); // 链不被单个失败打断
+  // 链不被单个失败打断；但失败必须有迹可循——切片④ 打包冒烟发现静默吞错后
+  // 排障无从下手（打包形态嵌入器加载失败＝永远 pending，一行日志都没有）。
+  buildChain = next.catch((err: unknown) => {
+    console.error('[vec] 向量构建失败（该库静默降级纯字面，重试时机=下次保鲜/重启）:', err instanceof Error ? err.message : err);
+  });
   return next;
 }
 

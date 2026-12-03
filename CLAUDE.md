@@ -72,6 +72,14 @@ pnpm package        # 完整打包
 >
 > 同理，`script/install.sh` 也是手动上传的——**改了 `install.sh` 必须同步上传 OSS**，否则客户一键命令装的还是旧版。
 
+> **OSS 向量模型兜底腿**（`oss://molio-releases/models/`，手动上传，CI 不管；切片③ 镜像链 ModelScope → hf-mirror → OSS 的第三腿）：
+>
+> | 目录（revision 钉死） | 内容 | 字节数校验 |
+> |---|---|---|
+> | `models/Xenova/bge-small-zh-v1.5/75c43b069aac4d136ba6bc1122f995fedcfd2781/` | `config.json`(716B) / `tokenizer_config.json`(367B) / `tokenizer.json`(439,125B) / `onnx/model_quantized.onnx`(24,010,842B) | 上传后 `curl -sI` 逐一核对 Content-Length；读权限与 `deps/` 一致（匿名 GET 可读） |
+>
+> 本地文件源：`~/.molio/models/Xenova/bge-small-zh-v1.5/`（下载器字节级校验过的同一份）。`onnx/` 是嵌套 key，不是目录结构缺失。
+
 ## Chrome 扩展同步打开协议
 
 Molio Chrome 扩展保存剪藏时通过 `molio://` 唤起桌面端。协议约定：
