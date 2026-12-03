@@ -850,6 +850,8 @@ test('嵌套子域：容器+子域在场、点子域下钻、收起复原', asyn
 // 启动（小图 + 低 cap 造超额场景；fixture 与 RECURSE_CAP 用例互不波及——各自独立门控）。
 // 默认 e2e 运行不带 env → 跳过；手动/专项：
 //   MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 pnpm --filter @molio/web exec playwright test graph-trunk -g 其他
+// ⚠️ 别把 MAX_CLUSTERS 与 RECURSE_CAP 同时开跑全量：低 RECURSE_CAP 会让默认 fixture 的
+// 85 人簇全带 children，点击语义变为缩放聚焦（2026-12-03 拍板），H2 展开用例会红。
 const otherEnv = !!process.env.MOLIO_GRAPH_TRUNK_MAX_CLUSTERS;
 
 test('其他容器：超额簇折容器带子域、碎屑指示消失、点子域下钻', async ({ page }) => {
@@ -1013,4 +1015,39 @@ test('容器点击 = 缩放聚焦不摊成员（验收反馈：点「其他·196
   // 子域层仍在场（未被展开撤场）
   const after = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
   expect(after.length).toBe(1);
+});
+
+test('子域标签 LOD：聚焦浮现、远景隐藏（验收反馈：容器上密密麻麻压字根治）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-childlabel-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-childlabel', dir);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  await waitForTrunkNodes(page);
+  const container = await waitForOtherContainer(page);
+
+  // 聚焦容器（上一用例拍板的点击语义）
+  await clickBlobRim(page, container.id);
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null), { timeout: 5000 })
+    .toBe(container.id);
+
+  // 聚焦后：子域标签浮现（getter 未实现 → RED；聚焦动画 600ms + 延迟启动余量交给 poll——
+  // 动画中途 k 未达标，门控会正确地先藏后亮，所以必须等真实条件而非采样一次）
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.()?.visible ?? 0), {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.() ?? null), { timeout: 8000 })
+    .toEqual(expect.objectContaining({ total: 2 }));
+
+  // 远景（k=0.3，子域屏幕直径 ≈1px）：常显标签全部隐藏——「全局视图不画子域名」，
+  // 完整名仍有 hover 通道（预算外子域 pointerover 浮现）
+  await page.evaluate((pid) => window.__graphEngine?.focusNode(pid, { targetK: 0.3 }), container.id);
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.() ?? null), { timeout: 8000 })
+    .toEqual(expect.objectContaining({ total: 2, visible: 0 }));
 });

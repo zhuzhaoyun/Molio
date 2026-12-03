@@ -200,6 +200,9 @@ const COLLIDE_ITERATIONS = GRAPH_LAYOUT_RECIPE.collideIterations;
 /** 标签 LOD（H2 统一规则 labelLod.ts）：屏幕直径阈值 + 同屏可见总数上限（防汤，代拍 B） */
 const LABEL_MIN_SCREEN_DIAMETER = 8;
 const LABEL_MAX_ONSCREEN = 60;
+/** 子域标签的缩放门控阈值（验收反馈 2026-12-03）：子域屏幕直径过阈才显名——
+ *  全局远景不画子域名（压字根治），聚焦/放大后浮现；碰撞让位由贪心布局兜底。 */
+const CHILD_LABEL_MIN_SCREEN_DIAMETER = 12;
 /** 标签与节点顶部的屏幕间距（px，不随缩放变化） */
 const LABEL_GAP_SCREEN = 4;
 /** 标签碰撞检测的四周留白（stage-local 单位） */
@@ -354,8 +357,22 @@ export class PixiGraphEngine {
    * 嵌套子域层（换核设计 §五）：超上限大簇的子域 blob 集合（挂 trunkChildrenLayer，
    * nodes 之上、labels 之下）。**不进 TRUNK_FORCE**——相对偏移由纯层 layoutChildClusters
    * 定（确定性排布），renderFrame 里随父团节点平移；展开/场景重建时随 blob 销毁。
+   * 常显标签走统一 LOD（验收反馈 2026-12-03）：恒定屏幕字号 + 缩放门控 + 贪心碰撞
+   * （syncLabels 里与节点标签同一次贪心排布互让），预算外子域 hover 浮现完整名。
    */
-  private trunkChildren = new Map<string, { root: Container; placements: Map<string, ChildPlacement> }>();
+  private trunkChildren = new Map<
+    string,
+    {
+      root: Container;
+      placements: Map<string, ChildPlacement>;
+      /** 常显子域标签（预算内）：屏幕恒定字号；w/h 为 scale=1 实测（盒模型口径同节点标签） */
+      labels: Array<{ text: Text; lx: number; ly: number; r: number; w: number; h: number }>;
+      /** 「+K」计数（预算外的质心）：r = 溢出子域的最小半径（缩放门控口径） */
+      overflow: { text: Text; lx: number; ly: number; r: number; w: number; h: number } | null;
+      /** 预算外子域 hover 浮现的完整名（tooltip 语义：不进贪心、hover 期间常亮） */
+      hoverTexts: Text[];
+    }
+  >();
   /** 簇团单击的延迟派发定时器（双击取消窗） */
   private trunkClickDefer: ReturnType<typeof setTimeout> | null = null;
 
@@ -568,9 +585,17 @@ export class PixiGraphEngine {
     const budget = budgetChildLabels(cluster.children);
     // passive：root 自身不命中，但不剪枝子树——子域 Graphics 可点（下钻，换核设计 §五）
     const root = new Container({ eventMode: 'passive' });
+    const entry = {
+      root,
+      placements: placement as Map<string, ChildPlacement>,
+      labels: [] as Array<{ text: Text; lx: number; ly: number; r: number; w: number; h: number }>,
+      overflow: null as { text: Text; lx: number; ly: number; r: number; w: number; h: number } | null,
+      hoverTexts: [] as Text[],
+    };
     let overflowX = 0;
     let overflowY = 0;
     let overflowN = 0;
+    let overflowMinR = Infinity;
     for (const child of cluster.children) {
       const p = placement.get(child.id);
       if (!p) continue;
@@ -598,11 +623,15 @@ export class PixiGraphEngine {
             style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
             resolution: window.devicePixelRatio * 4,
           });
+          hoverLabel.scale.set(1 / this.currentTransform.k); // 恒定屏幕字号
           hoverLabel.position.set(p.x, p.y);
+          entry.hoverTexts.push(hoverLabel); // k 变化时随批同步 scale
           root.addChild(hoverLabel);
         });
         g.on('pointerout', () => {
           if (!hoverLabel) return;
+          const hi = entry.hoverTexts.indexOf(hoverLabel);
+          if (hi !== -1) entry.hoverTexts.splice(hi, 1);
           hoverLabel.destroy();
           hoverLabel = null;
         });
@@ -616,12 +645,18 @@ export class PixiGraphEngine {
           style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
           resolution: window.devicePixelRatio * 4,
         });
+        const w = t.width;
+        const h = t.height; // scale=1 实测（盒模型口径同节点标签 labelW/labelH）
+        t.scale.set(1 / this.currentTransform.k); // 恒定屏幕字号（原世界字号随缩放涨糊）
+        t.visible = false; // 先灭后亮：syncLabels 门控 + 贪心碰撞后点亮
         t.position.set(p.x, p.y);
+        entry.labels.push({ text: t, lx: p.x, ly: p.y, r: p.r, w, h });
         root.addChild(t);
       } else {
         overflowX += p.x;
         overflowY += p.y;
         overflowN++;
+        overflowMinR = Math.min(overflowMinR, p.r);
       }
     }
     if (overflowN > 0) {
@@ -632,11 +667,23 @@ export class PixiGraphEngine {
         style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
         resolution: window.devicePixelRatio * 4,
       });
+      const w = t.width;
+      const h = t.height;
+      t.scale.set(1 / this.currentTransform.k);
+      t.visible = false;
       t.position.set(overflowX / overflowN, overflowY / overflowN);
+      entry.overflow = {
+        text: t,
+        lx: overflowX / overflowN,
+        ly: overflowY / overflowN,
+        r: overflowMinR,
+        w,
+        h,
+      };
       root.addChild(t);
     }
     this.trunkChildrenLayer.addChild(root);
-    this.trunkChildren.set(cluster.id, { root, placements: placement as Map<string, ChildPlacement> });
+    this.trunkChildren.set(cluster.id, entry);
   }
 
   /**
@@ -1417,6 +1464,19 @@ export class PixiGraphEngine {
     return count;
   }
 
+  /** e2e/调试钩子：子域常显标签（预算内 + 「+K」除外）总数/当前可见数——缩放门控与贪心碰撞的防汤断言用 */
+  getTrunkChildLabelStats(): { total: number; visible: number } {
+    let total = 0;
+    let visible = 0;
+    for (const entry of this.trunkChildren.values()) {
+      for (const l of entry.labels) {
+        total++;
+        if (l.text.visible) visible++;
+      }
+    }
+    return { total, visible };
+  }
+
   /** e2e 观测口：当前边总数（跨簇 spoke/真实边在场性的回归断言用，终审 #3） */
   getLinkCount(): number {
     return this.links.length;
@@ -1905,6 +1965,11 @@ export class PixiGraphEngine {
       this.lastLabelK = k;
       const s = 1 / k;
       for (const rd of this.nodeRenderData) rd.label.scale.set(s, s);
+      for (const entry of this.trunkChildren.values()) {
+        for (const l of entry.labels) l.text.scale.set(s, s);
+        if (entry.overflow) entry.overflow.text.scale.set(s, s);
+        for (const h of entry.hoverTexts) h.scale.set(s, s);
+      }
     }
 
     const t = this.currentTransform;
@@ -1960,6 +2025,58 @@ export class PixiGraphEngine {
     const pinned = orderedKeys.map(
       (key) => this.focusedNeighbours.has(key) || !!rdByKey.get(key)!.simulationData.trunkCluster,
     );
+
+    // 子域标签并入同一次贪心碰撞（验收反馈 2026-12-03：容器上密密麻麻压字根治）——
+    // 缩放门控（子域屏幕直径 ≥ CHILD_LABEL_MIN_SCREEN_DIAMETER 才有资格）+ 不钉住
+    // （与 hub/blob 标签互让；跟得越近越让路，防汤第二道闸）。世界盒 = 屏幕 / k。
+    const childLabelRefs: Text[] = [];
+    const overflowRefs: Text[] = [];
+    for (const [parentId, entry] of this.trunkChildren) {
+      const node = this.nodeById.get(parentId);
+      if (!node || node.x == null || node.y == null) {
+        for (const l of entry.labels) l.text.visible = false;
+        if (entry.overflow) entry.overflow.text.visible = false;
+        continue;
+      }
+      const px = node.x + cx;
+      const py = node.y + cy;
+      for (const l of entry.labels) {
+        if (2 * l.r * k < CHILD_LABEL_MIN_SCREEN_DIAMETER) {
+          l.text.visible = false;
+          continue;
+        }
+        const w = l.w / k;
+        const h = l.h / k;
+        const pad = LABEL_PAD / k;
+        boxes.push({
+          x0: px + l.lx - w / 2 - pad,
+          x1: px + l.lx + w / 2 + pad,
+          y0: py + l.ly - h / 2 - pad,
+          y1: py + l.ly + h / 2 + pad,
+        });
+        pinned.push(false);
+        childLabelRefs.push(l.text);
+      }
+      if (entry.overflow) {
+        const o = entry.overflow;
+        if (2 * o.r * k < CHILD_LABEL_MIN_SCREEN_DIAMETER) {
+          o.text.visible = false;
+        } else {
+          const w = o.w / k;
+          const h = o.h / k;
+          const pad = LABEL_PAD / k;
+          boxes.push({
+            x0: px + o.lx - w / 2 - pad,
+            x1: px + o.lx + w / 2 + pad,
+            y0: py + o.ly - h / 2 - pad,
+            y1: py + o.ly + h / 2 + pad,
+          });
+          pinned.push(false);
+          overflowRefs.push(o.text);
+        }
+      }
+    }
+
     const visible = greedyLabelLayout(boxes, pinned);
 
     for (let i = 0; i < orderedKeys.length; i++) {
@@ -1967,6 +2084,13 @@ export class PixiGraphEngine {
       const focused = this.focusedNeighbours.has(orderedKeys[i]!);
       rd.label.visible = visible[i]!;
       rd.label.alpha = focusId !== null && !focused ? dim : 1;
+    }
+    const nodeCount = orderedKeys.length;
+    for (let j = 0; j < childLabelRefs.length; j++) {
+      childLabelRefs[j]!.visible = visible[nodeCount + j] ?? false;
+    }
+    for (let j = 0; j < overflowRefs.length; j++) {
+      overflowRefs[j]!.visible = visible[nodeCount + childLabelRefs.length + j] ?? false;
     }
   }
 
@@ -2141,6 +2265,12 @@ export class PixiGraphEngine {
     if (active) {
       // 隐藏标签：拖拽期不重测/重传标签纹理
       for (const rd of this.nodeRenderData) rd.label.visible = false;
+      // 子域常显标签同规则（拖拽期 syncLabels 跳过，不藏会冻结在旧排布上）；
+      // hover 浮现名是 tooltip 语义，事件态不变（拖拽中 pointer 已被 drag 捕获）
+      for (const entry of this.trunkChildren.values()) {
+        for (const l of entry.labels) l.text.visible = false;
+        if (entry.overflow) entry.overflow.text.visible = false;
+      }
     } else {
       this.geometryDirty = true; // 松手恢复：标签 + minimap 同步要回来
     }
