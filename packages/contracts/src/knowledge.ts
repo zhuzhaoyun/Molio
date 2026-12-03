@@ -210,7 +210,7 @@ export interface GraphData {
   positions?: import('./graph-layout.js').GraphPositions;
 }
 
-/** trunk 对象 id 空间：簇 = "c1".."cn"（按成员最小 key 排序编号）；hub = 节点 key（相对路径，恒以 .md 结尾，无碰撞）。 */
+/** trunk 对象 id 空间：簇（含「其他」容器）= "c1".."cn"（按成员最小 key 排序编号）；hub = 节点 key（相对路径，恒以 .md 结尾，无碰撞）。 */
 export interface GraphCluster {
   /** 一级 "c1".."cn"；子域 "c3.c1"（父簇 id + "." + 序号，父簇内唯一） */
   id: string;
@@ -220,7 +220,7 @@ export interface GraphCluster {
   memberIds: string[];
   /** = memberIds.length */
   size: number;
-  /** 子域（递归分级，深度 ≤2）：仅 size > CLUSTER_RECURSE_CAP 的大簇携带；不可再分则缺省 */
+  /** 子域（递归分级，深度 ≤2）：仅 size > CLUSTER_RECURSE_CAP 的大簇携带；不可再分则缺省。另一来源：「其他」容器（2026-12-02）——超过一级簇上限的真簇按块折进容器，children=超额簇原样（成员不落碎屑、可下钻） */
   children?: GraphCluster[];
 }
 

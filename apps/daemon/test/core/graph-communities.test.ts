@@ -262,9 +262,10 @@ describe('detectCommunities', () => {
     );
   });
 
-  it('11. 簇上限：超过 TRUNK_MAX_CLUSTERS 的最小簇并入碎屑，折叠占比 >20% → quality degenerate', () => {
+  it('11. 簇上限：超过 TRUNK_MAX_CLUSTERS 的最小簇折「其他」容器（带子域），容器持有占比 >20% → quality degenerate', () => {
     // 60 个 6 团 = 360 节点（全部 ≥ clusterMinSize，不触发小簇路径）。
-    // cap 保留 40 团、折叠 20 团（120 人 = 33% > 20%）→ 碎屑 + 簇结构不明显信号。
+    // cap 保留 40 团、超额 20 团 → 单个「其他」容器（chunk 30 > 20）持有 120 人
+    // （= 33% > 20%）→ 不再落碎屑，但「其他」持有占比仍触发簇结构不明显信号。
     const cliques = Array.from({ length: 60 }, (_, d) =>
       Array.from({ length: 6 }, (_, i) => `d${String(d).padStart(2, '0')}n${i + 1}.md`),
     );
@@ -272,10 +273,16 @@ describe('detectCommunities', () => {
     const edges = cliques.flatMap((ks, d) => cliqueEdges(ks.map((k) => `dir${String(d).padStart(2, '0')}/${k}`)));
     const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
 
-    assert.equal(c.clusters.length, 40);
-    assert.equal(c.crumbCount, 120, '被 cap 折叠的 20 团整团计入碎屑');
-    assert.equal(c.quality, 'degenerate', '折叠占比 33% > 20%');
-    // 折叠端点不得产生聚合边（本 fixture 无跨团边，links 恒空）
+    assert.equal(c.clusters.length, 41, '40 真簇 + 1 个「其他」容器');
+    assert.equal(c.crumbCount, 0, '超额簇不再落碎屑');
+    assert.equal(c.quality, 'degenerate', '容器持有占比 33% > 20%');
+    const other = c.clusters.find((x) => x.label.startsWith('其他'))!;
+    assert.ok(other, '存在「其他」容器');
+    assert.equal(other.size, 120);
+    assert.deepEqual(other.children?.map((x) => x.size), Array.from({ length: 20 }, () => 6), '20 个超额簇成为子域');
+    const union = other.children!.flatMap((x) => x.memberIds).sort();
+    assert.deepEqual(union, [...other.memberIds].sort(), '覆盖不变量：∪children ≡ 容器成员');
+    // 容器端点产生聚合边口径与普通簇一致（本 fixture 无跨团边，links 恒空）
     assert.deepEqual(c.links, []);
   });
 
@@ -442,5 +449,166 @@ describe('detectCommunities 递归分级', () => {
     }
     // 同图两次 deepEqual（children 逐字段确定性）
     assert.deepEqual(c, detectCommunities(graph(nodes, edges), { minNodes: 0, recurseCap: 8 }));
+  });
+
+  it('27. 子层「其他」容器标签在递归 remap 后保持强制名（不被文件夹众数冒充）', () => {
+    // 终审 Important #1：>recurseCap 的巨簇其子图碎成 >maxClusters(40) 块时，
+    // 子调用会创建「其他」容器；父级 remap 的 clusterName(depth2) 会无条件覆盖
+    // 强制标签——异质成员的文件夹众数并列 → 冒充 'document'。
+    // fixture 放大 test 20 的 H 胶水：61×K5 + H 平行边×5 连全部成员 → 306 巨簇；
+    // K320 膨胀器把 P90 抬到 319（阈值 1595 > H 1525，H 不进顶层 hub，胶水成立）。
+    // 子图里 H 是子级 hub（阈值 50）被排除 → 61 候选 > 40 → 子层容器 2 个（40+21 块）。
+    const blobs = Array.from({ length: 61 }, (_, i) => kClique('k', `f${String(i).padStart(2, '0')}`));
+    const infl = kClique('x', 'fx', 320);
+    const hubNode = md('hub.md', { folder: 'fh' });
+    const nodes = [...blobs.flatMap((x) => x.nodes), ...infl.nodes, hubNode];
+    const edges = [...blobs.flatMap((x) => x.edges), ...infl.edges];
+    blobs.forEach((_, i) => {
+      for (let j = 0; j < 5; j++) {
+        for (let r = 0; r < 5; r++) edges.push({ source: 'fh/hub.md', target: `f${String(i).padStart(2, '0')}/k${j}.md` });
+      }
+    });
+    const g = graph(nodes, edges);
+    const c = detectCommunities(g, { minNodes: 0, recurseCap: 300 });
+
+    assert.ok(!c.hubIds.includes('fh/hub.md'), 'H 不进顶层 hub（膨胀器抬 P90）');
+    const mega = c.clusters.find((x) => x.size === 306);
+    assert.ok(mega, 'H 胶水 61 团成 306 巨簇');
+    const otherLabels = mega!.children!.filter((x) => x.label.startsWith('其他·')).map((x) => x.size);
+    // 61 子候选 > 40：保留 40、超额 21 → 单容器（105）+ H 进「其他·1」兜底
+    assert.deepEqual(
+      otherLabels.sort((a, b) => a - b),
+      [1, 105],
+      `子层容器的「其他·N」标签必须存活（remap 后实际：${mega!.children!.filter((x) => x.label.startsWith('其他')).map((x) => `${x.label}/${x.size}`).join(',') || '无'}）`,
+    );
+    const union = mega!.children!.flatMap((x) => x.memberIds).sort();
+    assert.deepEqual(union, [...mega!.memberIds].sort(), '覆盖不变量：∪children ≡ parent（容器在 children 里）');
+    assert.deepEqual(c, detectCommunities(g, { minNodes: 0, recurseCap: 300 }), '子层容器逐字段确定性');
+  });
+});
+
+// ─── cap 折叠·「其他」容器（2026-12-02，计划 docs/2026-12-02-graph-other-fold-plan.md）───
+// 超额簇（> maxClusters）不再整簇落碎屑：按尺寸降序每 otherChunkClusters 个一块
+// 折进「其他」容器（最多 otherMaxContainers 个，溢出仍落碎屑），容器以超额簇为
+// children——渲染走 #443 嵌套机器，web 零改动。
+
+/** dirs 各一个 size 团（folder=dirs[i]，key=dir 目录 + ni.md） */
+function cliquesInFolders(dirs: string[], size: number): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  for (const d of dirs) {
+    const keys = Array.from({ length: size }, (_, i) => `${d}n${i + 1}.md`);
+    nodes.push(...keys.map((k) => md(k, { folder: d })));
+    edges.push(...cliqueEdges(keys.map((k) => `${d}/${k}`)));
+  }
+  return { nodes, edges };
+}
+
+describe('detectCommunities cap 折叠·其他容器', () => {
+  it('21. 超额簇折「其他」容器：children=超额簇、∪children≡成员、标签强制其他·N、确定性逐字段', () => {
+    // 5×K5，cap=2：保留 da/db，超额 dc/dd/de 按 chunk=2 分块 → 容器 [dc,dd](10) + [de](5)。
+    // 全体一级簇（含容器）按最小成员 key 统一编号 c1..c4；子域标签=文件夹众数。
+    const { nodes, edges } = cliquesInFolders(['da', 'db', 'dc', 'dd', 'de'], 5);
+    const g = graph(nodes, edges);
+    const c = detectCommunities(g, { minNodes: 0, maxClusters: 2, otherChunkClusters: 2 });
+
+    assert.deepEqual(c.clusters.map((x) => x.id), ['c1', 'c2', 'c3', 'c4']);
+    assert.deepEqual(c.clusters.map((x) => x.size), [5, 5, 10, 5]);
+    assert.deepEqual(
+      c.clusters.map((x) => x.label),
+      ['da', 'db', '其他·10', '其他·5'],
+      '容器标签强制其他·N，不吃文件夹众数',
+    );
+    const c3 = c.clusters[2]!;
+    assert.deepEqual(c3.children?.map((x) => x.id), ['c3.1', 'c3.2']);
+    assert.deepEqual(c3.children?.map((x) => x.size), [5, 5]);
+    assert.deepEqual(c3.children?.map((x) => x.label), ['dc', 'dd']);
+    assert.deepEqual(c.clusters[3]!.children?.map((x) => x.id), ['c4.1']);
+    const all = c.clusters.flatMap((x) => x.memberIds).sort();
+    assert.equal(new Set(all).size, 25, '总量守恒：保留+容器 = 全部输入');
+    assert.equal(c.crumbCount, 0, '无溢出时超额簇不落碎屑');
+    assert.deepEqual(c.links, [], '无跨团边则无聚合边');
+    assert.deepEqual(c, detectCommunities(g, { minNodes: 0, maxClusters: 2, otherChunkClusters: 2 }), '容器逐字段确定性');
+  });
+
+  it('22. 递归守卫：容器 size > recurseCap 时 children 保持折叠子域，不被递归重挂', () => {
+    // 复用 test 16 的「顶层并、子图切」机制（fixtureA：w10 桥 K5 对带 30 膨胀器
+    // 顶并成 10；单独子图切回 [5,5]）。cap=1 → 保留 30，那个「并成的 10」超额
+    // 进容器。容器 10 > recurseCap 8——若无守卫，递归对 10 成员重切得 [5,5]
+    // 覆盖折叠 children；守卫必须让它保持 [10]。
+    const c = detectCommunities(fixtureA(), {
+      minNodes: 0,
+      maxClusters: 1,
+      otherChunkClusters: 5,
+      recurseCap: 8,
+    });
+
+    assert.equal(c.clusters.length, 2, '30 保留 + 容器[10]');
+    const kept = c.clusters.find((x) => x.size === 30)!;
+    assert.equal(kept.children, undefined, '30 团不可再分（现有递归语义不变）');
+    const container = c.clusters.find((x) => x.size === 10)!;
+    assert.ok(container, '顶层并成的 10 社区进容器');
+    assert.equal(container.label, '其他·10');
+    assert.deepEqual(container.children?.map((x) => x.size), [10], '守卫：折叠子域 [10] 存活（递归重挂会变 [5,5]）');
+    const union = container.children!.flatMap((x) => x.memberIds).sort();
+    assert.deepEqual(union, [...container.memberIds].sort(), '覆盖不变量');
+  });
+
+  it('23. 溢出容器预算：超出 otherMaxContainers×otherChunkClusters 的整簇仍落碎屑且计 degenerate', () => {
+    // 5×K5，cap=2、chunk=1、maxContainers=1：容器只装 dc；dd/de 溢出落碎屑（10 人）。
+    const { nodes, edges } = cliquesInFolders(['da', 'db', 'dc', 'dd', 'de'], 5);
+    const c = detectCommunities(graph(nodes, edges), {
+      minNodes: 0,
+      maxClusters: 2,
+      otherChunkClusters: 1,
+      otherMaxContainers: 1,
+    });
+
+    assert.equal(c.clusters.length, 3, '2 真簇 + 1 容器');
+    assert.equal(c.clusters[2]!.size, 5);
+    assert.equal(c.crumbCount, 10, '溢出的 dd/de 整簇计入碎屑');
+    assert.equal(c.quality, 'degenerate', '其他持有（含溢出）15/25 = 60% > 20%');
+  });
+
+  it('24. 容器持有占比小 → quality ok（不冤枉结构清晰的库）', () => {
+    // 9 个 40 团（大头）+ 41 个 2 团（clusterMinSize=2 才成候选）：
+    // candidates 50 > 旧 cap 40（旧代码必折叠 10 对），maxClusters=9 →
+    // 保留 9 大团，超额 41 对（82 人 / 442 = 18.6% ≤ 20%）进容器 → ok。
+    const bigs = Array.from({ length: 9 }, (_, i) => `b${String(i).padStart(2, '0')}`);
+    const pairs = Array.from({ length: 41 }, (_, i) => `p${String(i).padStart(2, '0')}`);
+    const nodes: GraphNode[] = [];
+    const edges: GraphEdge[] = [];
+    for (const d of bigs) {
+      const keys = Array.from({ length: 40 }, (_, i) => `${d}n${String(i + 1).padStart(2, '0')}.md`);
+      nodes.push(...keys.map((k) => md(k, { folder: d })));
+      edges.push(...cliqueEdges(keys.map((k) => `${d}/${k}`)));
+    }
+    for (const d of pairs) {
+      const keys = [`${d}x.md`, `${d}y.md`];
+      nodes.push(...keys.map((k) => md(k, { folder: d })));
+      edges.push({ source: `${d}/${keys[0]}`, target: `${d}/${keys[1]}` });
+    }
+    const c = detectCommunities(graph(nodes, edges), {
+      minNodes: 0,
+      maxClusters: 9,
+      clusterMinSize: 2,
+    });
+
+    assert.equal(c.clusters.length, 11, '9 真簇 + 2 容器（41 对按 chunk 30 分两块）');
+    assert.equal(c.crumbCount, 0);
+    assert.equal(c.quality, 'ok', '容器持有 82/442 = 18.6% ≤ 20%');
+    assert.ok(c.clusters.filter((x) => x.label.startsWith('其他')).length === 2);
+  });
+
+  it('25. 容器端点产生聚合边：成员与保留簇的真实连边按容器 id 聚合', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const { nodes, edges } = twoCliques('ka', keysA, 'kb', keysB);
+    edges.push({ source: 'ka/a1.md', target: 'kb/b1.md' });
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0, maxClusters: 1, otherChunkClusters: 2 });
+
+    assert.equal(c.clusters.length, 2);
+    // kb 进容器；跨边聚合为 c1↔c2 一条 weight=1
+    assert.deepEqual(c.links, [{ source: 'c1', target: 'c2', weight: 1 }]);
   });
 });
