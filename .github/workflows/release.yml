@@ -40,7 +40,8 @@ jobs:
             arch-flag: "--arm64"
             label: "macOS arm64"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # 30min：向量实装冒烟含模型下载（~24MB）＋样例库索引，20min 会假红（vec-packaging）
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +68,19 @@ jobs:
       - name: Build unpacked app
         working-directory: apps/desktop
         run: npx electron-builder --${{ matrix.platform }} ${{ matrix.arch-flag }} --dir
+
+      # 向量路体积 tripwire（vec-packaging）：抓「全平台 293MB 误进包」「darwin 双
+      # dylib」「win 带 DML 三件套」这类白名单失效；精确安装包增量（≤80MB 压缩闸）
+      # 由本地 zip 对照＋beta tag 实测记入 LEDGER。
+      - name: Vec size tripwire (130MiB unpacked)
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            RES="apps/desktop/dist/win-unpacked/resources"
+          else
+            RES="apps/desktop/dist/mac-arm64/Molio.app/Contents/Resources"
+          fi
+          node apps/desktop/scripts/vec-size-report.mjs "$RES"
 
       # ── Windows smoke test ──
       - name: Launch app and verify (Windows)
@@ -116,6 +130,13 @@ jobs:
             $hasJs = $assetCheck.Content -match '\.js'
             $hasCss = $assetCheck.Content -match '\.css'
             Write-Host "✅ Static assets referenced (JS: $hasJs, CSS: $hasCss)"
+
+            # 向量链实装冒烟（vec-packaging）：样例库 → 模型就绪（本机无模型则下载）
+            # → 向量索引建成（嵌入成功一次）→ 搜索有结果。脚本与本地真机冒烟共用。
+            Write-Host "Running vec smoke..."
+            node apps/desktop/scripts/vec-smoke.mjs --base http://localhost:3100 --timeout-ms 480000
+            if ($LASTEXITCODE -ne 0) { throw "Vec smoke failed (exit $LASTEXITCODE)" }
+            Write-Host "✅ Vec smoke passed"
 
           } finally {
             Write-Host "Stopping app..."
@@ -183,6 +204,11 @@ jobs:
             curl -sf http://localhost:3100/ | head -20 || true
             exit 1
           fi
+
+          # 向量链实装冒烟（vec-packaging）：样例库 → 模型就绪（本机无模型则下载）
+          # → 向量索引建成（嵌入成功一次）→ 搜索有结果。脚本与本地真机冒烟共用。
+          echo "Running vec smoke..."
+          node apps/desktop/scripts/vec-smoke.mjs --base http://localhost:3100 --timeout-ms 480000
 
       - name: Upload daemon logs on failure (macOS)
         if: failure() && matrix.platform == 'mac'

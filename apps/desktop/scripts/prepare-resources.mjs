@@ -9,7 +9,7 @@
  */
 
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { join, resolve, dirname } from 'node:path';
@@ -44,6 +44,43 @@ function findPackageDir(pkgName) {
   return null;
 }
 
+/**
+ * Resolve a package's OWN pnpm group dir (vec-packaging, 终审 Important).
+ *
+ * findPackageDir 用 readdir 扫整个 .pnpm——同名包出现在多个虚拟组里（嵌套在别的
+ * 包的 node_modules 下）时捡到哪个看文件系统序：实测 findPackageDir('sharp')
+ * 命中的是 transformers 组里的嵌套副本，不是 .pnpm/sharp@… 的真身；而真身组里
+ * 才有 sharp 声明的确切依赖（semver ^7.8.5 等）。自己的组以「包名@版本」开头
+ * （scoped 包 @img/colour → @img+colour@…），确定性定位。
+ */
+function findOwnGroupDir(pkgName) {
+  const pnpmDir = join(monorepoRoot, 'node_modules', '.pnpm');
+  if (!existsSync(pnpmDir)) return null;
+  // store 条目保留前导 @（'@img+colour@1.1.0'）——scoped 包前缀须带 @（CI 实锤：
+  // 剥掉后 scoped 包永远 miss，靠 findPackageDir 兜底继续碰运气）
+  const prefix = `${pkgName.startsWith('@') ? '@' : ''}${pkgName.replace(/^@/, '').replace('/', '+')}@`;
+  for (const entry of readdirSync(pnpmDir)) {
+    if (!entry.startsWith(prefix)) continue;
+    const candidate = join(pnpmDir, entry, 'node_modules', pkgName);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Resolve a dep from CONSUMER's own pnpm group（真值源＝消费方组内嵌套副本——
+ * store 里同名多版本（semver 6 个、onnxruntime-common 2 个）时 readdir 碰运气
+ * ＝打包形态独有漂移，dev 的 pnpm 嵌套解析永远给消费方声明的那个）。
+ */
+function findGroupDepDir(consumerName, depName) {
+  const own = findOwnGroupDir(consumerName);
+  if (own) {
+    const candidate = join(dirname(own), depName);
+    if (existsSync(candidate)) return candidate;
+  }
+  return findPackageDir(depName);
+}
+
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -75,7 +112,9 @@ async function bundleDaemon() {
     target: 'node24',
     format: 'esm',
     outfile,
-    external: ['better-sqlite3', 'qrcode'],
+    // sharp：transformers 顶层静态 import（vec-packaging）。内联会把 @img 平台
+    // 原生包的解析基点丢进 bundle——必须 external＋resources 同层拷贝（copySharp）。
+    external: ['better-sqlite3', 'qrcode', 'sharp'],
     banner: { js: ESM_SHIM_BANNER },
     logLevel: 'info',
   });
@@ -158,7 +197,9 @@ async function bundleVaultWorker() {
     target: 'node24',
     format: 'esm',
     outfile,
-    external: ['better-sqlite3', 'qrcode'],
+    // sharp 同 daemon bundle：本 worker 现在够不到 transformers，external 只是
+    // 防御（哪天 worker 引了向量路，别在打包形态再炸一次）。
+    external: ['better-sqlite3', 'qrcode', 'sharp'],
     banner: { js: ESM_SHIM_BANNER },
     logLevel: 'info',
   });
@@ -247,6 +288,171 @@ function copyNativeDependencies() {
     }
     const dest = join(destNodeModules, pkg);
     cpSync(src, dest, { recursive: true, dereference: true });
+    console.log(`  Copied ${pkg}`);
+  }
+}
+
+/**
+ * Copy the onnxruntime-node native runtime for THIS platform only (vec-packaging).
+ *
+ * daemon.mjs（esbuild 单文件）里 transformers.node 入口的
+ * requireFromHere("onnxruntime-node") 是顶层裸 require、无 try/catch——打包形态缺包
+ * 则整个 transformers import 直接死（无 wasm 回退），向量路静默降级纯字面。
+ * daemon.mjs 的 createRequire(import.meta.url) 从 resources/daemon/ 向上查找
+ * node_modules，所以包放 resources/daemon/node_modules/（与 better-sqlite3 同款布局，
+ * electron-builder 的 extraResources 全量带走、asar 之外可 dlopen）。
+ *
+ * 体积纪律（≤80MB 安装包增量闸）：
+ *   - 只拷 process.platform/process.arch 子目录——全平台 bin 共 293MB 不进包；
+ *   - darwin 白名单只拷 binding＋soname dylib：onnxruntime_binding.node 经
+ *     @rpath/libonnxruntime.1.dylib 链接（otool 实测），与 libonnxruntime.1.30.0.dylib
+ *     字节相同（md5 一致）——拷两个＝白送 44.6MB；
+ *   - win32 白名单只拷 binding＋onnxruntime.dll：PE 静态导入表（objdump -p 实测）只有
+ *     OS/CRT 依赖，DirectML.dll/dxcompiler.dll/dxil.dll 均为 DML EP 运行时动态加载——
+ *     我们只走 CPU EP，三件套白送 ~38MB，剪；
+ *   - linux 无发版目标，整目录拷（不设白名单，反正没人打 linux 包）。
+ *
+ * 守卫：apps/desktop/test/vec-native-binaries.test.js（拷什么、查什么不许分叉）。
+ * 与 copyVecRuntimeAssets 同约定：找不到包时 warn 不打断，守卫测试兜底门禁。
+ */
+function copyOnnxRuntimeNative() {
+  console.log('Copying onnxruntime-node native runtime (vec-packaging)...');
+  const src = findOwnGroupDir('onnxruntime-node') ?? findPackageDir('onnxruntime-node');
+  if (!src) {
+    console.warn('  WARNING: onnxruntime-node not found, vector search will be dead in packaged app');
+    return;
+  }
+  const dest = join(resourcesDir, 'daemon', 'node_modules', 'onnxruntime-node');
+  mkdirSync(dest, { recursive: true });
+
+  cpSync(join(src, 'package.json'), join(dest, 'package.json'));
+  // dist 纯 JS（约 52K）：require() 经 main: dist/index.js 解析到 binding.js
+  for (const f of readdirSync(join(src, 'dist'))) {
+    if (f.endsWith('.map')) continue;
+    cpSync(join(src, 'dist', f), join(dest, 'dist', f), { dereference: true });
+  }
+
+  const platDir = join(src, 'bin', 'napi-v6', process.platform, process.arch);
+  if (!existsSync(platDir)) {
+    console.warn(`  WARNING: ${platDir} not found, vector search will be dead in packaged app`);
+    return;
+  }
+  const destPlatDir = join(dest, 'bin', 'napi-v6', process.platform, process.arch);
+  mkdirSync(destPlatDir, { recursive: true });
+  const PLATFORM_WHITELIST = {
+    darwin: new Set(['onnxruntime_binding.node', 'libonnxruntime.1.dylib']),
+    win32: new Set(['onnxruntime_binding.node', 'onnxruntime.dll']),
+  };
+  const whitelist = PLATFORM_WHITELIST[process.platform];
+  let copied = 0;
+  for (const f of readdirSync(platDir)) {
+    if (whitelist && !whitelist.has(f)) {
+      console.log(`  Skipped ${f} (not needed by the CPU-only path; see whitelist rationale above)`);
+      continue;
+    }
+    cpSync(join(platDir, f), join(destPlatDir, f), { dereference: true });
+    copied += statSync(join(destPlatDir, f)).size;
+  }
+
+  // ort-node 的 dist/binding.js 运行时裸 require('onnxruntime-common')——必须同层就位。
+  // 版本取 ort-node 自己组内的嵌套副本（store 里另有 1.31.0-dev，readdir 碰运气不行）
+  const commonSrc = findGroupDepDir('onnxruntime-node', 'onnxruntime-common');
+  if (commonSrc) {
+    const commonDest = join(resourcesDir, 'daemon', 'node_modules', 'onnxruntime-common');
+    mkdirSync(commonDest, { recursive: true });
+    for (const entry of readdirSync(commonSrc)) {
+      if (entry === 'node_modules') continue;
+      cpSync(join(commonSrc, entry), join(commonDest, entry), {
+        recursive: true,
+        dereference: true,
+        filter: (s) => !s.endsWith('.map'),
+      });
+    }
+  } else {
+    console.warn('  WARNING: onnxruntime-common not found, ort-node binding will fail to load in packaged app');
+  }
+
+  console.log(
+    `  Copied onnxruntime-node native (${(copied / 1024 / 1024).toFixed(1)}MB binaries for ${process.platform}/${process.arch})`
+  );
+}
+
+/**
+ * Copy sharp + its @img platform-native packages (vec-packaging).
+ *
+ * @huggingface/transformers 顶层静态 import sharp（图像预处理；文本嵌入不用它，
+ * 但 import 失败＝整个 transformers 模块 init 死＝向量路静默降级纯字面——切片④
+ * 打包冒烟实锤：dev 形态好、打包形态永远 pending，唯一症状一行错误都没有）。
+ *
+ * sharp 本体是 JS（esbuild 已设 external，运行时从 resources/daemon/node_modules
+ * 解析），但它在运行时按平台加载 @img/sharp-<platform>-<arch>（binding）与
+ * @img/sharp-libvips-<platform>-<arch>（libvips 动态库）——这两个必须按本平台
+ * 拷到同层。体积记账：darwin ~18.3MB / win 类似（ Tripwire 130MiB 抓总量）。
+ */
+function copySharp() {
+  console.log('Copying sharp (transformers image backend, vec-packaging)...');
+  const destNodeModules = join(resourcesDir, 'daemon', 'node_modules');
+  mkdirSync(destNodeModules, { recursive: true });
+
+  const sharpSrc = findOwnGroupDir('sharp') ?? findPackageDir('sharp');
+  if (!sharpSrc) {
+    console.warn('  WARNING: sharp not found, transformers will fail to load in packaged app');
+    return;
+  }
+  const sharpDest = join(destNodeModules, 'sharp');
+  mkdirSync(sharpDest, { recursive: true });
+  for (const entry of readdirSync(sharpSrc)) {
+    if (entry === 'node_modules' || entry === 'src' || entry === 'install') continue;
+    cpSync(join(sharpSrc, entry), join(sharpDest, entry), {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
+  }
+  console.log('  Copied sharp (JS)');
+
+  // sharp 的 JS 运行时依赖（bundle 里 import sharp 是静态顶层——daemon 启动即解析，
+  // 缺一个依赖整个 daemon 起不来）。@img/colour 由 sharp/lib 间接 require。
+  // 版本取 sharp 自己组内的嵌套副本（semver 在 store 里有 6 个版本，readdir 碰运气
+  // =终审 Important 的打包形态独有漂移）
+  for (const pkg of ['detect-libc', 'semver', '@img/colour']) {
+    const src = findGroupDepDir('sharp', pkg);
+    if (!src) {
+      console.warn(`  WARNING: ${pkg} not found, sharp load will fail in packaged app`);
+      continue;
+    }
+    const dest = join(destNodeModules, ...pkg.split('/'));
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest, {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
+    console.log(`  Copied ${pkg}`);
+  };
+
+  // @img 平台包：按 sharp 自己 optionalDependencies 的声明集拷（CI 实锤 46835532816：
+  // win32 没有独立 libvips 包——libvips DLL 打在 @img/sharp-win32-x64 内；darwin/linux
+  // 才有 @img/sharp-libvips-*。硬编码平台清单会跟着 sharp 的打包方式漂移）。
+  // 解析走 findGroupDepDir（真身组），不走 readdir 碰运气。
+  const declared = JSON.parse(readFileSync(join(sharpSrc, 'package.json'), 'utf-8')).optionalDependencies ?? {};
+  const platPkgs = Object.keys(declared).filter((n) => n.endsWith(`-${process.platform}-${process.arch}`));
+  if (platPkgs.length === 0) {
+    console.warn(`  WARNING: sharp declares no native package for ${process.platform}/${process.arch}`);
+  }
+  for (const pkg of platPkgs) {
+    const src = findGroupDepDir('sharp', pkg);
+    if (!src) {
+      console.warn(`  WARNING: ${pkg} not found, sharp may fail to load in packaged app on ${process.platform}/${process.arch}`);
+      continue;
+    }
+    const dest = join(destNodeModules, ...pkg.split('/'));
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest, {
+      recursive: true,
+      dereference: true,
+      filter: (s) => !s.endsWith('.map'),
+    });
     console.log(`  Copied ${pkg}`);
   }
 }
@@ -450,6 +656,8 @@ copyVecRuntimeAssets();
 await bundleVaultWorker();
 await bundleMonitoring();
 copyNativeDependencies();
+copyOnnxRuntimeNative();
+copySharp();
 copyTrashBinaries();
 downloadElectronPrebuilds();
 copyWebBuild();
