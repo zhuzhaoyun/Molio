@@ -918,3 +918,99 @@ test('其他容器：超额簇折容器带子域、碎屑指示消失、点子�
   await expect(page.locator('[data-testid="graph-search-option"]')).toHaveCount(1);
   await page.locator('[data-testid="graph-search-option"]').click();
 });
+
+/** 6×K5 fixture（da..df，目录内全互链）→ cap=4 下 4 真簇 + 1 容器（children [5,5]）。 */
+function makeSixK5Vault(dir: string): void {
+  for (const folder of ['da', 'db', 'dc', 'dd', 'de', 'df']) {
+    mkdirSync(path.join(dir, folder), { recursive: true });
+    for (let i = 0; i < 5; i++) {
+      const links = Array.from({ length: 5 }, (_, j) => (j === i ? null : `[[${folder}/n${j}]]`)).filter(Boolean);
+      writeFileSync(path.join(dir, folder, `n${i}.md`), `# n${i}\n\n${links.map((l) => `- ${l}`).join('\n')}\n`);
+    }
+  }
+}
+
+/** 等「6×K5 + cap=4」容器场景就位：唯一带 children 的一级簇，children [5,5]。 */
+async function waitForOtherContainer(page: Page): Promise<{
+  id: string;
+  children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
+}> {
+  await expect
+    .poll(
+      async () => {
+        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
+        return v.length === 1 && v[0]!.children.length === 2 ? v[0] : null;
+      },
+      { timeout: 10000 },
+    )
+    .toBeTruthy();
+  return (await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []))[0]!;
+}
+
+/** 点某 blob（一级簇）本体：sim 坐标 → 屏幕坐标后真实 mouse click。
+ *  子域 hitArea（= max(r, 6)，小 fixture 的 6 地板会盖掉大半团）且圆心恒是最大
+ *  子域落位——按 16 角 × 半径步进采样，找「所有子域 hitArea 外、blob 拾取带
+ *  （1.5R）内」的点击点；找不到说明子域铺满拾取带，测试失败。 */
+async function clickBlobRim(page: Page, parentId: string): Promise<void> {
+  const click = await page.evaluate((pid) => {
+    const eng = window.__graphEngine;
+    const snap = eng?.getSnapshot();
+    const node = snap?.nodes.find((n) => n.key === pid);
+    if (!node) return null;
+    const entry = eng?.getTrunkChildrenInfo().find((e) => e.id === pid);
+    const parentR = 4 + Math.sqrt(entry?.size ?? 0); // trunkBlobRadius，nodeScale=1
+    const children = entry?.children ?? [];
+    const clear = (x: number, y: number): boolean =>
+      children.every((c) => Math.hypot(x - c.x, y - c.y) > Math.max(c.r, 6) + 0.3);
+    for (let a = 0; a < 16; a++) {
+      const th = (a / 16) * 2 * Math.PI;
+      for (let dist = parentR * 1.02; dist <= parentR * 1.4; dist += 0.5) {
+        const x = Math.cos(th) * dist;
+        const y = Math.sin(th) * dist;
+        if (!clear(x, y)) continue;
+        const rect = eng!.canvas.getBoundingClientRect();
+        const t = eng!.getViewport();
+        return {
+          sx: rect.left + (node.x + x + rect.width / 2) * t.k + t.tx,
+          sy: rect.top + (node.y + y + rect.height / 2) * t.k + t.ty,
+        };
+      }
+    }
+    return null;
+  }, parentId);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+}
+
+test('容器点击 = 缩放聚焦不摊成员（验收反馈：点「其他·196」砸出 196 个单节点根治）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-focus-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-focus', dir);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  await waitForTrunkNodes(page);
+  const container = await waitForOtherContainer(page);
+
+  const before = await page.evaluate(() => ({
+    expanded: window.__graphEngine?.getTrunkExpandedClusters() ?? [],
+    selected: window.__graphEngine?.getSelectedKey() ?? null,
+  }));
+  expect(before.expanded).toEqual([]);
+
+  // 点容器本体（躲开子域 hitArea 的环带）——旧语义（#443 拍板保留的「一级点击 =
+  // 整簇展开」）会把容器全部成员摊成单节点、子域层撤场；新语义 = 缩放聚焦
+  // （相机对准 + 选中反馈），成员级下钻交给容器内的子域块（点谁摊谁）
+  await clickBlobRim(page, container.id);
+
+  // 单击有延迟派发窗口（双击取消窗），给足时间后：不摊成员
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? [])).toEqual([]);
+  // 聚焦反馈：容器被选中（focusTrunkCluster 的 selectNode；旧路径不选中 → RED 判据）
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null), { timeout: 5000 })
+    .toBe(container.id);
+  // 子域层仍在场（未被展开撤场）
+  const after = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
+  expect(after.length).toBe(1);
+});

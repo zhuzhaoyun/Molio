@@ -21,6 +21,7 @@ import {
   resolveTrunkView,
   trunkExportMeta,
   flattenSearchableClusters,
+  findClusterDeep,
   topIdOf,
   planChildCorrections,
   type TrunkScene,
@@ -333,6 +334,16 @@ export function GraphPage({
     const scene = trunkSceneRef.current;
     const graph = graphDataRef.current;
     if (!engine || !scene || !graph || !trunkViewRef.current.active) return;
+
+    // 验收反馈拍板（2026-12-03）：带子域的团（递归大簇/「其他」容器）点击/搜索选中 =
+    // 缩放聚焦，不整簇摊成员——对它们整簇摊开是把上百成员砸脸（点「其他·196」摊出
+    // 196 个单节点）；「点容器看到小团」由聚焦兑现，成员级下钻走子域块（点谁摊谁）。
+    // 无子域的簇与子域块照旧走整簇展开（下方原路径）。
+    const target = findClusterDeep(scene.clusters, clusterId);
+    if (target?.children?.length) {
+      engine.focusTrunkCluster(clusterId);
+      return;
+    }
 
     // 已在展开态：只定位（终审 #1：重复搜索/点击已展开簇不得走展开路径——那会拿不到 blob、
     // 以原点为锚 mini-sim 覆写位置缓存，收起再展开时整簇跳到原点）

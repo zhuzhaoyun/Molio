@@ -663,14 +663,16 @@ export class PixiGraphEngine {
     entry.root.destroy({ children: true });
   }
 
-  /** E2E/调试钩子：嵌套子域现状（父簇 id → 子域列表 + 当前落位）；无子域 → 空数组 */
+  /** E2E/调试钩子：嵌套子域现状（父簇 id/size → 子域列表 + 当前落位）；无子域 → 空数组 */
   getTrunkChildrenInfo(): Array<{
     id: string;
+    size: number;
     children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
   }> {
     if (!this.trunkSceneRef) return [];
     const out: Array<{
       id: string;
+      size: number;
       children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
     }> = [];
     for (const c of this.trunkSceneRef.clusters) {
@@ -678,6 +680,7 @@ export class PixiGraphEngine {
       const placements = this.trunkChildren.get(c.id)?.placements;
       out.push({
         id: c.id,
+        size: c.size,
         children: c.children.map((ch) => {
           const p = placements?.get(ch.id);
           return { id: ch.id, label: ch.label, size: ch.size, x: p?.x ?? 0, y: p?.y ?? 0, r: p?.r ?? 0 };
@@ -1361,6 +1364,26 @@ export class PixiGraphEngine {
     const targetK = clamp(opts?.targetK ?? 1.5, K_MIN, K_MAX);
     const tx = this.width / 2 - (node.x + this.width / 2) * targetK;
     const ty = this.height / 2 - (node.y + this.height / 2) * targetK;
+    this.animateToViewport(tx, ty, targetK, opts?.durationMs ?? 600);
+    return true;
+  }
+
+  /**
+   * 缩放聚焦一个簇团（验收反馈拍板 2026-12-03）：带子域的团（递归大簇/「其他」容器）
+   * 点击不再整簇摊成员，改为相机对准该团 + 选中反馈——「点容器看到小团」直觉兑现，
+   * 成员级下钻交给容器内的子域块（点谁摊谁）。目标 k 由团半径推（团占视口短边
+   * ~70%），钳 K_MAX；相机动画复用 focusNode 同一条 animateToViewport 链。
+   */
+  focusTrunkCluster(clusterId: string, opts?: { durationMs?: number }): boolean {
+    if (this.destroyed || !this.trunkMode) return false;
+    // blob 身份恒为一级 id（嵌套 id 场景里子域无 children，本方法不会被调）
+    const blob = this.nodeById.get(topIdOf(clusterId));
+    if (!blob || !blob.trunkCluster || blob.x == null || blob.y == null) return false;
+    this.selectNode(blob.id);
+    const r = trunkBlobRadius(blob.trunkCluster.size) * this.nodeScale;
+    const targetK = clamp((Math.min(this.width, this.height) * 0.35) / r, K_MIN, K_MAX);
+    const tx = this.width / 2 - (blob.x + this.width / 2) * targetK;
+    const ty = this.height / 2 - (blob.y + this.height / 2) * targetK;
     this.animateToViewport(tx, ty, targetK, opts?.durationMs ?? 600);
     return true;
   }
