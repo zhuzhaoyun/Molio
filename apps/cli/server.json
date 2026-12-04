@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://molio.cn/",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@molio/cli",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "registryBaseUrl": "https://registry.npmjs.org",
       "runtimeHint": "npx",
       "transport": {

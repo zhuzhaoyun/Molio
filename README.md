@@ -238,31 +238,34 @@ pnpm build        # Build all packages
 pnpm test:e2e     # E2E tests (requires pnpm dev running)
 ```
 
-### 🔌 MCP server & Pi package
+### ⚡ Use Molio inside Codex, Claude Code, DSH & MCP Clients
 
-Molio's knowledge base is also available as a read-only MCP server, so Claude Code, Cursor, Pi, and any MCP-compatible agent can search and read your local vaults mid-conversation:
+Already live in Codex, Claude Code, DeepSeek Harness (DSH), or Cursor? Connect your local Molio knowledge bases in **one command**:
+
+#### 1. CLI + Agent Skill (Codex / Claude Code — read, cross-vault search & safe write-back)
 
 ```bash
-npx -y @molio/cli mcp                            # stdio MCP server, 7 read-only tools
-claude mcp add molio -- npx -y @molio/cli mcp    # register it in Claude Code
-pi install npm:@molio/cli                        # Pi: auto-registers the server + a `molio-kb` skill
+npx -y @molio/cli setup codex      # one-line setup for Codex (installs the molio-kb skill)
+npx -y @molio/cli setup all        # install for Codex + Claude Code + ~/.agents/skills
 ```
 
-Any other MCP client:
+Or simply tell Codex: *"Run `npx -y @molio/cli setup codex` to connect my Molio knowledge base."*
 
-```json
-{
-  "mcpServers": {
-    "molio": { "command": "npx", "args": ["-y", "@molio/cli", "mcp"] }
-  }
-}
+- **Cross-vault search**: `molio kb search "query" --all` searches across every local vault at once.
+- **Safe write-back**: `molio kb write` / `append` / `import` updates the full-text index immediately, blocks accidental overwrites by default, and refuses silent fallback to the active UI vault when multiple vaults exist.
+- **MCP server & Pi package** (read-only 7 tools, published to the official MCP Registry as `io.github.zhuzhaoyun/molio`):
+
+```bash
+npx -y @molio/cli mcp                            # stdio MCP server (7 read-only tools)
+claude mcp add molio -- npx -y @molio/cli mcp    # register in Claude Code
+pi install npm:@molio/cli                        # Pi: auto-registers server + `molio-kb` skill
 ```
 
-Tools: `molio_status`, `kb_vaults`, `kb_tree`, `kb_read`, `kb_search`, `kb_ask_start`, `kb_ask_poll` — strictly read-only, published to the official MCP Registry as `io.github.zhuzhaoyun/molio`. Requires a running Molio service (desktop app or Docker). Details: [`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
+Details: [`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
 
-### 🧩 DeepSeek Harness (dsh) plugin
+#### 2. DeepSeek Harness (DSH) Plugin (native sidebar + Obsidian preview)
 
-**The Obsidian & local knowledge base plugin for DSH.** Open any local Obsidian vault or Markdown folder right inside the official DSH app — no Obsidian bridge plugin needed. The sidebar gets three native views (Knowledge · Graph · Resources) that keep their state as you switch. Click "Ask" on a note to attach it to a chat, follow `[[wikilinks]]` in answers into a collapsible Obsidian property preview, and jump back to the source note in one click. Agents get 5 read-only tools; saving back to the vault goes through a draft you confirm. The plugin starts its bundled local service on demand.
+One-command install into the official DSH app (adds native **Knowledge · Graph · Resources** sidebar views, `[[wikilink]]` preview, 5 read-only agent tools, and draft-confirmed save-to-vault — bundles and auto-starts its own local service on demand):
 
 ```sh
 dsh plugin add dsh-plugin-molio

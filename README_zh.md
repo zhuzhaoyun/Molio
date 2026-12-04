@@ -238,31 +238,34 @@ pnpm build        # 构建所有子包
 pnpm test:e2e     # E2E 测试 (需先启动 pnpm dev)
 ```
 
-### 🔌 MCP server & Pi 插件
+### ⚡ 一键接入 Codex、Claude Code、DSH 与其他 Agent
 
-Molio 知识库同时是一个只读 MCP server，Claude Code、Cursor、Pi 以及任何兼容 MCP 的 agent 都能在对话中搜索、读取你本机的知识库：
+如果你平时在 Codex、Claude Code、DeepSeek Harness (DSH) 或 Cursor 里工作，**一行命令**即可把 Molio 本地知识库接进去：
+
+#### 1. `@molio/cli` 一键安装（Codex / Claude Code — 跨库检索 + 安全入库）
 
 ```bash
-npx -y @molio/cli mcp                            # stdio MCP server，7 个只读工具
+npx -y @molio/cli setup codex      # 一行装好 Codex 的 molio-kb 技能
+npx -y @molio/cli setup all        # 同时安装给 Codex + Claude Code + ~/.agents/skills
+```
+
+或者直接把这句话发给 Codex：*「帮我运行 `npx -y @molio/cli setup codex` 接入 Molio 知识库」*。
+
+- **跨库按需检索**：`molio kb search "关键词" --all` 一次搜遍所有本地知识库，命中带所属库名。
+- **防误写安全入库**：`molio kb write` / `append` / `import` 经 daemon 写入即时更新索引；默认防覆盖，多库场景严禁静默写进当前 UI 打开的库（支持 `--vault`、`MOLIO_VAULT` 或项目 `.molio.json` 绑定）。
+- **MCP server & Pi 插件**（7 个只读工具，已发布到官方 MCP Registry `io.github.zhuzhaoyun/molio`）：
+
+```bash
+npx -y @molio/cli mcp                            # stdio MCP server（7 个只读工具）
 claude mcp add molio -- npx -y @molio/cli mcp    # 注册到 Claude Code
-pi install npm:@molio/cli                        # Pi：自动注册 server + 附带 `molio-kb` 技能
+pi install npm:@molio/cli                        # Pi：自动注册 server + 附带 molio-kb 技能
 ```
 
-其他 MCP 客户端：
+详见：[`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
 
-```json
-{
-  "mcpServers": {
-    "molio": { "command": "npx", "args": ["-y", "@molio/cli", "mcp"] }
-  }
-}
-```
+#### 2. DeepSeek Harness (DSH) 插件一键安装（原生侧栏 + Obsidian 预览）
 
-工具：`molio_status`、`kb_vaults`、`kb_tree`、`kb_read`、`kb_search`、`kb_ask_start`、`kb_ask_poll`——全部只读，已发布到官方 MCP Registry（`io.github.zhuzhaoyun/molio`）。需 Molio 服务（桌面端或 Docker）处于运行状态。详见 [`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
-
-### 🧩 DeepSeek Harness (dsh) 插件
-
-**DSH 的 Obsidian 与本地知识库插件。** 在官方 DSH 里直接打开本地 Obsidian Vault 或任意 Markdown 文件夹，不用装 Obsidian 桥接插件。左侧栏原生多出「知识 · 图谱 · 资源」三个视图，来回切换不丢进度。笔记页点「问答」即把当前笔记挂入对话，回答里的 `[[双链]]` 点开就是可折叠属性的 Obsidian 预览，一键回到原笔记。Agent 获得 5 个只读工具，写回知识库需经你确认草稿。插件按需启动内置的本地知识库服务。
+在官方 DSH 中直接打开本地 Obsidian Vault 或任意 Markdown 文件夹：左侧栏原生多出「知识 · 图谱 · 资源」三视图，支持 `[[双链]]` 预览、5 个只读 Agent 工具与草稿确认入库；插件内置本地服务按需自启：
 
 ```sh
 dsh plugin add dsh-plugin-molio

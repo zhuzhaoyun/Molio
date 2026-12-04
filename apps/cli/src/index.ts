@@ -11,6 +11,7 @@ import { CliError, daemonErrorMessage, isDaemonError } from './errors.js';
 import { EXIT_OK, EXIT_USAGE } from './exit-codes.js';
 import { errLine, out } from './output.js';
 import { kbCmd } from './commands/kb.js';
+import { setupCmd } from './commands/setup.js';
 import { statusCmd } from './commands/status.js';
 import type { CmdContext } from './commands/types.js';
 import { CLI_VERSION } from './version.js';
@@ -20,6 +21,7 @@ export { CLI_VERSION };
 const USAGE = `molio — Molio 知识库 CLI（daemon 本地 HTTP 薄客户端）
 
 用法:
+  molio setup [codex|claude|agents|all]  一键安装 molio-kb 技能到 Codex / Claude Code 等
   molio status [--json]        daemon 健康 + 当前知识库
   molio kb <子命令>            知识库操作（molio kb help 查看子命令）
   molio mcp                    启动 stdio MCP server（供 WorkBuddy 等外部 agent 连接）
@@ -56,6 +58,9 @@ async function main(argv: string[]): Promise<number> {
     case 'status': {
       const ctx = parseStatusArgs(args, client);
       return statusCmd(ctx);
+    }
+    case 'setup': {
+      return setupCmd({ client, json: false }, args);
     }
     case 'kb': {
       // --json 由各子命令自行解析（kb vaults --json / kb tree --json ...）

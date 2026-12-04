@@ -6,16 +6,35 @@ Molio 知识库能力 CLI + MCP server。把 [Molio](https://github.com/zhuzhaoy
 
 CLI 支持只读查询、AI 问答与受控写入/入库（多库防误写保护）；`molio mcp` 保持只读 7 tools 以兼容连接器最小权限审核。
 
-## 安装与运行
+## 一句话安装（推荐）
+
+在 Codex / Claude Code 中直接接入 Molio 知识库（支持跨库检索 + 防误写入库）：
 
 ```bash
-npx -y @molio/cli status        # 免安装即用（需 Node.js >= 20）
-npm install -g @molio/cli       # 或全局安装后使用 molio 命令
+# 终端一行安装（自动把 molio-kb 技能装进 ~/.codex/skills/）
+npx -y @molio/cli setup codex
+
+# 同时安装给 Codex + Claude Code + 通用 Agents（~/.agents/skills/）
+npx -y @molio/cli setup all
+
+# 或安装到当前代码仓库（团队共享）
+npx -y @molio/cli setup --project
+```
+
+也可以直接把这句话发给 Codex 让它自己装：
+
+> 帮我运行 `npx -y @molio/cli setup codex` 接入 Molio 知识库。
+
+如需全局安装 `molio` 命令（比每次 `npx` 更快）：
+
+```bash
+npm install -g @molio/cli
 ```
 
 ## CLI 命令
 
 ```
+molio setup [codex|claude|agents|all] [--project] [--json]  # 一键安装 molio-kb 技能
 molio status                                # daemon 健康 + 当前知识库
 molio kb vaults [--json]                    # 知识库列表与画像（含描述、一级目录）
 molio kb tree [--vault <id|name>] [--json]  # 文件树
