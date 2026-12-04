@@ -57,6 +57,7 @@ import {
   blendChildPlacements,
   findClusterDeep,
   topIdOf,
+  segmentRingAngles,
   type TrunkScene,
   type ChildPlacement,
   type TrunkCluster,
@@ -106,6 +107,9 @@ export interface EngineCallbacks {
   onTrunkClusterClick?: (clusterId: string) => void;
   /** trunk 展开：点「收起」chip（H2）——宿主调 collapseTrunkCluster */
   onTrunkCollapseClick?: (clusterId: string) => void;
+  /** trunk blob hover（仅簇团节点触发）：屏幕坐标为 canvas 内 CSS px，r 为世界半径。
+   *  null = 离开（立即回调，不等 150ms hover 迟滞）。 */
+  onClusterHover?: (payload: { clusterId: string; sx: number; sy: number; r: number } | null) => void;
 }
 
 export interface EngineOptions {
@@ -245,6 +249,15 @@ const NO_NEIGHBOURS: ReadonlySet<string> = new Set();
 /** 簇团单击派发延迟（ms）：给双击留出取消窗——双击簇团 no-op（T2 deferred minor）。
  *  成员/hub 单击零延迟（打开文件铁律不等待）。 */
 const TRUNK_CLUSTER_CLICK_DEFER_MS = 250;
+// ── 进入式导航（T2）：zoom-through 场景过渡 + 场景 stagger（钉死值，见 task-2-brief）──
+/** 场景过渡单程时长（ms）：进入/退出各一段相机动画 */
+const TRANSITION_MS = 430;
+/** 过渡目标缩放的取景占比：锚圆直径占视口短边比例 */
+const TRANSITION_K_FILL = 0.75;
+/** 场景 stagger 单节点延迟封顶（ms）：巨场景不线性拉长入场 */
+const TRANSITION_STAGGER_CAP_DELAY = 400;
+/** 场景 stagger 参与 tween 的节点数上限：超出保持 alpha 1（巨簇护栏） */
+const TRANSITION_STAGGER_MAX_NODES = 200;
 
 export class PixiGraphEngine {
   private container: HTMLElement;
@@ -303,6 +316,8 @@ export class PixiGraphEngine {
     toK: number;
     startTime: number;
     durationMs: number;
+    /** 动画自然跑完时的回调（zoom-through 场景过渡的两段接力；用户手势清 anim 时不调） */
+    onDone?: () => void;
   } | null = null;
 
   /** 下一次 setData 是否让同名节点继承当前坐标（一次性开关，读取后立刻复位）。
@@ -335,6 +350,11 @@ export class PixiGraphEngine {
   // ── trunk 模式（T2）──
   /** 当前处于 trunk 场景（setTrunkData 置位 / setData 复位）：渲染分支 + 力参/标签/回调路由 */
   private trunkMode = false;
+
+  // ── 进入式导航（T2）：zoom-through 场景过渡状态 ──
+  /** 场景过渡进行中（两段相机动画的接力期）：期间 playSceneTransition 再次调用被忽略（不排队）；
+   *  用户 zoom 手势立即清零（不让过渡卡死导航）。 */
+  private transitionActive = false;
 
   // ── trunk 展开/收起（H2，设计 §4.1）──
   /** 当前 trunk 场景（collapse 重建聚合边 / chip 文案用；setTrunkData 存、setData 清） */
@@ -505,7 +525,12 @@ export class PixiGraphEngine {
     }
   }
 
-  setData(nodes: EngineNode[], edges: EngineEdge[], seed?: Map<string, { x: number; y: number }>): void {
+  setData(
+    nodes: EngineNode[],
+    edges: EngineEdge[],
+    seed?: Map<string, { x: number; y: number }>,
+    opts?: { staggerMs?: number; fitNow?: boolean },
+  ): void {
     if (this.destroyed) return;
     this.trunkMode = false;
     this.pendingSeed = seed ?? null;
@@ -515,7 +540,12 @@ export class PixiGraphEngine {
       nodes,
       edges.map((e) => ({ ...e })),
       null,
+      false,
+      opts?.fitNow ?? false,
     );
+    // 场景 stagger（进入式导航 T2）：成员层进入时逐节点淡入；motionMode 降质 = 直接落位
+    const staggerMs = opts?.staggerMs ?? 0;
+    if (staggerMs > 0 && !this.motionMode) this.applySceneStagger(staggerMs);
   }
 
   /**
@@ -524,7 +554,7 @@ export class PixiGraphEngine {
    * trunkWeight（宽 1+log2）。固定力参 TRUNK_FORCE + 同步 settle + 立即 fit——
    * 几十个对象毫秒级到位，不跑「先落位、收敛后再取景」的三段式。
    */
-  setTrunkData(scene: TrunkScene, opts?: { preserveViewport?: boolean }): void {
+  setTrunkData(scene: TrunkScene, opts?: { preserveViewport?: boolean; staggerMs?: number }): void {
     if (this.destroyed) return;
     this.trunkMode = true;
     this.pendingSeed = null;
@@ -554,6 +584,9 @@ export class PixiGraphEngine {
     const edges: EngineEdge[] = scene.links.map((l) => ({ source: l.source, target: l.target }));
     this.buildAndRender(nodes, edges, scene, opts?.preserveViewport ?? false);
     this.rebuildTrunkChildren();
+    // 场景 stagger（进入式导航 T2）：逐节点淡入；motionMode 降质 = 直接落位
+    const staggerMs = opts?.staggerMs ?? 0;
+    if (staggerMs > 0 && !this.motionMode) this.applySceneStagger(staggerMs);
   }
 
   /**
@@ -733,6 +766,16 @@ export class PixiGraphEngine {
           return { id: ch.id, label: ch.label, size: ch.size, x: p?.x ?? 0, y: p?.y ?? 0, r: p?.r ?? 0 };
         }),
       });
+    }
+    return out;
+  }
+
+  /** E2E：当前场景簇清单（id/size/是否复合）——替代 getTrunkChildrenInfo（T3 删）。
+   *  只列当前场景顶层（L1 子簇场景的 trunkSceneRef 就是派生场景，天然即顶层）。 */
+  getTrunkClustersInfo(): Array<{ id: string; size: number; hasChildren: boolean }> {
+    const out: Array<{ id: string; size: number; hasChildren: boolean }> = [];
+    for (const c of this.trunkSceneRef?.clusters ?? []) {
+      out.push({ id: c.id, size: c.size, hasChildren: !!c.children?.length });
     }
     return out;
   }
@@ -1171,8 +1214,139 @@ export class PixiGraphEngine {
     return this.selectNode(id);
   }
 
-  /** setData/setTrunkData 共用主体：SimNode/SimLink 构建 + rebuild + 首 fit（trunk 另做同步 settle）。 */
-  private buildAndRender(nodes: EngineNode[], edges: EngineEdge[], trunk: TrunkScene | null, preserveViewport = false): void {
+  // ── 进入式导航（T2）：zoom-through 场景过渡 ──
+
+  /**
+   * 进入/退出过渡（demo §enter/back）：dir='enter' 先在被点圆（换景前场景）原地放大铺满
+   * （430ms easeOut）→ swap() 换景 → 新场景从画布中心深缩放位退回 fit（430ms）；
+   * dir='exit' 先 swap()（瞬时 fit）→ 从锚点圆（新场景坐标）深缩放位退回 fit（430ms）。
+   * 锚点解析失败 / prefers-reduced-motion / motionMode → 直接 swap()（无动画）。
+   * transitionActive 期间再次调用 → 忽略（不排队）。
+   */
+  playSceneTransition(dir: 'enter' | 'exit', swap: () => void, anchorClusterId: string): void {
+    if (this.transitionActive) return; // 过渡中：忽略（不排队、不 swap）
+    // 早退：无动画直接换景（matchMedia 不存在按 true = 减动效环境不放动画）
+    const reduceMotion =
+      typeof window.matchMedia !== 'function' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion || this.motionMode) {
+      swap();
+      return;
+    }
+    if (dir === 'enter') this.runEnterTransition(swap, anchorClusterId);
+    else this.runExitTransition(swap, anchorClusterId);
+  }
+
+  /** enter：被点圆（换景前场景）原地放大铺满 → swap → 新场景从画布中心深缩放位退回 fit。 */
+  private runEnterTransition(swap: () => void, anchorClusterId: string): void {
+    // 锚点取**换景前**场景（被点的那个 blob）；缺失/无坐标 → 无动画换景
+    const anchor = this.nodeById.get(anchorClusterId);
+    if (!anchor || anchor.x == null || anchor.y == null) {
+      swap();
+      return;
+    }
+    this.transitionActive = true;
+    const kEnd = this.transitionKEnd(anchor.radius);
+    const { tx, ty } = this.centerTransformOn(anchor.x, anchor.y, kEnd);
+    // 进入过渡的 kEnd 远超 K_MAX：clampK=false（瞬时相机位；用户手势仍受 d3-zoom scaleExtent 约束）
+    this.animateToViewport(tx, ty, kEnd, TRANSITION_MS, { clampK: false });
+    if (this.viewportAnim) {
+      this.viewportAnim.onDone = () => {
+        swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
+        const fit = this.getViewport();
+        const deep = this.centerTransformOn(0, 0, kEnd);
+        this.setTransform(deep.tx, deep.ty, kEnd);
+        this.animateToViewport(fit.tx, fit.ty, fit.k, TRANSITION_MS);
+        if (this.viewportAnim) {
+          this.viewportAnim.onDone = () => {
+            this.transitionActive = false;
+          };
+        }
+      };
+    }
+  }
+
+  /** exit：先 swap（瞬时 fit）→ 从锚点圆（新场景坐标）深缩放位退回 fit。 */
+  private runExitTransition(swap: () => void, anchorClusterId: string): void {
+    this.transitionActive = true;
+    swap();
+    const fit = this.getViewport();
+    // 锚点在**新场景**里解析（blob 身份恒为一级 id）；缺失 → 已换景，清标志收尾
+    const anchor = this.nodeById.get(topIdOf(anchorClusterId));
+    if (!anchor || anchor.x == null || anchor.y == null) {
+      this.transitionActive = false;
+      return;
+    }
+    const kEnd = this.transitionKEnd(anchor.radius);
+    const { tx, ty } = this.centerTransformOn(anchor.x, anchor.y, kEnd);
+    this.setTransform(tx, ty, kEnd);
+    this.animateToViewport(fit.tx, fit.ty, fit.k, TRANSITION_MS);
+    if (this.viewportAnim) {
+      this.viewportAnim.onDone = () => {
+        this.transitionActive = false;
+      };
+    }
+  }
+
+  /** 过渡中断清理（用户 zoom 手势 / destroy）：相机动画与过渡标志一起清，不让过渡卡死导航。 */
+  private cancelTransition(): void {
+    this.transitionActive = false;
+    this.viewportAnim = null;
+  }
+
+  /** 过渡目标缩放：锚圆直径铺满视口短边 ×TRANSITION_K_FILL（r 钳下限 4 防小圆爆 k）。 */
+  private transitionKEnd(r: number): number {
+    return (Math.min(this.width, this.height) * TRANSITION_K_FILL) / (2 * Math.max(r, 4));
+  }
+
+  /** focusNode 同款居中公式：把世界点 (x, y) 摆到画布中心所需的 (tx, ty)。 */
+  private centerTransformOn(x: number, y: number, k: number): { tx: number; ty: number } {
+    return {
+      tx: this.width / 2 - (x + this.width / 2) * k,
+      ty: this.height / 2 - (y + this.height / 2) * k,
+    };
+  }
+
+  /**
+   * 场景 stagger（进入式导航 T2）：逐节点 alpha 0→1（150ms），延迟 = min(i × staggerMs,
+   * TRANSITION_STAGGER_CAP_DELAY)；i ≥ TRANSITION_STAGGER_MAX_NODES 不建 tween（保持
+   * alpha 1，巨簇护栏）。挂 'scene-stagger' key + 抬升 tweenUntil（期间帧照常上屏）。
+   */
+  private applySceneStagger(staggerMs: number): void {
+    const group = new Group();
+    let maxEnd = 0;
+    this.nodeRenderData.forEach((rd, i) => {
+      if (i >= TRANSITION_STAGGER_MAX_NODES) return; // 巨簇护栏：不建 tween、保持 alpha 1
+      rd.gfx.alpha = 0;
+      const delay = Math.min(i * staggerMs, TRANSITION_STAGGER_CAP_DELAY);
+      const holder = { t: 0 };
+      group.add(
+        new Tween(holder)
+          .to({ t: 1 }, 150)
+          .delay(delay)
+          .onUpdate(() => {
+            rd.gfx.alpha = holder.t;
+          }),
+      );
+      maxEnd = Math.max(maxEnd, delay + 150);
+    });
+    if (group.getAll().length === 0) return;
+    group.getAll().forEach((tw) => tw.start());
+    this.tweens.get('scene-stagger')?.stop();
+    this.tweens.set('scene-stagger', makeTweenNode(group));
+    this.tweenUntil = Math.max(this.tweenUntil, performance.now() + maxEnd + 100);
+  }
+
+  /** setData/setTrunkData 共用主体：SimNode/SimLink 构建 + rebuild + 首 fit（trunk 另做同步 settle）。
+   *  fitNow（进入式导航 T2）：即使首 fit 已做过也强制取景——成员层进入时 trunk 已置过
+   *  hasFitFirstLayout=true，不显式 fit 则过渡第二段算到的 fit 是旧视口。 */
+  private buildAndRender(
+    nodes: EngineNode[],
+    edges: EngineEdge[],
+    trunk: TrunkScene | null,
+    preserveViewport = false,
+    fitNow = false,
+  ): void {
     // 上一批节点（此刻 this.nodeById 还是旧的）——用来给同名节点播种坐标。
     // 读的是「用户眼前这份布局」而非某个初始快照：布局被拖过、平移过，都该被继承。
     const prevNodes = this.inheritPositions ? this.nodeById : null;
@@ -1249,7 +1423,7 @@ export class PixiGraphEngine {
       return;
     }
 
-    if (!this.hasFitFirstLayout) {
+    if (fitNow || !this.hasFitFirstLayout) {
       this.fitView();
       this.hasFitFirstLayout = true;
       if (this.refitTimer) clearTimeout(this.refitTimer);
@@ -1584,7 +1758,7 @@ export class PixiGraphEngine {
     for (const timer of this.trunkCollapseTimers) clearTimeout(timer);
     this.trunkCollapseTimers.clear();
     this.pendingReframe = null;
-    this.viewportAnim = null;
+    this.cancelTransition();
     this.tweens.forEach((t) => t.stop());
     this.tweens.clear();
     this.renderListeners.clear();
@@ -1638,11 +1812,6 @@ export class PixiGraphEngine {
   private makeNodeRenderData(n: SimNode): NodeRenderData {
     // trunk 簇团：簇色（id 哈希进调色板）+ theme 感知描边；死链节点用中性色区分
     const isCluster = !!n.trunkCluster;
-    const color = isCluster
-      ? trunkClusterColor(n.id)
-      : n.dead
-        ? this.theme.deadNode
-        : nodeColorFor(n.nodeType, n.linkCount, this.theme);
     const gfx = new Graphics({
       interactive: true,
       eventMode: 'static',
@@ -1650,12 +1819,26 @@ export class PixiGraphEngine {
       // 簇团 = 可展开（zoom-in 光标提示），成员/hub = 可打开（pointer）——H2 验收 A1：
       // 区分度不够时容易误点成员跳走文档
       cursor: isCluster ? 'zoom-in' : 'pointer',
-    })
-      .circle(0, 0, n.radius)
-      .fill({ color });
-    if (isCluster) gfx.stroke({ width: 2.5, color: this.theme.edge });
-    gfx.on('pointerover', () => this.onNodePointerOver(n.id));
-    gfx.on('pointerleave', () => this.onNodePointerLeave(n.id));
+    });
+    this.drawBlobGraphics(gfx, n);
+    gfx.on('pointerover', () => {
+      this.onNodePointerOver(n.id);
+      // trunk blob hover（进入式导航 T2）：屏幕坐标卡锚点用；非 trunk 模式（成员层全量图）不触发
+      if (isCluster && this.trunkMode && n.x != null && n.y != null) {
+        const t = this.currentTransform;
+        this.callbacks.onClusterHover?.({
+          clusterId: n.id,
+          sx: (n.x + this.width / 2) * t.k + t.x,
+          sy: (n.y + this.height / 2) * t.k + t.y,
+          r: n.radius,
+        });
+      }
+    });
+    gfx.on('pointerleave', () => {
+      this.onNodePointerLeave(n.id);
+      // 与 onHoverChange 通道互不干扰：离场立即回调 null，不等 150ms 迟滞定时器
+      if (isCluster) this.callbacks.onClusterHover?.(null);
+    });
     this.nodesLayer.addChild(gfx);
 
     const label = new Text({
@@ -1683,6 +1866,40 @@ export class PixiGraphEngine {
       alpha: 1,
       active: false,
     };
+  }
+
+  /**
+   * 节点本体的图形绘制（makeNodeRenderData 与 redrawAllNodes 收拢共用——同一份
+   * circle+fill+stroke + 复合簇分段环，两处口径永不漂移）。
+   * 分段环（进入式导航 T2，定稿 §二规则 4）：blob 且 trunkSceneRef 里该簇带 children
+   * 才画——segmentRingAngles 按 children.size 分段，带状填充（外 radius+10 / 内 radius+3，
+   * 簇色 alpha 0.85）；canvas y-down 下递增角即顺时针，end>start 正向 arc 直接消费。
+   */
+  private drawBlobGraphics(gfx: Graphics, n: SimNode): void {
+    const isCluster = !!n.trunkCluster;
+    const color = isCluster
+      ? trunkClusterColor(n.id)
+      : n.dead
+        ? this.theme.deadNode
+        : nodeColorFor(n.nodeType, n.linkCount, this.theme);
+    gfx.circle(0, 0, n.radius).fill({ color });
+    if (isCluster) gfx.stroke({ width: 2.5, color: this.theme.edge });
+    if (!isCluster) return;
+    // 环的子簇数据源是 trunkSceneRef（setTrunkData 在 buildAndRender 前已赋值，顺序即正确）
+    const cluster = findClusterDeep(this.trunkSceneRef?.clusters ?? [], n.id);
+    if (!cluster?.children?.length) return;
+    const innerR = n.radius + 3;
+    const outerR = n.radius + 10;
+    const ringColor = trunkClusterColor(n.id);
+    for (const seg of segmentRingAngles(cluster.children.map((c) => c.size))) {
+      gfx
+        .moveTo(Math.cos(seg.start) * outerR, Math.sin(seg.start) * outerR)
+        .arc(0, 0, outerR, seg.start, seg.end)
+        .lineTo(Math.cos(seg.end) * innerR, Math.sin(seg.end) * innerR)
+        .arc(0, 0, innerR, seg.end, seg.start, true)
+        .closePath()
+        .fill({ color: ringColor, alpha: 0.85 });
+    }
   }
 
   /** 边渲染数据工厂：trunk 聚合边/spoke 宽 ∝ log2(weight) + 透明度按 weight 分级
@@ -1790,16 +2007,8 @@ export class PixiGraphEngine {
 
   private redrawAllNodes(): void {
     for (const n of this.nodeRenderData) {
-      const d = n.simulationData;
       n.gfx.clear();
-      n.gfx.circle(0, 0, d.radius).fill({
-        color: d.trunkCluster
-          ? trunkClusterColor(d.id)
-          : d.dead
-            ? this.theme.deadNode
-            : nodeColorFor(d.nodeType, d.linkCount, this.theme),
-      });
-      if (d.trunkCluster) n.gfx.stroke({ width: 2.5, color: this.theme.edge });
+      this.drawBlobGraphics(n.gfx, n.simulationData);
     }
     for (const l of this.linkRenderData) {
       l.color = this.theme.edge;
@@ -2131,8 +2340,15 @@ export class PixiGraphEngine {
     this.suppressZoom = false;
   }
 
-  private animateToViewport(tx: number, ty: number, k: number, durationMs = 500): void {
-    const kClamped = clamp(k, K_MIN, K_MAX);
+  private animateToViewport(
+    tx: number,
+    ty: number,
+    k: number,
+    durationMs = 500,
+    opts?: { clampK?: boolean },
+  ): void {
+    // clampK=false：进入过渡的 kEnd 远超 K_MAX（瞬时相机位，用户手势仍受 d3-zoom scaleExtent 约束）
+    const kClamped = opts?.clampK === false ? k : clamp(k, K_MIN, K_MAX);
     if (durationMs <= 0) {
       this.setTransform(tx, ty, kClamped);
       return;
@@ -2161,8 +2377,13 @@ export class PixiGraphEngine {
     const next = zoomIdentity.translate(tx, ty).scale(k);
     this.applyTransform(next);
     if (t >= 1) {
+      // onDone 可能接力下一段相机动画（zoom-through 过渡两段式）：先清 anim 再回调，
+      // 否则接力段刚建好就被这里的置 null 杀掉；只在无人接管时同步 d3 终态
+      // （有接力段时 d3 内部停在上一段终态，待接力段跑完统一对齐——与任何在途动画一致）。
+      const done = anim.onDone;
       this.viewportAnim = null;
-      this.syncD3Transform(next);
+      done?.();
+      if (!this.viewportAnim) this.syncD3Transform(next);
     }
   }
 
@@ -2289,7 +2510,8 @@ export class PixiGraphEngine {
       .scaleExtent([K_MIN, K_MAX])
       .on('zoom', (event: { transform: ZoomTransform }) => {
         if (this.suppressZoom) return;
-        this.viewportAnim = null;
+        // 用户手势清过渡（进入式导航 T2）：不让进行中的场景过渡卡死滚轮/双指导航
+        this.cancelTransition();
         this.hasUserInteracted = true;
         this.applyTransform(event.transform);
       });
