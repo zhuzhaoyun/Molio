@@ -477,3 +477,139 @@ export function trunkExportMeta(
   if (scene.hubs.length > 0) parts.push(`${hubLabel} ${scene.hubs.length}`);
   return parts.join(' · ');
 }
+
+// ─── 进入式导航（2026-12-03-graph-enter-navigation 定稿：点圆=进入单焦点模型的纯函数层，T2/T3 消费）───
+
+/** 导航栈条目：root = 全库 trunk 总览；cluster = 正在看 clusterId 的 L1 子簇场景；
+ *  members = 正在看 clusterId 的成员层子图。cluster/members 携带进入那一刻的簇成员（刷新保态校验用）。 */
+export type TrunkNavEntry =
+  | { kind: 'root' }
+  | { kind: 'cluster'; clusterId: string; memberIds: string[] }
+  | { kind: 'members'; clusterId: string; memberIds: string[] };
+
+/**
+ * L1 子簇场景（进入复合簇后的画面）：有 children → { hubs: [], clusters: children,
+ * links: 子簇聚合边, crumbCount: 0, quality: 'ok' }；无 children → null（叶子簇走成员层）。
+ * 聚合边：graph.edges 两端各自落进不同 child 的 memberIds 才计（端点不在任何 child → 丢弃），
+ * pair 权重 = 边数（方向无关，端点按 id 字典序归一）；产出过
+ * filterTrunkLinks({ minWeight: 1, perClusterTop: 6 })，再按 (source, target) 字典序排序（确定性）。
+ */
+export function childSceneOf(cluster: TrunkCluster, graph: GraphData): TrunkScene | null {
+  const children = cluster.children;
+  if (!children || children.length === 0) return null;
+
+  const childOfMember = new Map<string, string>();
+  for (const ch of children) {
+    for (const m of ch.memberIds) childOfMember.set(m, ch.id);
+  }
+  const pairWeight = new Map<string, number>();
+  for (const e of graph.edges) {
+    const s = childOfMember.get(e.source);
+    const t = childOfMember.get(e.target);
+    if (!s || !t || s === t) continue;
+    const [a, b] = s < t ? [s, t] : [t, s];
+    const key = `${a}\u0000${b}`;
+    pairWeight.set(key, (pairWeight.get(key) ?? 0) + 1);
+  }
+  const links = filterTrunkLinks(
+    [...pairWeight.entries()].map(([key, weight]) => {
+      const i = key.indexOf('\u0000');
+      return { source: key.slice(0, i), target: key.slice(i + 1), weight };
+    }),
+    { minWeight: 1, perClusterTop: 6 },
+  ).sort(
+    (x, y) =>
+      x.source < y.source
+        ? -1
+        : x.source > y.source
+          ? 1
+          : x.target < y.target
+            ? -1
+            : x.target > y.target
+              ? 1
+              : 0,
+  );
+
+  return { hubs: [], clusters: [...children], links, crumbCount: 0, quality: 'ok' };
+}
+
+/**
+ * 成员层子图（进入叶子簇后的画面）：nodes = graph.nodes 中 key ∈ memberIds
+ * （含死链/孤立，**不过滤**——trunk 生效时筛选开关恒默认态，簇成员是合法展示对象）；
+ * edges = 两端都在场的边。memberIds 顺序无关，输出顺序 = graph 原顺序。
+ */
+export function memberSubgraphOf(
+  cluster: TrunkCluster,
+  graph: GraphData,
+): { nodes: GraphNode[]; edges: GraphData['edges'] } {
+  const members = new Set(cluster.memberIds);
+  return {
+    nodes: graph.nodes.filter((n) => members.has(n.key)),
+    edges: graph.edges.filter((e) => members.has(e.source) && members.has(e.target)),
+  };
+}
+
+/** 分段环默认段数：sizes 再多也只画前 6 段（降序取大） */
+export const SEGMENT_RING_MAX_SEGMENTS = 6;
+/** 分段环默认段缝：4°（定稿 §二规则 4） */
+export const SEGMENT_RING_GAP_RAD = Math.PI / 45;
+
+/**
+ * 分段环几何（复合簇标识，定稿 §二规则 4）：sizes 取降序前 maxSegments(默认 6) 段，
+ * 段长 ∝ size、段间 gapRad(默认 4°) 缝、起始 -π/2（12 点钟）顺时针铺满 2π。
+ * 每段尾随一条缝（含末段环绕缝），弧净占 = 2π − 段数×gap，末段 end = -π/2 + 2π − gap。
+ * sizes 空 → []。确定性：同输入两次调用逐字段相等。
+ */
+export function segmentRingAngles(
+  sizes: number[],
+  opts?: { maxSegments?: number; gapRad?: number },
+): Array<{ start: number; end: number }> {
+  const maxSegments = opts?.maxSegments ?? SEGMENT_RING_MAX_SEGMENTS;
+  const gapRad = opts?.gapRad ?? SEGMENT_RING_GAP_RAD;
+  const sorted = [...sizes].sort((a, b) => b - a).slice(0, maxSegments);
+  const n = sorted.length;
+  if (n === 0) return [];
+  const total = sorted.reduce((sum, v) => sum + v, 0);
+  if (total <= 0) return []; // 防御：全零尺寸无弧可分（正常 payload size ≥ 1）
+  const arcTotal = 2 * Math.PI - n * gapRad;
+  const out: Array<{ start: number; end: number }> = [];
+  let cursor = -Math.PI / 2;
+  for (const size of sorted) {
+    const len = (arcTotal * size) / total;
+    out.push({ start: cursor, end: cursor + len });
+    cursor += len + gapRad;
+  }
+  return out;
+}
+
+/**
+ * 刷新保态（进入式导航）：graph 刷新换新 trunkScene 后，对 stack 非 root 条目
+ * 自顶向下逐层校验——按 id 在 nextRoot 深查找（findClusterDeep），消失 → 在该层截断；
+ * memberIds 与新簇重合度（交集/旧集合大小）< minOverlap(默认 0.8) → 在该层截断。
+ * 返回校验后的栈（至少含 root；输入保证 stack[0] 是 root）。无深度上限。
+ */
+export function revalidateNavStack(
+  stack: TrunkNavEntry[],
+  nextRoot: TrunkScene,
+  minOverlap = 0.8,
+): TrunkNavEntry[] {
+  const out: TrunkNavEntry[] = [stack[0] ?? { kind: 'root' }];
+  for (let i = 1; i < stack.length; i++) {
+    const entry = stack[i]!;
+    if (entry.kind === 'root') {
+      out.push(entry); // 防御：约定栈中仅 stack[0] 为 root，异常形态透传不校验
+      continue;
+    }
+    const cluster = findClusterDeep(nextRoot.clusters, entry.clusterId);
+    if (!cluster) break;
+    const old = new Set(entry.memberIds);
+    let hit = 0;
+    for (const m of cluster.memberIds) {
+      if (old.has(m)) hit++;
+    }
+    const overlap = old.size === 0 ? 1 : hit / old.size;
+    if (overlap < minOverlap) break;
+    out.push(entry);
+  }
+  return out;
+}
