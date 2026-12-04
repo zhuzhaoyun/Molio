@@ -27,12 +27,13 @@ const USAGE = `molio — Molio 知识库 CLI（daemon 本地 HTTP 薄客户端�
   molio --version              显示版本
 
 退出码:
-  0 成功 | 1 daemon 不可达 | 2 知识库未找到或歧义 | 3 文件不存在
-  4 文件过大 | 5 用法错误 | 6 run 失败 | 7 超时
+  0 成功 | 1 daemon 不可达 | 2 知识库未找到/歧义/写入未指定库 | 3 文件不存在
+  4 文件过大 | 5 用法错误 | 6 run 失败 | 7 超时 | 8 文件已存在（未传 --overwrite）
 
 环境变量:
   MOLIO_DAEMON_URL   显式指定 daemon 地址（覆盖端口推断，支持远程/NAS 部署）
   MOLIO_PORT         daemon 端口（默认 3100）
+  MOLIO_VAULT        默认目标知识库（id 或名称，优先级高于 .molio.json）
 
 输出约定:
   数据走 stdout（--json 时为单个 JSON 值），日志与错误走 stderr

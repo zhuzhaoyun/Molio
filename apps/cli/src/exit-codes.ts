@@ -17,3 +17,5 @@ export const EXIT_USAGE = 5;
 export const EXIT_RUN_FAILED = 6;
 /** --timeout 到期 run 仍未终止。 */
 export const EXIT_TIMEOUT = 7;
+/** 目标文件已存在且未传 --overwrite（写入防误覆盖保护）。 */
+export const EXIT_FILE_EXISTS = 8;

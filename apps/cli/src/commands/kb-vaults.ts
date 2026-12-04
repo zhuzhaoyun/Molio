@@ -1,27 +1,33 @@
-/** molio kb vaults — 列出全部知识库。 */
+/** molio kb vaults — 列出全部知识库及画像（描述 + 一级目录）。 */
 import { EXIT_OK } from '../exit-codes.js';
 import { formatTable, out, outJson } from '../output.js';
+import { enrichVaultProfiles } from '../vault-resolver.js';
 import type { CmdContext } from './types.js';
 
 export async function kbVaultsCmd(ctx: CmdContext): Promise<number> {
-  const vaults = await ctx.client.listVaults();
+  const [vaults, { vault: active }] = await Promise.all([
+    ctx.client.listVaults(),
+    ctx.client.getActiveVault({ minimal: true }).catch(() => ({ vault: null })),
+  ]);
+  const profiles = await enrichVaultProfiles(ctx.client, vaults);
+
   if (ctx.json) {
-    outJson({ vaults });
+    outJson({ activeVaultId: active?.id ?? null, vaults: profiles });
     return EXIT_OK;
   }
-  if (vaults.length === 0) {
+  if (profiles.length === 0) {
     out('（没有知识库 — 请先在 Molio 中创建）');
     return EXIT_OK;
   }
-  const { vault: active } = await ctx.client.getActiveVault();
   out(
     formatTable(
-      ['ID', '名称', '文件数', '路径', ''],
-      vaults.map((v) => [
+      ['ID', '名称', '描述', '一级目录', '文件数', ''],
+      profiles.map((v) => [
         v.id,
         v.name,
-        String(v.fileCount),
-        v.path,
+        v.description ?? '',
+        v.topDirs.slice(0, 5).join(', '),
+        String(v.fileCount ?? 0),
         v.id === active?.id ? '(当前)' : '',
       ]),
     ),
