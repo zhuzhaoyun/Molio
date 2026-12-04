@@ -37,6 +37,19 @@ export interface ActiveVaultResponse {
   vault: Vault | null;
 }
 
+export interface ImportFileInput {
+  name: string;
+  content: Buffer;
+}
+
+export interface ImportFilesResponse {
+  imported: string[];
+  skipped: string[];
+  renamed: Array<{ from: string; to: string }>;
+  errors: Array<{ file: string; reason: string }>;
+  conflicts?: string[];
+}
+
 /** 短请求默认超时（health/vaults/tree/search 等单次 HTTP）。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 const HEALTH_TIMEOUT_MS = 5_000;
@@ -150,6 +163,47 @@ export class DaemonClient {
     if (limit !== undefined) params.set('limit', String(limit));
     return this.request<SearchResponse>(
       `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/search?${params.toString()}`,
+    );
+  }
+
+  async getTopDirs(vaultId: string): Promise<string[]> {
+    const res = await this.request<{ dirs: string[] }>(
+      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/top-dirs`,
+    );
+    return res.dirs;
+  }
+
+  // ─── 知识库（写入） ───
+
+  writeFile(vaultId: string, relPath: string, content: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(
+      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(relPath)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      },
+    );
+  }
+
+  importFiles(
+    vaultId: string,
+    files: ImportFileInput[],
+    opts: { targetDir?: string; conflict?: 'skip' | 'replace' | 'rename' } = {},
+  ): Promise<ImportFilesResponse> {
+    const form = new FormData();
+    if (opts.targetDir) form.set('targetDir', opts.targetDir);
+    if (opts.conflict) form.set('conflict', opts.conflict);
+    for (const f of files) {
+      form.append('files', new Blob([new Uint8Array(f.content)]), f.name);
+    }
+    return this.request<ImportFilesResponse>(
+      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/import`,
+      {
+        method: 'POST',
+        body: form,
+        timeoutMs: 60_000,
+      },
     );
   }
 

@@ -96,6 +96,20 @@ export class FakeDaemon extends EventEmitter {
       { path: 'img/logo.png', content: '', size: 2048, modifiedAt: 100, mimeType: 'image/png' },
     ],
   ]);
+  /** key = vaultId -> 一级目录列表 */
+  topDirsByVault = new Map<string, string[]>([
+    ['v1', ['Inbox', '架构', '排障']],
+    ['v2', ['Inbox', '读书笔记']],
+  ]);
+  /** 可选按库覆写搜索结果（用于多库 --all 测试） */
+  searchByVault = new Map<string, SearchResponse>();
+  /** 最近一次 import 请求记录 */
+  lastImport: {
+    vaultId: string;
+    targetDir: string;
+    conflict: string;
+    fileNames: string[];
+  } | null = null;
   searchResponse: SearchResponse = {
     results: [{ filePath: 'notes/a.md', fileName: 'a.md', snippet: '…内容正文…' }],
     truncated: false,
@@ -258,6 +272,14 @@ export class FakeDaemon extends EventEmitter {
       return;
     }
 
+    m = /^\/api\/knowledge\/vaults\/([^/]+)\/top-dirs$/.exec(p);
+    if (method === 'GET' && m) {
+      const vaultId = decodeURIComponent(m[1]!);
+      if (!this.vaults.some((v) => v.id === vaultId)) return this.notFound(res, 'vault 不存在');
+      this.sendJson(res, 200, { dirs: this.topDirsByVault.get(vaultId) ?? [] });
+      return;
+    }
+
     m = /^\/api\/knowledge\/vaults\/([^/]+)\/files\/(.+)$/.exec(p);
     if (method === 'GET' && m) {
       this.lastFilesUrl = req.url ?? null; // 断言 force=1 透传与整段编码
@@ -277,12 +299,67 @@ export class FakeDaemon extends EventEmitter {
       this.sendJson(res, 200, file);
       return;
     }
+    if (method === 'POST' && m) {
+      const vaultId = decodeURIComponent(m[1]!);
+      if (!this.vaults.some((v) => v.id === vaultId)) return this.notFound(res, 'vault 不存在');
+      const relPath = decodeURIComponent(m[2]!);
+      const body = (await readBody(req)) as { content?: string };
+      const content = body.content ?? '';
+      this.files.set(`${vaultId}:${relPath}`, {
+        path: relPath,
+        content,
+        size: Buffer.byteLength(content, 'utf-8'),
+        modifiedAt: Date.now(),
+        mimeType: 'text/markdown',
+        encoding: 'utf-8',
+      });
+      this.sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    m = /^\/api\/knowledge\/vaults\/([^/]+)\/import$/.exec(p);
+    if (method === 'POST' && m) {
+      const vaultId = decodeURIComponent(m[1]!);
+      if (!this.vaults.some((v) => v.id === vaultId)) return this.notFound(res, 'vault 不存在');
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk));
+      }
+      const raw = Buffer.concat(chunks);
+      const contentType = req.headers['content-type'] ?? '';
+      const form = await new Response(raw, { headers: { 'content-type': contentType } }).formData();
+      const targetDir = String(form.get('targetDir') ?? '');
+      const conflict = String(form.get('conflict') ?? 'ask');
+      const fileEntries = form.getAll('files');
+      const fileNames: string[] = [];
+      const imported: string[] = [];
+      for (const item of fileEntries) {
+        if (typeof item !== 'string') {
+          fileNames.push(item.name);
+          const relPath = targetDir ? `${targetDir}/${item.name}` : item.name;
+          imported.push(relPath);
+          const buf = Buffer.from(await item.arrayBuffer());
+          this.files.set(`${vaultId}:${relPath}`, {
+            path: relPath,
+            content: buf.toString('utf-8'),
+            size: buf.byteLength,
+            modifiedAt: Date.now(),
+            mimeType: 'text/markdown',
+            encoding: 'utf-8',
+          });
+        }
+      }
+      this.lastImport = { vaultId, targetDir, conflict, fileNames };
+      this.sendJson(res, 200, { imported, skipped: [], renamed: [], errors: [] });
+      return;
+    }
 
     m = /^\/api\/knowledge\/vaults\/([^/]+)\/search$/.exec(p);
     if (method === 'GET' && m) {
+      const vaultId = decodeURIComponent(m[1]!);
       // 记录收到的查询参数供断言（q 编码、limit 透传）
       this.lastSearchQuery = { q: url.searchParams.get('q'), limit: url.searchParams.get('limit') };
-      this.sendJson(res, 200, this.searchResponse);
+      this.sendJson(res, 200, this.searchByVault.get(vaultId) ?? this.searchResponse);
       return;
     }
 

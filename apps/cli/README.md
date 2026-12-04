@@ -4,7 +4,7 @@ Molio 知识库能力 CLI + MCP server。把 [Molio](https://github.com/zhuzhaoy
 
 **本包是 Molio daemon（默认 `http://127.0.0.1:3100`）的薄 HTTP 客户端，不含任何知识库逻辑。** 使用前请先启动 Molio 桌面版（或 `@molio/daemon`）。
 
-全部能力**只读**：vaults / tree / read / search / AI 问答。不提供写入、导入、删除。
+CLI 支持只读查询、AI 问答与受控写入/入库（多库防误写保护）；`molio mcp` 保持只读 7 tools 以兼容连接器最小权限审核。
 
 ## 安装与运行
 
@@ -17,18 +17,24 @@ npm install -g @molio/cli       # 或全局安装后使用 molio 命令
 
 ```
 molio status                                # daemon 健康 + 当前知识库
-molio kb vaults [--json]                    # 知识库列表
+molio kb vaults [--json]                    # 知识库列表与画像（含描述、一级目录）
 molio kb tree [--vault <id|name>] [--json]  # 文件树
 molio kb read <relPath> [--vault X] [--force] [--json]   # 读文件（--force 跳过大小限制提示）
-molio kb search <query> [--vault X] [--limit N] [--json] # 全文搜索
+molio kb search <query> [--vault X | --all] [--limit N] [--json] # 全文搜索（--all 跨全库检索）
+molio kb write <relPath> [--vault X] [--content <text> | --file <path>] [--overwrite] [--json]  # 写入/新建笔记（默认防误覆盖）
+molio kb append <relPath> [--vault X] [--content <text> | --file <path>] [--separator <s>] [--no-create] [--json]  # 追加内容
+molio kb import <localPath...> [--vault X] [--dir <targetDir>] [--conflict skip|replace|rename] [--json]  # 导入本地文件
 molio kb ask <question> [--vault X] [--agent <id>] [--timeout 120] [--async] [--json]  # AI 问答（流式）
 molio kb result <runId> [--wait] [--timeout 120] [--json]  # 查询/等待异步问答结果
-molio mcp                                   # 启动 stdio MCP server（7 tools）
+molio mcp                                   # 启动 stdio MCP server（7 个只读 tools）
 ```
 
-- `--vault` 支持 id 精确匹配或名称忽略大小写匹配；缺省使用 Molio 当前选中的知识库。
+- `--vault` 支持 id 精确匹配或名称忽略大小写匹配。
+- 多库路由优先级：
+  - **读取类**：`--vault` > 环境变量 `MOLIO_VAULT` > 项目 `.molio.json`（`vault`/`defaultVault`）> 当前工作目录所在库 > Molio 当前激活库。
+  - **写入类**（`write`/`append`/`import`）：`--vault` > `MOLIO_VAULT` > `.molio.json` > 当前工作目录所在库 > 全机唯一库；**多库且未指定时拒绝隐式写入当前激活库**，并列出全部候选库画像防误写。
 - 数据输出到 stdout（`--json` 时为单个 JSON 值），日志与错误输出到 stderr。
-- 环境变量：`MOLIO_DAEMON_URL`（完整覆盖 daemon 基址）、`MOLIO_PORT`（默认 3100）。
+- 环境变量：`MOLIO_DAEMON_URL`（完整覆盖 daemon 基址）、`MOLIO_PORT`（默认 3100）、`MOLIO_VAULT`（默认目标知识库）。
 
 ### 退出码
 
@@ -42,6 +48,7 @@ molio mcp                                   # 启动 stdio MCP server（7 tools�
 | 5 | 参数缺失/非法、无可用 agent runtime |
 | 6 | run 终态 failed/canceled，或 run 丢失 |
 | 7 | `--timeout` 到期 run 仍未终止 |
+| 8 | 目标文件已存在且未传 `--overwrite` |
 
 ## MCP server
 
