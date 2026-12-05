@@ -21,6 +21,17 @@ import type {
   Vault,
 } from '@molio/contracts';
 import { DaemonError, type DaemonErrorCode } from './errors.js';
+import {
+  hasLocalMolioData,
+  offlineGetActiveVault,
+  offlineGetTopDirs,
+  offlineGetTree,
+  offlineImportFiles,
+  offlineListVaults,
+  offlineReadFile,
+  offlineSearch,
+  offlineWriteFile,
+} from './local-fallback.js';
 import { parseSseStream } from './sse-parser.js';
 
 /** GET /api/health 的响应（daemon server.ts 内联形状，contracts 无完整类型）。 */
@@ -66,9 +77,31 @@ function stripTrailingSlash(url: string): string {
 
 export class DaemonClient {
   readonly baseUrl: string;
+  readonly allowOfflineFallback: boolean;
 
-  constructor(baseUrl: string = defaultBaseUrl()) {
-    this.baseUrl = stripTrailingSlash(baseUrl);
+  constructor(baseUrl?: string) {
+    this.baseUrl = stripTrailingSlash(baseUrl ?? defaultBaseUrl());
+    this.allowOfflineFallback = baseUrl === undefined && !process.env['MOLIO_DAEMON_URL']?.trim();
+  }
+
+  /** 本机未启动 daemon 时，是否可以直接读取 `~/.molio` 离线工作。 */
+  canUseOfflineFallback(): boolean {
+    return this.allowOfflineFallback && hasLocalMolioData();
+  }
+
+  private async withOffline<T>(online: () => Promise<T>, offline: () => Promise<T>): Promise<T> {
+    try {
+      return await online();
+    } catch (err) {
+      if (
+        err instanceof DaemonError &&
+        err.code === 'DAEMON_UNREACHABLE' &&
+        this.canUseOfflineFallback()
+      ) {
+        return offline();
+      }
+      throw err;
+    }
   }
 
   // ─── 底层请求 ───
@@ -125,26 +158,40 @@ export class DaemonClient {
     return res.agents;
   }
 
-  // ─── 知识库（只读） ───
+  // ─── 知识库（优先 daemon HTTP，本机未启动时自动降级直读本地 ~/.molio） ───
 
   async listVaults(opts?: { minimal?: boolean }): Promise<Vault[]> {
-    const res = await this.request<{ vaults: Vault[] }>('/api/knowledge/vaults', {
-      headers: opts?.minimal ? { Prefer: 'return=minimal' } : undefined,
-    });
-    return res.vaults;
+    return this.withOffline(
+      async () => {
+        const res = await this.request<{ vaults: Vault[] }>('/api/knowledge/vaults', {
+          headers: opts?.minimal ? { Prefer: 'return=minimal' } : undefined,
+        });
+        return res.vaults;
+      },
+      () => offlineListVaults(opts),
+    );
   }
 
   getActiveVault(opts?: { minimal?: boolean }): Promise<ActiveVaultResponse> {
-    return this.request<ActiveVaultResponse>('/api/knowledge/active-vault', {
-      headers: opts?.minimal ? { Prefer: 'return=minimal' } : undefined,
-    });
+    return this.withOffline(
+      () =>
+        this.request<ActiveVaultResponse>('/api/knowledge/active-vault', {
+          headers: opts?.minimal ? { Prefer: 'return=minimal' } : undefined,
+        }),
+      () => offlineGetActiveVault(opts),
+    );
   }
 
   async getTree(vaultId: string): Promise<TreeNode[]> {
-    const res = await this.request<{ tree: TreeNode[] }>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/tree`,
+    return this.withOffline(
+      async () => {
+        const res = await this.request<{ tree: TreeNode[] }>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/tree`,
+        );
+        return res.tree;
+      },
+      () => offlineGetTree(vaultId),
     );
-    return res.tree;
   }
 
   /**
@@ -153,36 +200,53 @@ export class DaemonClient {
    */
   readFile(vaultId: string, relPath: string, force = false): Promise<FileContent> {
     const query = force ? '?force=1' : '';
-    return this.request<FileContent>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(relPath)}${query}`,
+    return this.withOffline(
+      () =>
+        this.request<FileContent>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(relPath)}${query}`,
+        ),
+      () => offlineReadFile(vaultId, relPath, force),
     );
   }
 
   search(vaultId: string, query: string, limit?: number): Promise<SearchResponse> {
     const params = new URLSearchParams({ q: query });
     if (limit !== undefined) params.set('limit', String(limit));
-    return this.request<SearchResponse>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/search?${params.toString()}`,
+    return this.withOffline(
+      () =>
+        this.request<SearchResponse>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/search?${params.toString()}`,
+        ),
+      () => offlineSearch(vaultId, query, limit),
     );
   }
 
   async getTopDirs(vaultId: string): Promise<string[]> {
-    const res = await this.request<{ dirs: string[] }>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/top-dirs`,
+    return this.withOffline(
+      async () => {
+        const res = await this.request<{ dirs: string[] }>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/top-dirs`,
+        );
+        return res.dirs;
+      },
+      () => offlineGetTopDirs(vaultId),
     );
-    return res.dirs;
   }
 
   // ─── 知识库（写入） ───
 
   writeFile(vaultId: string, relPath: string, content: string): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(relPath)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content }),
-      },
+    return this.withOffline(
+      () =>
+        this.request<{ ok: boolean }>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(relPath)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content }),
+          },
+        ),
+      () => offlineWriteFile(vaultId, relPath, content),
     );
   }
 
@@ -191,19 +255,24 @@ export class DaemonClient {
     files: ImportFileInput[],
     opts: { targetDir?: string; conflict?: 'skip' | 'replace' | 'rename' } = {},
   ): Promise<ImportFilesResponse> {
-    const form = new FormData();
-    if (opts.targetDir) form.set('targetDir', opts.targetDir);
-    if (opts.conflict) form.set('conflict', opts.conflict);
-    for (const f of files) {
-      form.append('files', new Blob([new Uint8Array(f.content)]), f.name);
-    }
-    return this.request<ImportFilesResponse>(
-      `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/import`,
-      {
-        method: 'POST',
-        body: form,
-        timeoutMs: 60_000,
+    return this.withOffline(
+      () => {
+        const form = new FormData();
+        if (opts.targetDir) form.set('targetDir', opts.targetDir);
+        if (opts.conflict) form.set('conflict', opts.conflict);
+        for (const f of files) {
+          form.append('files', new Blob([new Uint8Array(f.content)]), f.name);
+        }
+        return this.request<ImportFilesResponse>(
+          `/api/knowledge/vaults/${encodeURIComponent(vaultId)}/import`,
+          {
+            method: 'POST',
+            body: form,
+            timeoutMs: 60_000,
+          },
+        );
       },
+      () => offlineImportFiles(vaultId, files, opts),
     );
   }
 

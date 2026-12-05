@@ -5,7 +5,8 @@ description: Route knowledge-base queries, ingestion, archiving, and Wiki constr
 
 # Molio 知识库路由技能（Thin Router）
 
-Molio 的每个本地知识库目录下都由 Molio 实时维护了一整套原生技能与确定性脚本（`wiki-query`、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint`、`docling` 等）。
+Molio 的每个本地知识库目录下都由 Molio 维护了一整套原生技能与确定性脚本（`wiki-query`、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint`、`docling` 等）。
+**无需启动 Molio 桌面客户端**——`molio kb vaults` 在 Molio 未运行时会自动离线直读本机 `~/.molio` 注册表，后续读写与脚本直接在本地知识库目录执行；下次打开 Molio 时会自动识别并索引所有变更。
 **本技能不在外部重复定义任何 Wiki 规则，只负责「跨库选库定位」+「引导你读取并执行目标库内的原生 `SKILL.md`」。**
 
 > 若本机未全局安装 `molio`，将下方 `molio` 替换为 `npx -y @molio/cli`。
