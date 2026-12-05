@@ -1,116 +1,88 @@
 ---
 name: wiki-lint
 description: "对本地知识库的 Wiki 做健康检查/质量审查。查孤立页、断链、断引用、frontmatter 缺失、空段落、内容矛盾、过时内容、INDEX 偏差、知识缺口，生成 lint 报告并给出补充方向建议。Triggers on: 健康检查, 检查 wiki 健康状况, lint, clean up wiki, wiki 维护, check the wiki, wiki audit, find orphans, 审查 wiki."
-version: 2.4.0
+version: 2.5.0
 ---
 
 # wiki-lint: Wiki 健康检查
 
-审查 wiki 的一致性、完整性、知识网络健康度和内容质量。
+审查 Wiki 的知识网络结构健康度、索引一致性与内容质量。
+
+> **路径约定**：设 `<wiki_build_dir>` 为与本技能同级的 `wiki-build` 目录绝对路径，`<vault_path>` 为知识库根目录路径（在库根目录下时为 `.`）。
+> 目录与格式规范遵循 `<wiki_build_dir>/references/conventions.md`。
+
+---
 
 ## 核心原则
 
-- **源文件不可变**：只能读取源文件，绝对不能修改或删除。Lint 过程中只读不写源文件。
-- **wiki 是复利资产**：检查的不只是单个页面的质量，更要关注整个知识网络是否在不断积累和深化。
-- **高效检查**：不要逐个读取所有 wiki 页面。优先使用批量方式获取信息，只在需要深入检查特定页面时才单独读取。
+- **源文件不可变**：Lint 全程只读源文件，绝不修改或删除原始资料。
+- **确定性脚本先行（跨平台）**：禁止逐个读取全部 Wiki 页面，也不要使用依赖 Linux Bash 的 `find`/`grep` 管道——一律先运行下方跨平台 Node 审计脚本批量定位问题，再只对可疑页面做针对性精读。
 
-## Vault 结构
+---
 
-vault 根目录就是当前工作目录。源文件在子目录中（如 raw/、notes/、docs/）。
-wiki 相关内容的目录结构：
-- `wiki/` — 所有 wiki 页面的根目录
-- `wiki/INDEX.md` — 根索引：只列目录级概览（各目录页数 + 覆盖范围）与概述入口页，不逐页罗列
-- `wiki/<dir>/INDEX.md` — 每个内容目录自己的索引，列全该目录页面及一句话摘要
-- `wiki/log.md` — 操作日志（最新条目在最上面）
-- `wiki/hot.md` — 近期上下文缓存
-- `wiki/meta/` — 元数据目录（lint 报告等）
-- `wiki/sources/` — 源文件摘要页
-- `wiki/entities/`、`wiki/concepts/`、`wiki/comparisons/`、`wiki/questions/` 等
+## 标准检查步骤
 
-## 检查方法
+1. **读取索引与日志全景**：读取 `<vault_path>/wiki/INDEX.md`、`wiki/log.md` 及各分类目录 `wiki/<dir>/INDEX.md`。
+2. **运行跨平台确定性结构审计脚本**（Windows PowerShell / macOS / Linux 通用）：
+   ```bash
+   # 1) 死链与包裹残渣检查（自动跳过代码块/行内代码字面量，与图谱同口径）
+   node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
 
-按以下顺序操作，尽量用最少的工具调用获取最多信息：
+   # 2) 分层 INDEX.md 两层一致性对账（漏登文件、幽灵条目、页数漂移、旧单索引检测）
+   node "<wiki_build_dir>/scripts/index-audit.mjs" check --vault "<vault_path>"
 
-1. 读取根 `wiki/INDEX.md` — 了解目录级概览；分层布局下再读各内容目录的 `wiki/<dir>/INDEX.md`，获取所有页面的清单和摘要（旧单索引库的根 INDEX 本身逐页列全，直接用它即可，并记为检查项 13）
-2. 读取 `wiki/log.md` — 了解最近的构建和导入历史
-3. 使用 Bash 一次性提取所有 wiki 页面的 [[wiki 链接]]：
-   ```bash
-   grep -roh '\[\[[^]]*\]\]' wiki/ | sort | uniq -c | sort -rn
+   # 3) 真实孤立页审计（排除 INDEX/log/hot 枚举链接，识别入度=0 的孤儿页/误建 stub）
+   node "<wiki_build_dir>/scripts/orphan-audit.mjs" --vault "<vault_path>"
+
+   # 4) CJK 加粗 flanking 渲染失效检查
+   node "<wiki_build_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
+
+   # 5) 若存在 wiki/images/，附加图版悬空与歧义检查
+   node "<wiki_build_dir>/scripts/media.mjs" check --vault "<vault_path>"
    ```
-   这一步能同时得到：所有被引用的页面名、引用频次，用于检测断链/缺失页面和引用结构。注意 grep 不会跳过代码块——**代码块/行内代码里的 `[[...]]` 是字面文本、不算链接**（与 deadcheck、图谱同口径），数到它们不要当断链报；断链的精确判定直接用专用脚本。下文的 `<wiki_build_dir>` 替换为与本技能同级的 wiki-build 技能目录的绝对路径：
-   ```bash
-   node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault .
-   ```
-   **孤立页的判定不靠这里的计数**——grep 会把 INDEX 的枚举链接算进入度，导致"每个 stub 都被 INDEX 链过 → 永远测不出孤儿"，用专用脚本（口径：排除 INDEX/log/hot 结构页）：
-   ```bash
-   node "<wiki_build_dir>/scripts/orphan-audit.mjs" --vault .
-   ```
-   **加粗失效（CJK flanking）也用专用脚本**——`**` 定界符一侧贴括号/引号/逗号等标点、另一侧紧贴汉字的加粗，CommonMark 判定不生效、`**` 按字面渲染（如 `**生态位（萝卜坑）**的分配`）；口径与 deadcheck 一致，跳过 frontmatter/代码块/行内代码：
-   ```bash
-   node "<wiki_build_dir>/scripts/cjk-emphasis-check.mjs" --vault .
-   ```
-   含图库再查图版（悬空图片引用 / 孤儿图 / 裸文件名歧义 / `![](...)` 的笔记相对路径）：
-   ```bash
-   node "<wiki_build_dir>/scripts/media.mjs" check --vault .
-   ```
-4. 使用 Bash 检查实际文件与索引的一致性（两层对比）：
-   ```bash
-   find wiki/ -name '*.md' ! -name 'INDEX.md' ! -name 'log.md' ! -name 'hot.md' | sort
-   ```
-   - 目录层：各目录 INDEX.md 条目 ↔ 目录内实际文件，找出未列入索引的页面和索引中存在但文件缺失的页面
-   - 根层：根 INDEX.md 的目录行 ↔ 实际存在的内容目录（目录缺失、页数严重不符、漏列目录）
-5. 如果上述批量检查发现可疑问题，再针对性地读取相关页面做深入检查。
+3. **按需抽样深度检查**：结合脚本报告与目录索引摘要，抽读可疑或核心页面检查内容矛盾、过时信息、frontmatter 完整性与主题盲区。
+
+---
 
 ## 检查清单
 
-### 知识网络（结构检查）
+### A. 知识网络与结构（主要由确定性脚本判定）
+
+| # | 检查项 | 严重度 | 判定依据 |
+|---|---|---|---|
+| 1 | 孤立页面 | info | `orphan-audit.mjs` 检出入度=0 的页面（排除 INDEX/log/hot） |
+| 2 | 无出链页面 | info | 正文未引用任何其他页面的 `[[wiki 链接]]` |
+| 3 | 断链 | warning | `deadcheck.mjs` 检出指向不存在页面的 `[[wiki 链接]]` |
+| 4 | 缺失交叉引用 | info | 主题强相关但未互相链接的页面对 |
+| 5 | INDEX.md 偏差 | warning | `index-audit.mjs check` 检出漏登文件、幽灵链接或根索引页数漂移 |
+| 13 | 旧单索引布局 | warning | `index-audit.mjs check` 报 `legacySingleIndex`（建议跑 `index-audit.mjs migrate` 升级） |
+| 14 | 图版问题 | warning | `media.mjs check` 检出裂图或裸文件名歧义（孤儿图仅提示不算错） |
+
+### B. 内容质量与知识缺口
 
 | # | 检查项 | 严重度 | 说明 |
-|---|--------|--------|------|
-| 1 | 孤立页面 | info | 没有任何其他页面链接指向的 wiki 页面。**判定用 `orphan-audit.mjs`**（见检查方法 3：排除 INDEX/log/hot 的枚举链接，因为枚举链接会掩盖真实孤儿）。入度=0 的 stub 多为"背景挂点误建页"，详见 wiki-build「建页粒度」的孤儿审计 |
-| 2 | 无出链页面 | info | 页面没有引用任何其他页面的 [[wiki 链接]] |
-| 3 | 断链 | warning | [[wiki 链接]] 指向不存在的页面。**判定用 `deadcheck.mjs`（见检查方法 3）**：代码块/行内代码里的 `[[...]]` 是字面文本、不算链接，要跳过（与 deadcheck、图谱同口径） |
-| 4 | 缺失交叉引用 | info | 应该互相链接但没有链接的相关页面 |
-| 5 | INDEX.md 偏差 | warning | 存在但未列出的页面，或列出但不存在的页面（目录索引与目录文件两层都查） |
-| 13 | 旧单索引布局 | warning | 根 INDEX.md 仍逐页罗列、内容目录无 INDEX.md。建议触发一次「入库/归档」自动升级，或显式说「重构索引」（见 wiki-build 的索引分层迁移） |
-| 14 | 图版问题 | warning | `![[图片]]` 或普通 Markdown 图片指向不存在的文件（裂图）、裸文件名匹配到多张同名图。普通 Markdown 路径按笔记所在目录解析。**判定用 `media.mjs check`（见检查方法 3）**；孤儿图只报告不算错。规范见 wiki-build「含图源文件（图版）处理」 |
+|---|---|---|---|
+| 6 | 内容矛盾 | error | 不同页面对同一事实/结论说法冲突且未标注 `[!contradiction]` |
+| 7 | 过时内容 | warning | 页面结论已被更新的源文件推翻或取代 |
+| 8 | Frontmatter 不完整 | warning | 缺少必需字段（`type / title / tags / related / sources`） |
+| 9 | 空段落 / 占位内容 | info | 存在空章节或仅有标题无实质内容 |
+| 10 | 论点缺失 | info | `overview` 页面仅罗列摘要，缺乏跨源综合论点 |
+| 11 | 主题盲区 | info | 源文件已涵盖但 Wiki 尚未建页的核心概念/实体 |
+| 12 | 深度不足 | info | 关键页面过于单薄，可结合既有或待补源文件深化 |
+| 15 | 加粗失效（CJK flanking） | info | `cjk-emphasis-check.mjs` 检出标点紧贴汉字导致 `**` 字面暴露 |
 
-### 内容质量（深度检查）
+---
 
-| # | 检查项 | 严重度 | 说明 |
-|---|--------|--------|------|
-| 6 | 内容矛盾 | error | 不同页面对同一主题有相互冲突的说法 |
-| 7 | 过时内容 | warning | wiki 页面引用的信息已被更新的源文件取代 |
-| 8 | Frontmatter 不完整 | warning | 页面缺少必需的 frontmatter 字段（type/title/tags/related/sources） |
-| 9 | 空段落/占位内容 | info | 页面有空章节或只有标题没有实质内容 |
-| 10 | 论点缺失 | info | overview 页面只是摘要罗列，缺少跨源文件的综合论点 |
-| 15 | 加粗失效（CJK flanking） | info | 加粗边缘是括号/引号/逗号等标点且外侧紧贴汉字时，CommonMark 判定加粗不生效、`**` 按字面渲染（如 `**生态位（萝卜坑）**的分配`、`甲**「重点」**乙`）。**判定用 `cjk-emphasis-check.mjs`**（见检查方法 3），报告里 `side` 标明失效侧。修复：调整语序让加粗首尾都是文字；或按 side 补半角空格——close 在闭合 `**` 后补，open 在开启 `**` 前补，both 两侧都补 |
+## 输出规范
 
-### 知识缺口
+将完整报告写入 `<vault_path>/wiki/meta/lint-report-YYYY-MM-DD.md`，每个问题格式如下：
 
-| # | 检查项 | 严重度 | 说明 |
-|---|--------|--------|------|
-| 11 | 主题盲区 | info | 源文件涉及但 wiki 未覆盖的重要概念或实体 |
-| 12 | 深度不足 | info | 已有页面过于浅显，可以通过补充源文件来深化 |
-
-## 输出格式
-
-对发现的每个问题：
-```
+```markdown
 ### [严重度] 问题标题
-- **类型**：检查项编号和名称
+- **类型**：#<编号> <检查项名称>
 - **位置**：wiki/path/to/page.md
-- **描述**：问题是什么
-- **建议**：如何修复（给出具体操作步骤）
+- **描述**：具体问题表现
+- **建议**：可执行修复步骤（如运行 `index-audit.mjs recount` 或补充某页面链接）
 ```
 
-将完整报告写入 `wiki/meta/lint-report-YYYY-MM-DD.md`（YYYY-MM-DD 为当天日期）。
-
-同时在对话中给出总结：
-- 发现问题总数：N
-- 严重问题（error）：N
-- 中等问题（warning）：N
-- 次要问题（info）：N
-- **建议补充的源文件方向**（具体到主题和资料类型）
-
-如果 wiki 状态良好，直接说明 — 不要凭空编造问题。
+同时在对话中汇总：`问题总数（error / warning / info）` + **建议补充的源文件方向**。若 Wiki 健康无异常，如实说明，绝不凭空编造问题。
