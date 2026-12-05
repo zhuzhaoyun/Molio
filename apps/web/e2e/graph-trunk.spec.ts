@@ -759,3 +759,126 @@ test('hover 复合簇浮卡：子簇清单比例条 · 点击进入 · 离开消
   await page.mouse.move(canvasBox!.x + 2, canvasBox!.y + 2);
   await expect(card).toBeHidden({ timeout: 5000 });
 });
+
+// ─── 终审 + OCR 修复 wave 修复钉（env 门控同上：MAX_CLUSTERS 折叠容器场景）───
+
+test('root 搜索命中子簇名 → 爬祖先高亮父容器（终审 Important 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-ancestor-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-ancestor', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+
+  // root 层搜子簇 label：root 拍平候选里的子域 id（cN.M 形）不是当前场景 blob——
+  // 旧代码静默 no-op（搜了没反应）；修复后沿 dotted id 爬到父容器 blob 高亮
+  await page.click('[data-testid="graph-search-open"]');
+  await page.fill('[data-testid="graph-search-input"]', container.childLabel);
+  const opt = page.locator('[data-testid="graph-search-option"][data-kind="cluster"]').first();
+  await expect(opt).toBeVisible({ timeout: 5000 });
+  const optId = await opt.getAttribute('data-key');
+  expect(optId).toContain('.'); // 选中项确是子簇 id（证明爬祖先真的发生了）
+  await page.press('[data-testid="graph-search-input"]', 'Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
+    .toBe(container.id); // 高亮落到父容器 blob（root 场景在场者）
+  expect(await page.evaluate(() => window.__graphEngine?.getSelectedKey())).not.toBe(optId);
+});
+
+test('enter 过渡中滚轮打断：swap 兜底不丢（OCR 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-wheel-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-wheel', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  // 250ms 点击 defer + 第一段相机（430ms）飞行途中滚轮打断：旧代码 zoom 的
+  // cancelTransition 杀掉 onDone → swap 永久丢失（面包屑在、画面停在旧场景）
+  await page.waitForTimeout(330);
+  await page.mouse.wheel(0, -240);
+  // 修复后兜底补执行换景：快照含子簇 key + 面包屑仍在（画面与导航栈不脱节）
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('L1 hover 子簇浮卡：Esc 退层即收卡（终审修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-cardexit-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-cardexit', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  // 进入 L1 → hover 一个子簇 blob → 卡出现
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await page.waitForTimeout(1100); // 等换景与第二段相机息止（坐标稳定后再 hover）
+  const child = await findBlobScreenByKey(page, container.childId);
+  expect(child).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await page.mouse.move(child!.sx, child!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  // Esc 退层：被悬停的 blob 随换景销毁、Pixi 不补发 pointerleave——修复后浮卡必须收掉
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0, { timeout: 8000 });
+  await expect(card).toBeHidden({ timeout: 5000 });
+});
+
+test('点簇后 250ms 内 Esc：换景取消未派发的单击 defer，不拽回（OCR 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-defer-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-defer', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  // 进入 L1（此刻 navDepth=2，Esc 有层可退）
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await page.waitForTimeout(1100); // 进入过渡息止
+  // 点一个子簇（叶子 → 成员层，defer 定时器 250ms 排定）→ 窗内 Esc 退层：
+  // 修复后换景（setTrunkData）取消未派发 defer；旧代码 defer 稍后照发 → 被拽回深层
+  const child = await findBlobScreenByKey(page, container.childId);
+  expect(child).toBeTruthy();
+  await page.mouse.click(child!.sx, child!.sy);
+  await page.waitForTimeout(150); // defer 窗内（250ms 前）
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0, { timeout: 8000 });
+  await page.waitForTimeout(600); // defer 窗 + 余量：不得被拽回深层
+  expect(await page.locator('[data-testid="graph-crumbs"]').count()).toBe(0);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /\./.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+});
+

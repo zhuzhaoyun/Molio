@@ -419,7 +419,9 @@ export function GraphPage({
       if (!child) return; // Review Focus #5 变体：无子场景可进 → no-op
       setNavStack((stack) => [...stack, { kind: 'cluster', clusterId, memberIds: target.memberIds }]);
       if (opts?.focus) {
-        // 搜索路径：直换无过渡 + 定位（focusNode 有过渡窗口守卫，失败即保持取景）
+        // 搜索路径：直换无过渡 + 定位（focusNode 有过渡窗口守卫，失败即保持取景）。
+        // 直换前同样清在途过渡（与下方过渡分支对称，关死 860ms 相机窗的理论竞态）
+        engine.cancelTransition();
         engine.setTrunkData(child, { staggerMs: 30 });
         engine.focusNode(opts.focus);
       } else {
@@ -436,6 +438,7 @@ export function GraphPage({
     setNavStack((stack) => [...stack, { kind: 'members', clusterId, memberIds: target.memberIds }]);
     const nodes = sub.nodes.map(toEngineNode);
     if (opts?.focus) {
+      engine.cancelTransition(); // 同上：直换前清在途过渡（对称）
       engine.setData(nodes, sub.edges, undefined, { staggerMs: 10, fitNow: true });
       engine.focusNode(opts.focus);
     } else {
@@ -453,6 +456,7 @@ export function GraphPage({
   /** 退到第 depth 层（1 = root）：exit 恒过渡（reduced-motion 由引擎兜底）。被弹条目的
    *  clusterId 是新栈顶场景里的 blob（过渡锚点）；目标层不可派生 → 逐层继续弹到可派生。 */
   const exitToDepth = (depth: number) => {
+    setHoverCard(null); // 被悬停的 blob 随换景销毁，Pixi 不补发 pointerleave——不收则按旧坐标常驻
     const engine = engineRef.current;
     const root = trunkSceneRef.current;
     const graph = graphDataRef.current;
@@ -622,13 +626,15 @@ export function GraphPage({
         },
         // hover 浮卡（T4）：payload 走 ref 校验——当前层场景解析不到该簇（members 层误
         // 触发等）就不显示；离场 null 立即收卡（引擎 pointerleave 不等 150ms 迟滞）。
+        // **浅层口径**（OCR 修复）：只认当前场景顶层 blob——findClusterDeep 会命中后代
+        // id（换景竞态里旧 blob id 是新场景某簇的后代），给不在屏的对象挂卡。
         onClusterHover: (payload) => {
           if (!payload) {
             setHoverCard(null);
             return;
           }
           const scene = activeSceneRef.current;
-          setHoverCard(scene && findClusterDeep(scene.clusters, payload.clusterId) ? payload : null);
+          setHoverCard(scene && scene.clusters.some((c) => c.id === payload.clusterId) ? payload : null);
         },
       });
       engineRef.current = eng;
@@ -687,10 +693,14 @@ export function GraphPage({
       return;
     }
     const vaultChanged = lastVaultRef.current !== activeVaultId;
+    // 换库：导航栈回 root（两库的簇身份不可比）。setNavStack 只排队——同 effect 内
+    // navStackRef.current 仍是旧库深层栈，若直接拿来判分支会误走深层 preserveViewport
+    // 路径、新库沿用旧库相机（与换库意图相悖，OCR 修复）——本 effect 一律读本地 stackNow。
+    const stackNow: TrunkNavEntry[] = vaultChanged ? [{ kind: 'root' }] : navStackRef.current;
     if (vaultChanged) {
       lastVaultRef.current = activeVaultId;
       engine.resetPositions();
-      setNavStack([{ kind: 'root' }]); // 换库：导航栈回 root（两库的簇身份不可比）
+      setNavStack(stackNow);
     }
 
     // ── trunk 分支（T2 + 进入式导航 T3 刷新保态）：setTrunkData 内部同步 settle + 立即 fit ──
@@ -698,7 +708,7 @@ export function GraphPage({
     prevTrunkActiveRef.current = trunkView.active;
     if (trunkView.active && trunkScene) {
       prevTrunkSceneRef.current = trunkScene;
-      if (navStackRef.current.length === 1) {
+      if (stackNow.length === 1) {
         // root 层：同库同 scope 的后台刷新 = 视口不动（preserveViewport）；首载/换库/换
         // scope = 全新场景（内部 fit）。进入式导航下没有「展开态重匹配」——在屏的就是场景本身。
         const refresh = wasTrunk && !vaultChanged && prevScopeKey === currentScopeKey && !!prevTrunkSceneRef.current;
@@ -708,7 +718,7 @@ export function GraphPage({
       }
       // 深层刷新：先校验栈（簇消失/成员漂移 → revalidateNavStack 截断），再按新数据重派生
       // 在屏层（刷新永不触发过渡与 stagger——视口/入场动画都是用户语境，不归刷新管）。
-      let next = revalidateNavStack(navStackRef.current, trunkScene);
+      let next = revalidateNavStack(stackNow, trunkScene);
       let pushed = false;
       while (next.length > 1 && !pushed) {
         const top = next[next.length - 1]!;
@@ -730,11 +740,11 @@ export function GraphPage({
         if (!pushed) next = next.slice(0, -1); // 该层不可派生 → 弹一层再试
       }
       if (!pushed) engine.setTrunkData(trunkScene, { preserveViewport: true }); // 落 root
-      if (next.length !== navStackRef.current.length) setNavStack(next);
+      if (next.length !== stackNow.length) setNavStack(next);
       return;
     }
     // 离开 trunk（开关/筛选/scope/换库）：导航栈回 root（深层由面包屑接管的语境不再成立）
-    if (navStackRef.current.length > 1) setNavStack([{ kind: 'root' }]);
+    if (stackNow.length > 1) setNavStack([{ kind: 'root' }]);
     prevTrunkSceneRef.current = null;
     // H3 布局种子：daemon 预跑的近终态坐标（全量图端点 best-effort 携带，缺失=现状）。
     // 引擎按当前可见节点集求交（种子覆盖率进 seedPolicy 的三档温度判定）。
@@ -1020,9 +1030,21 @@ export function GraphPage({
                     autoFocus
                     nodes={engineData.nodes}
                     onSelectCluster={(id) => {
-                      // trunk 场景层命中簇名：就地高亮该簇（当前场景 blob，id 本身在场——
-                      // L1 场景子簇 id 就是 blob id，不再经 topIdOf 归一）
-                      engineRef.current?.highlightTrunkCluster(id);
+                      // trunk 场景层命中簇名：就地高亮该簇（当前场景 blob，id 本身在场）。
+                      // 不在场（root 拍平候选搜到后代 id，如 c1.2——blob 是它的父容器）→
+                      // 沿 dotted id 爬祖先（c1.2.3→c1.2→c1），首个当前场景在场者高亮
+                      // （终审 Important 修复：topIdOf 包装删除后的真回归，静默 no-op 会
+                      // 让「搜子域名」看起来失灵）。
+                      const eng = engineRef.current;
+                      if (!eng) return;
+                      if (eng.highlightTrunkCluster(id)) return;
+                      let cur = id;
+                      let dot = cur.indexOf('.');
+                      while (dot !== -1) {
+                        cur = cur.slice(0, dot);
+                        if (eng.highlightTrunkCluster(cur)) return;
+                        dot = cur.indexOf('.');
+                      }
                     }}
                     onSelect={(key) => {
                       // trunk 场景层命中簇成员：进入该簇（搜索路径 = 直换无过渡 + 定位成员）；
@@ -1330,7 +1352,8 @@ export function GraphPage({
             右/上越界钳回画布内（右留 250px 卡宽、上让过 trunk 指示器）。 */}
         {hoverCard && trunkView.active && (() => {
           const scene = activeSceneRef.current;
-          const cluster = scene ? findClusterDeep(scene.clusters, hoverCard.clusterId) : null;
+          // 浅层口径（与 onClusterHover 校验一致）：浮卡只渲染当前场景顶层 blob
+          const cluster = scene ? scene.clusters.find((c) => c.id === hoverCard.clusterId) ?? null : null;
           if (!cluster) return null;
           const children = cluster.children ?? [];
           const composite = children.length > 0;

@@ -1337,6 +1337,9 @@
   font-size: 11px;
   color: var(--text);
   white-space: nowrap;
+  /* 卡宽上限（OCR 修复）：nowrap 无上限时超长簇名会把卡顶出画布——右缘 250px 钳位
+     预留被裁切；行内 __rowlabel 已各自 ellipsis，标题由 __title 收口 */
+  max-width: 260px;
   pointer-events: none;
   z-index: 5;
   animation: graphPopIn 0.15s ease both;
@@ -1346,6 +1349,8 @@
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .graph-hovercard__meta {

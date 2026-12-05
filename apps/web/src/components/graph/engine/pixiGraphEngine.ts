@@ -340,6 +340,15 @@ export class PixiGraphEngine {
   /** 场景过渡进行中（两段相机动画的接力期）：期间 playSceneTransition 再次调用被忽略（不排队）；
    *  用户 zoom 手势立即清零（不让过渡卡死导航）。 */
   private transitionActive = false;
+  /** enter 过渡的未决换景（终审/OCR 修复）：swap 挂在第一段 onDone 上，用户 zoom 的
+   *  cancelTransition 置 viewportAnim=null 会连带杀掉 onDone → swap 永久丢失、画面与
+   *  导航栈脱节。记下来，cancelTransition 兜底补执行（swap 内部已对新场景瞬时 fit，
+   *  相机静默落位，不再续动画）。 */
+  private pendingSwap: (() => void) | null = null;
+  /** 兜底换景代次（防串台）：cancelTransition 排队兜底后，若同一手势里宿主又同步开了
+   *  新过渡/直换（playSceneTransition / setData / setTrunkData），旧兜底作废——那是
+   *  更新的用户意图，不能被微任务里的旧换景覆盖。 */
+  private swapGen = 0;
 
   // ── trunk 场景（进入式导航 T3：就地展开机器已删，引擎只认「当前场景」）──
   /** 当前 trunk 场景（分段环绘制 / getTrunkClustersInfo 用；setTrunkData 存、setData 清） */
@@ -480,6 +489,9 @@ export class PixiGraphEngine {
   ): void {
     if (this.destroyed) return;
     this.trunkMode = false;
+    this.trunkSceneRef = null; // 换景清残影：getTrunkClustersInfo 等观测口不得读旧场景
+    this.swapGen++; // 直换接管：作废 cancelTransition 排队的兜底换景
+    this.clearTrunkClickDefer(); // 换景取消未派发的簇单击 defer（旧簇 id 不得拽进新场景）
     this.pendingSeed = seed ?? null;
     this.buildAndRender(
       nodes,
@@ -502,6 +514,8 @@ export class PixiGraphEngine {
   setTrunkData(scene: TrunkScene, opts?: { preserveViewport?: boolean; staggerMs?: number }): void {
     if (this.destroyed) return;
     this.trunkMode = true;
+    this.swapGen++; // 直换接管：作废 cancelTransition 排队的兜底换景
+    this.clearTrunkClickDefer(); // 换景取消未派发的簇单击 defer（旧簇 id 不得拽进新场景）
     this.pendingSeed = null;
     this.trunkSceneRef = scene;
     const nodes: EngineNode[] = [
@@ -568,6 +582,7 @@ export class PixiGraphEngine {
    */
   playSceneTransition(dir: 'enter' | 'exit', swap: () => void, anchorClusterId: string): void {
     if (this.transitionActive) return; // 过渡中：忽略（不排队、不 swap）
+    this.swapGen++; // 新过渡接管：作废 cancelTransition 排队的兜底换景
     // 早退：无动画直接换景（matchMedia 不存在按 true = 减动效环境不放动画）
     const reduceMotion =
       typeof window.matchMedia !== 'function' ||
@@ -589,12 +604,14 @@ export class PixiGraphEngine {
       return;
     }
     this.transitionActive = true;
+    this.pendingSwap = swap; // 第一段被打断时由 cancelTransition 兜底补执行
     const kEnd = this.transitionKEnd(anchor.radius);
     const { tx, ty } = this.centerTransformOn(anchor.x, anchor.y, kEnd);
     // 进入过渡的 kEnd 远超 K_MAX：clampK=false（瞬时相机位；用户手势仍受 d3-zoom scaleExtent 约束）
     this.animateToViewport(tx, ty, kEnd, TRANSITION_MS, { clampK: false });
     if (this.viewportAnim) {
       this.viewportAnim.onDone = () => {
+        this.pendingSwap = null; // 正常路径消费
         swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
         const fit = this.getViewport();
         const deep = this.centerTransformOn(0, 0, kEnd);
@@ -633,10 +650,29 @@ export class PixiGraphEngine {
   }
 
   /** 过渡中断清理（用户 zoom 手势 / 宿主数据推送 / destroy）：相机动画与过渡标志一起清，
-   *  不让过渡卡死导航。T3 提为 public——页面数据推送 effect 在任何 push 前先调它。 */
+   *  不让过渡卡死导航。T3 提为 public——页面数据推送 effect 在任何 push 前先调它。
+   *  enter 第一段被中断且换景未执行 → 兜底补执行（微任务里跑：不在 d3-zoom 事件回调
+   *  里同步重建场景；swap 内部已对新场景瞬时 fit，相机静默落位不续动画）。 */
   cancelTransition(): void {
     this.transitionActive = false;
     this.viewportAnim = null;
+    const swap = this.pendingSwap;
+    this.pendingSwap = null;
+    if (!swap) return;
+    const gen = ++this.swapGen;
+    queueMicrotask(() => {
+      // 期间有新过渡/直换接管（gen 变动）或已销毁 → 旧兜底作废
+      if (this.destroyed || gen !== this.swapGen) return;
+      swap();
+    });
+  }
+
+  /** 取消未派发的簇单击 defer（换景时调用：点簇后 250ms 窗内换景，旧簇 id 不得拽进新场景）。 */
+  private clearTrunkClickDefer(): void {
+    if (this.trunkClickDefer) {
+      clearTimeout(this.trunkClickDefer);
+      this.trunkClickDefer = null;
+    }
   }
 
   /** 过渡目标缩放：锚圆直径铺满视口短边 ×TRANSITION_K_FILL（r 钳下限 4 防小圆爆 k）。 */
