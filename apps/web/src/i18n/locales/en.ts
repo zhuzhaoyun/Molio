@@ -690,7 +690,9 @@ const en: Record<string, string> = {
   'graph.trunkDegenerate': 'Cluster structure is weak — switch to full view for the original graph',
   'graph.trunkClustersLabel': 'clusters',
   'graph.trunkHubsLabel': 'hubs',
-  'graph.trunkExpandedLabel': 'expanded',
+  // enter navigation (T3): breadcrumbs + layer back
+  'graph.crumbRoot': 'All',
+  'graph.layerBack': 'Back',
   // One-click image export (sharing / acquisition)
   'graph.export': 'Export image',
   'graph.exportDownload': 'Download PNG',

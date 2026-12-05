@@ -52,15 +52,10 @@ import {
   trunkEdgeWidth,
   trunkEdgeAlpha,
   trunkClusterColor,
-  layoutChildClusters,
-  budgetChildLabels,
-  blendChildPlacements,
   findClusterDeep,
   topIdOf,
   segmentRingAngles,
   type TrunkScene,
-  type ChildPlacement,
-  type TrunkCluster,
 } from '../trunkScene';
 import {
   clamp,
@@ -75,7 +70,6 @@ import {
   type GraphDegreeNode,
 } from './graphUtils';
 import { selectLabels, type LabelLodNode } from '../labelLod';
-import type { ExpansionPayload } from '../trunkExpand';
 
 // ── Public types ──
 
@@ -94,7 +88,7 @@ export interface EngineNode {
 export interface EngineEdge {
   source: string;
   target: string;
-  /** trunk 展开 spoke（成员↔收起团）的真实边数：宽 ∝ log（trunkExpand.buildExpansion 产出） */
+  /** trunk 聚合边的真实边数：宽 ∝ log（进入式导航 T3：展开 spoke 机器已删，聚合边语义不变） */
   trunkWeight?: number;
 }
 
@@ -103,10 +97,8 @@ export interface EngineCallbacks {
   onNodeClick?: (key: string, node: EngineNode) => void;
   onNodeDoubleClick?: (key: string, node: EngineNode) => void;
   onHoverChange?: (key: string | null) => void;
-  /** trunk 模式：单击簇团（H1 过渡期行为由宿主决定：切全量+框邻域） */
+  /** trunk 模式：单击簇团（进入式导航 T3：宿主 enterCluster 进入该簇的场景/成员层） */
   onTrunkClusterClick?: (clusterId: string) => void;
-  /** trunk 展开：点「收起」chip（H2）——宿主调 collapseTrunkCluster */
-  onTrunkCollapseClick?: (clusterId: string) => void;
   /** trunk blob hover（仅簇团节点触发）：屏幕坐标为 canvas 内 CSS px，r 为世界半径。
    *  null = 离开（立即回调，不等 150ms hover 迟滞）。 */
   onClusterHover?: (payload: { clusterId: string; sx: number; sy: number; r: number } | null) => void;
@@ -204,9 +196,6 @@ const COLLIDE_ITERATIONS = GRAPH_LAYOUT_RECIPE.collideIterations;
 /** 标签 LOD（H2 统一规则 labelLod.ts）：屏幕直径阈值 + 同屏可见总数上限（防汤，代拍 B） */
 const LABEL_MIN_SCREEN_DIAMETER = 8;
 const LABEL_MAX_ONSCREEN = 60;
-/** 子域标签的缩放门控阈值（验收反馈 2026-12-03）：子域屏幕直径过阈才显名——
- *  全局远景不画子域名（压字根治），聚焦/放大后浮现；碰撞让位由贪心布局兜底。 */
-const CHILD_LABEL_MIN_SCREEN_DIAMETER = 12;
 /** 标签与节点顶部的屏幕间距（px，不随缩放变化） */
 const LABEL_GAP_SCREEN = 4;
 /** 标签碰撞检测的四周留白（stage-local 单位） */
@@ -265,11 +254,7 @@ export class PixiGraphEngine {
   private canvas!: HTMLCanvasElement;
   private stage!: Container;
   private labelsLayer!: Container<Text>;
-  /** 收起 chip 顶层（在成员/标签之上——chip 是展开态的主出口，被盖住等于没有） */
-  private chipsLayer!: Container<ContainerChild>;
   private nodesLayer!: Container<ContainerChild>;
-  /** 嵌套子域层（nodes 之上 labels 之下）：大簇内部子域 blob，随父团平移（换核设计 §五） */
-  private trunkChildrenLayer!: Container<ContainerChild>;
   private linkLayer!: Container<Graphics>;
   /** P0-2：全部边共用这一个 Graphics（替代 per-link Graphics，23k 边 23k→1 显示对象） */
   private edgesGfx!: Graphics;
@@ -356,43 +341,9 @@ export class PixiGraphEngine {
    *  用户 zoom 手势立即清零（不让过渡卡死导航）。 */
   private transitionActive = false;
 
-  // ── trunk 展开/收起（H2，设计 §4.1）──
-  /** 当前 trunk 场景（collapse 重建聚合边 / chip 文案用；setTrunkData 存、setData 清） */
+  // ── trunk 场景（进入式导航 T3：就地展开机器已删，引擎只认「当前场景」）──
+  /** 当前 trunk 场景（分段环绘制 / getTrunkClustersInfo 用；setTrunkData 存、setData 清） */
   private trunkSceneRef: TrunkScene | null = null;
-  /** 展开时 blob 坐标缓存：收起回位（G：再展开复用由宿主缓存位置，blob 位由引擎记） */
-  private trunkBlobPos = new Map<string, { x: number; y: number }>();
-  /** 已展开簇：clusterId → 质心（chip 锚点 + appendTrunkMembers 的兜底锚） */
-  private trunkExpanded = new Map<string, { centroid: { x: number; y: number } }>();
-  /** 已展开簇的成员 key 集（收起移除用；重复注入幂等） */
-  private trunkExpandedMembers = new Map<string, Set<string>>();
-  /** 收起动画进行中的簇（applyCollapse 落地前阻止再次展开/追加） */
-  private trunkCollapsing = new Set<string>();
-  /** 收起动画完成定时器（destroy 清理） */
-  private trunkCollapseTimers = new Set<ReturnType<typeof setTimeout>>();
-  /** 各簇展开载荷（收起后给其他已展开簇重挂 spoke 用——pair 去重保证幂等） */
-  private trunkPayloads = new Map<string, ExpansionPayload>();
-  /** 收起 chip 显示对象（挂 chipsLayer 顶层；pointertap → onTrunkCollapseClick）+ 团心 sim 坐标（resize 重定位） */
-  private trunkChips = new Map<string, { root: Container; centroid: { x: number; y: number } }>();
-  /**
-   * 嵌套子域层（换核设计 §五）：超上限大簇的子域 blob 集合（挂 trunkChildrenLayer，
-   * nodes 之上、labels 之下）。**不进 TRUNK_FORCE**——相对偏移由纯层 layoutChildClusters
-   * 定（确定性排布），renderFrame 里随父团节点平移；展开/场景重建时随 blob 销毁。
-   * 常显标签走统一 LOD（验收反馈 2026-12-03）：恒定屏幕字号 + 缩放门控 + 贪心碰撞
-   * （syncLabels 里与节点标签同一次贪心排布互让），预算外子域 hover 浮现完整名。
-   */
-  private trunkChildren = new Map<
-    string,
-    {
-      root: Container;
-      placements: Map<string, ChildPlacement>;
-      /** 常显子域标签（预算内）：屏幕恒定字号；w/h 为 scale=1 实测（盒模型口径同节点标签） */
-      labels: Array<{ text: Text; lx: number; ly: number; r: number; w: number; h: number }>;
-      /** 「+K」计数（预算外的质心）：r = 溢出子域的最小半径（缩放门控口径） */
-      overflow: { text: Text; lx: number; ly: number; r: number; w: number; h: number } | null;
-      /** 预算外子域 hover 浮现的完整名（tooltip 语义：不进贪心、hover 期间常亮） */
-      hoverTexts: Text[];
-    }
-  >();
   /** 簇团单击的延迟派发定时器（双击取消窗） */
   private trunkClickDefer: ReturnType<typeof setTimeout> | null = null;
 
@@ -461,12 +412,8 @@ export class PixiGraphEngine {
 
     this.linkLayer = new Container<Graphics>({ zIndex: 1, isRenderGroup: true, sortableChildren: true });
     this.nodesLayer = new Container<Graphics>({ zIndex: 2, isRenderGroup: true });
-    // 嵌套子域层：与 nodes 同 zIndex、addChild 在后 → 盖在父团 blob 之上、labels 之下
-    this.trunkChildrenLayer = new Container<ContainerChild>({ zIndex: 2, isRenderGroup: true });
     this.labelsLayer = new Container<Text>({ zIndex: 3, isRenderGroup: true });
-    // 收起 chip 独立顶层（H2 验收反馈：与成员同层时，后续批次的成员会盖住团心的 chip）
-    this.chipsLayer = new Container<ContainerChild>({ zIndex: 4, isRenderGroup: true });
-    this.stage.addChild(this.linkLayer, this.nodesLayer, this.trunkChildrenLayer, this.labelsLayer, this.chipsLayer);
+    this.stage.addChild(this.linkLayer, this.nodesLayer, this.labelsLayer);
 
     this.selectionGfx = new Graphics();
     this.nodesLayer.addChild(this.selectionGfx);
@@ -534,8 +481,6 @@ export class PixiGraphEngine {
     if (this.destroyed) return;
     this.trunkMode = false;
     this.pendingSeed = seed ?? null;
-    for (const entry of this.trunkChildren.values()) entry.root.destroy({ children: true });
-    this.trunkChildren.clear(); // 退出 trunk：子域层撤场
     this.buildAndRender(
       nodes,
       edges.map((e) => ({ ...e })),
@@ -559,12 +504,6 @@ export class PixiGraphEngine {
     this.trunkMode = true;
     this.pendingSeed = null;
     this.trunkSceneRef = scene;
-    // 场景重建 = 展开态清零（刷新保态由宿主 matchExpansionsOnRefresh 后重注入；chip 随层销毁）
-    this.trunkBlobPos.clear();
-    this.trunkExpanded.clear();
-    this.trunkExpandedMembers.clear();
-    this.trunkPayloads.clear();
-    this.trunkChips.clear();
     const nodes: EngineNode[] = [
       ...scene.hubs.map((h) => ({
         key: h.key,
@@ -583,194 +522,12 @@ export class PixiGraphEngine {
     ];
     const edges: EngineEdge[] = scene.links.map((l) => ({ source: l.source, target: l.target }));
     this.buildAndRender(nodes, edges, scene, opts?.preserveViewport ?? false);
-    this.rebuildTrunkChildren();
     // 场景 stagger（进入式导航 T2）：逐节点淡入；motionMode 降质 = 直接落位
     const staggerMs = opts?.staggerMs ?? 0;
     if (staggerMs > 0 && !this.motionMode) this.applySceneStagger(staggerMs);
   }
 
-  /**
-   * 重建嵌套子域层（换核设计 §五·形态 A）：大簇内部子域 blob——确定性排布
-   * （layoutChildClusters，贪心环装）+ 标签预算（top-5 常显 + 「+K」计数）。
-   * **不进 TRUNK_FORCE**：Container 原点钉在父团节点位置，renderFrame 随父平移。
-   * v1 非交互（下钻交互 Task 6 接线）；nodeScale 变更后随下次 setTrunkData 生效。
-   */
-  private rebuildTrunkChildren(): void {
-    for (const entry of this.trunkChildren.values()) entry.root.destroy({ children: true });
-    this.trunkChildren.clear();
-    const scene = this.trunkSceneRef;
-    if (!scene) return;
-    for (const cluster of scene.clusters) {
-      if (!cluster.children || cluster.children.length === 0) continue;
-      this.buildTrunkChildrenOf(cluster);
-    }
-    this.geometryDirty = true;
-  }
-
-  /** 单簇的子域层构建（rebuild 全量 / restoreBlobNode 收起回位单簇复用；placement 可注入校正结果） */
-  private buildTrunkChildrenOf(
-    cluster: TrunkCluster,
-    placementOverride?: ReadonlyMap<string, ChildPlacement>,
-  ): void {
-    if (!cluster.children || cluster.children.length === 0) return;
-    const parentR = trunkBlobRadius(cluster.size) * this.nodeScale;
-    const placement = placementOverride ?? layoutChildClusters(cluster.children, parentR);
-    const budget = budgetChildLabels(cluster.children);
-    // passive：root 自身不命中，但不剪枝子树——子域 Graphics 可点（下钻，换核设计 §五）
-    const root = new Container({ eventMode: 'passive' });
-    const entry = {
-      root,
-      placements: placement as Map<string, ChildPlacement>,
-      labels: [] as Array<{ text: Text; lx: number; ly: number; r: number; w: number; h: number }>,
-      overflow: null as { text: Text; lx: number; ly: number; r: number; w: number; h: number } | null,
-      hoverTexts: [] as Text[],
-    };
-    let overflowX = 0;
-    let overflowY = 0;
-    let overflowN = 0;
-    let overflowMinR = Infinity;
-    for (const child of cluster.children) {
-      const p = placement.get(child.id);
-      if (!p) continue;
-      const color = trunkClusterColor(child.id);
-      const g = new Graphics()
-        .ellipse(p.x, p.y, p.r, p.r)
-        .fill({ color, alpha: 0.3 })
-        .stroke({ width: 1, color, alpha: 0.8 });
-      g.eventMode = 'static';
-      g.hitArea = new Circle(p.x, p.y, Math.max(p.r, 6));
-      g.cursor = 'pointer';
-      const childId = child.id;
-      g.on('pointertap', () => {
-        if (!this.dragging) this.callbacks.onTrunkClusterClick?.(childId);
-      });
-      // 预算外子域 hover 浮现完整名（设计 §五克制规则②；预算内常显不重复挂）
-      if (!budget.visible.includes(child.id)) {
-        let hoverLabel: Text | null = null;
-        g.on('pointerover', () => {
-          if (hoverLabel) return;
-          hoverLabel = new Text({
-            eventMode: 'none',
-            text: child.label,
-            anchor: { x: 0.5, y: 0.5 },
-            style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
-            resolution: window.devicePixelRatio * 4,
-          });
-          hoverLabel.scale.set(1 / this.currentTransform.k); // 恒定屏幕字号
-          hoverLabel.position.set(p.x, p.y);
-          entry.hoverTexts.push(hoverLabel); // k 变化时随批同步 scale
-          root.addChild(hoverLabel);
-        });
-        g.on('pointerout', () => {
-          if (!hoverLabel) return;
-          const hi = entry.hoverTexts.indexOf(hoverLabel);
-          if (hi !== -1) entry.hoverTexts.splice(hi, 1);
-          hoverLabel.destroy();
-          hoverLabel = null;
-        });
-      }
-      root.addChild(g);
-      if (budget.visible.includes(child.id)) {
-        const t = new Text({
-          eventMode: 'none',
-          text: child.label,
-          anchor: { x: 0.5, y: 0.5 },
-          style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
-          resolution: window.devicePixelRatio * 4,
-        });
-        const w = t.width;
-        const h = t.height; // scale=1 实测（盒模型口径同节点标签 labelW/labelH）
-        t.scale.set(1 / this.currentTransform.k); // 恒定屏幕字号（原世界字号随缩放涨糊）
-        t.visible = false; // 先灭后亮：syncLabels 门控 + 贪心碰撞后点亮
-        t.position.set(p.x, p.y);
-        entry.labels.push({ text: t, lx: p.x, ly: p.y, r: p.r, w, h });
-        root.addChild(t);
-      } else {
-        overflowX += p.x;
-        overflowY += p.y;
-        overflowN++;
-        overflowMinR = Math.min(overflowMinR, p.r);
-      }
-    }
-    if (overflowN > 0) {
-      const t = new Text({
-        eventMode: 'none',
-        text: `+${budget.overflow}`,
-        anchor: { x: 0.5, y: 0.5 },
-        style: { fontSize: 10, fill: this.theme.label, fontFamily: LABEL_FONT },
-        resolution: window.devicePixelRatio * 4,
-      });
-      const w = t.width;
-      const h = t.height;
-      t.scale.set(1 / this.currentTransform.k);
-      t.visible = false;
-      t.position.set(overflowX / overflowN, overflowY / overflowN);
-      entry.overflow = {
-        text: t,
-        lx: overflowX / overflowN,
-        ly: overflowY / overflowN,
-        r: overflowMinR,
-        w,
-        h,
-      };
-      root.addChild(t);
-    }
-    this.trunkChildrenLayer.addChild(root);
-    this.trunkChildren.set(cluster.id, entry);
-  }
-
-  /**
-   * 子域质心校正（换核设计 §五）：布局 worker 就绪后**一次**调用——把确定性排布向
-   * 「成员质心（父团相对系）」混合（blendChildPlacements，含分离迭代与钳圆）。
-   * 幂等语义由调用方的一次性标志保证；引擎侧重建该簇子域层。
-   */
-  applyChildPlacementCorrection(clusterId: string, centroids: ReadonlyMap<string, { x: number; y: number }>): void {
-    if (this.destroyed || !this.trunkMode || !this.trunkSceneRef) return;
-    const cluster = findClusterDeep(this.trunkSceneRef.clusters, clusterId);
-    if (!cluster || !cluster.children?.length) return;
-    const parentR = trunkBlobRadius(cluster.size) * this.nodeScale;
-    const placement = blendChildPlacements(cluster.children, parentR, centroids);
-    this.removeTrunkChildrenOf(cluster.id);
-    this.buildTrunkChildrenOf(cluster, placement);
-    this.geometryDirty = true;
-  }
-
-  /** 销毁单簇子域层（展开时 blob 移除，子域随之撤场） */
-  private removeTrunkChildrenOf(clusterId: string): void {
-    const entry = this.trunkChildren.get(clusterId);
-    if (!entry) return;
-    this.trunkChildren.delete(clusterId);
-    entry.root.destroy({ children: true });
-  }
-
-  /** E2E/调试钩子：嵌套子域现状（父簇 id/size → 子域列表 + 当前落位）；无子域 → 空数组 */
-  getTrunkChildrenInfo(): Array<{
-    id: string;
-    size: number;
-    children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
-  }> {
-    if (!this.trunkSceneRef) return [];
-    const out: Array<{
-      id: string;
-      size: number;
-      children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
-    }> = [];
-    for (const c of this.trunkSceneRef.clusters) {
-      if (!c.children?.length) continue;
-      const placements = this.trunkChildren.get(c.id)?.placements;
-      out.push({
-        id: c.id,
-        size: c.size,
-        children: c.children.map((ch) => {
-          const p = placements?.get(ch.id);
-          return { id: ch.id, label: ch.label, size: ch.size, x: p?.x ?? 0, y: p?.y ?? 0, r: p?.r ?? 0 };
-        }),
-      });
-    }
-    return out;
-  }
-
-  /** E2E：当前场景簇清单（id/size/是否复合）——替代 getTrunkChildrenInfo（T3 删）。
+  /** E2E：当前场景簇清单（id/size/是否复合）——进入式导航的「点谁可进」观测口。
    *  只列当前场景顶层（L1 子簇场景的 trunkSceneRef 就是派生场景，天然即顶层）。 */
   getTrunkClustersInfo(): Array<{ id: string; size: number; hasChildren: boolean }> {
     const out: Array<{ id: string; size: number; hasChildren: boolean }> = [];
@@ -778,420 +535,6 @@ export class PixiGraphEngine {
       out.push({ id: c.id, size: c.size, hasChildren: !!c.children?.length });
     }
     return out;
-  }
-
-  /**
-   * 展开一簇（H2，设计 §4.1）：blob 移除 → batchKeys 成员增量注入（位置由外部给：worker
-   * 布局质心对齐平移，或 mini-sim）；payload.edges 里两端此刻都在场的边一并注入（spoke 带
-   * weight、宽 ∝ log）。**不重启 sim、不 re-settle**（alpha 保持 0——反目标「整图跳动」的
-   * 防线；拖拽照常唤醒物理）。质心留「收起」chip。opts.animate 是 Task 6 过渡动画的钩子
-   * （本任务即时落位）。
-   */
-  expandTrunkCluster(
-    clusterId: string,
-    payload: ExpansionPayload,
-    positions: ReadonlyMap<string, { x: number; y: number }>,
-    batchKeys: string[],
-    opts?: { animate?: boolean },
-  ): boolean {
-    if (this.destroyed || !this.trunkMode) return false;
-    if (this.trunkCollapsing.has(clusterId)) return false; // 收起动画进行中
-    // 嵌套 id（c1.2 子域下钻，换核设计 §五）：blob 节点身份恒为**一级 id**（topIdOf 归一），
-    // 展开态键（位置/payload/chip）用完整点击 id
-    const blobId = topIdOf(clusterId);
-    const blob = this.nodeById.get(blobId);
-    if (!blob || !blob.trunkCluster) return false; // 不存在或已展开
-    const centroid = { x: blob.x ?? 0, y: blob.y ?? 0 };
-    this.trunkBlobPos.set(clusterId, centroid);
-    this.trunkPayloads.set(clusterId, payload);
-    this.pruneEdgesBy((id) => id === blobId); // 聚合边撤 + 其他簇指向本 blob 的 spoke（由本簇真实边取代）
-    this.removeSimNode(blobId);
-    this.removeTrunkChildrenOf(blobId); // 子域层随 blob 撤场（收起回位时 restoreBlobNode 复建）
-    this.addExpansionMembers(clusterId, payload, positions, batchKeys, centroid);
-    this.addExpansionEdges(payload);
-    this.addTrunkChip(clusterId, centroid);
-    // 过渡动画（设计 §4.1：300-400ms 成员从质心 stagger 外扩）；motionMode 降质 = 直接落位
-    if (opts?.animate !== false && !this.motionMode) {
-      this.animateExpansionFrom(clusterId, batchKeys, positions, centroid);
-    }
-    this.afterTrunkMutation();
-    return true;
-  }
-
-  /** 后续批次流式注入（巨簇分批，代拍 F）：只加节点 + 新变完整的边；落位后 150ms 淡入。 */
-  appendTrunkMembers(
-    clusterId: string,
-    payload: ExpansionPayload,
-    positions: ReadonlyMap<string, { x: number; y: number }>,
-    batchKeys: string[],
-  ): boolean {
-    if (this.destroyed || !this.trunkMode) return false;
-    if (this.trunkCollapsing.has(clusterId)) return false;
-    const state = this.trunkExpanded.get(clusterId);
-    if (!state) return false; // 未展开（可能已被收起/场景重建）
-    this.trunkPayloads.set(clusterId, payload);
-    this.addExpansionMembers(clusterId, payload, positions, batchKeys, state.centroid);
-    this.addExpansionEdges(payload);
-    if (!this.motionMode) this.animateBatchFadeIn(clusterId, batchKeys);
-    this.afterTrunkMutation();
-    return true;
-  }
-
-  /**
-   * 收起一簇：成员 250ms tween 回质心淡出、blob 于质心淡入（motionMode 直接落位）；
-   * 动画完成后 applyCollapse 真正撤成员/重建聚合边。聚合边按 scene.links 重建（对端
-   * 不在场的跳过——对方簇仍展开时其真实边/spoke 语义自洽），其他已展开簇的 spoke 借载荷
-   * 重挂（pair 去重幂等）。
-   */
-  collapseTrunkCluster(clusterId: string): boolean {
-    if (this.destroyed || !this.trunkMode) return false;
-    if (this.trunkCollapsing.has(clusterId)) return false; // 收起动画进行中：重入会双份重建聚合边
-    const members = this.trunkExpandedMembers.get(clusterId);
-    const blobPos = this.trunkBlobPos.get(clusterId);
-    // 嵌套 id 深解析（终审 Critical #1）：一级簇表查不到 c1.2 会把收起静默拒绝——下钻无出口
-    const clusterExists = this.trunkSceneRef
-      ? findClusterDeep(this.trunkSceneRef.clusters, clusterId) !== null
-      : false;
-    if (!members || !blobPos || !clusterExists) return false;
-    if (this.motionMode) {
-      this.applyCollapse(clusterId, members);
-      return true;
-    }
-    // blob 立即回位（alpha 0 淡入），成员向质心收拢淡出
-    const blobRd = this.restoreBlobNode(clusterId);
-    if (blobRd) blobRd.gfx.alpha = 0;
-    this.trunkCollapsing.add(clusterId);
-    const tweenKey = `collapse:${clusterId}`;
-    this.tweens.get(tweenKey)?.stop();
-    const group = new Group();
-    const chip = this.trunkChips.get(clusterId);
-    for (const key of members) {
-      const node = this.nodeById.get(key);
-      const rd = this.nodeRenderData.find((r) => r.simulationData.id === key);
-      if (!node || !rd || node.x == null || node.y == null) continue;
-      const from = { x: node.x, y: node.y };
-      const holder = { t: 0 };
-      group.add(
-        new Tween(holder)
-          .to({ t: 1 }, 250)
-          .onUpdate(() => {
-            const e = easeCubicOut(holder.t);
-            node.x = from.x + (blobPos.x - from.x) * e;
-            node.y = from.y + (blobPos.y - from.y) * e;
-            rd.gfx.alpha = 1 - holder.t;
-            this.geometryDirty = true;
-          }),
-      );
-    }
-    if (blobRd) {
-      const holder = { t: 0 };
-      group.add(
-        new Tween(holder)
-          .to({ t: 1 }, 250)
-          .onUpdate(() => {
-            blobRd.gfx.alpha = holder.t;
-          }),
-      );
-    }
-    if (chip) {
-      const holder = { t: 0 };
-      group.add(
-        new Tween(holder)
-          .to({ t: 1 }, 150)
-          .onUpdate(() => {
-            chip.root.alpha = 1 - holder.t;
-          }),
-      );
-    }
-    group.getAll().forEach((tw) => tw.start());
-    this.tweens.set(tweenKey, makeTweenNode(group));
-    this.tweenUntil = Math.max(this.tweenUntil, performance.now() + 350);
-    const timer = setTimeout(() => {
-      this.trunkCollapseTimers.delete(timer);
-      this.applyCollapse(clusterId, members);
-    }, 280);
-    this.trunkCollapseTimers.add(timer);
-    return true;
-  }
-
-  /** e2e/调试：当前展开簇 id 列表。 */
-  getTrunkExpandedClusters(): string[] {
-    return [...this.trunkExpanded.keys()];
-  }
-
-  /** e2e 点 chip 用：收起 chip 的 canvas 内 CSS px 坐标（测试自行加 getBoundingClientRect）。 */
-  getTrunkCollapseChipPos(clusterId: string): { sx: number; sy: number } | null {
-    const chip = this.trunkChips.get(clusterId);
-    if (!chip) return null;
-    const t = this.currentTransform;
-    return { sx: chip.root.x * t.k + t.x, sy: chip.root.y * t.k + t.y };
-  }
-
-  // ── trunk 展开的私有机器 ──
-
-  private addExpansionMembers(
-    clusterId: string,
-    payload: ExpansionPayload,
-    positions: ReadonlyMap<string, { x: number; y: number }>,
-    batchKeys: string[],
-    centroid: { x: number; y: number },
-  ): void {
-    const memberSet = this.trunkExpandedMembers.get(clusterId) ?? new Set<string>();
-    this.trunkExpandedMembers.set(clusterId, memberSet);
-    this.trunkExpanded.set(clusterId, { centroid });
-    const byKey = new Map(payload.memberNodes.map((m) => [m.key, m] as const));
-    batchKeys.forEach((key, i) => {
-      if (this.nodeById.has(key) || memberSet.has(key)) return; // 幂等
-      const m = byKey.get(key);
-      if (!m) return;
-      const p = positions.get(key);
-      // 缺位兜底：质心外黄金角散布（确定性），别让成员叠在质心上
-      const ring = 24 * Math.sqrt(i + 1);
-      const ang = Math.PI * (3 - Math.sqrt(5)) * i;
-      const node: SimNode = {
-        id: key,
-        text: m.label,
-        path: m.path,
-        linkCount: m.linkCount,
-        nodeType: m.nodeType ?? null,
-        dead: false,
-        radius: this.radiusOf({ linkCount: m.linkCount }),
-        rank: 0,
-        x: p ? p.x : centroid.x + ring * Math.cos(ang),
-        y: p ? p.y : centroid.y + ring * Math.sin(ang),
-      };
-      this.nodes.push(node);
-      this.nodeById.set(key, node);
-      memberSet.add(key);
-      this.nodeRenderData.push(this.makeNodeRenderData(node));
-    });
-  }
-
-  /** 注入 payload 里「两端此刻都在场」的边（真实边优先于 spoke——去重按 pair，先到先得）。 */
-  private addExpansionEdges(payload: ExpansionPayload): void {
-    const existing = new Set<string>();
-    for (const l of this.links) {
-      const s = (l.source as SimNode).id;
-      const t = (l.target as SimNode).id;
-      existing.add(s < t ? `${s}${TRUNK_PAIR_SEP}${t}` : `${t}${TRUNK_PAIR_SEP}${s}`);
-    }
-    for (const e of payload.edges) {
-      const s = this.nodeById.get(e.source);
-      const t = this.nodeById.get(e.target);
-      if (!s || !t) continue; // 对端不在场（后续批次补 / 收起簇以外的对象）
-      const pair = e.source < e.target ? `${e.source}${TRUNK_PAIR_SEP}${e.target}` : `${e.target}${TRUNK_PAIR_SEP}${e.source}`;
-      if (existing.has(pair)) continue;
-      existing.add(pair);
-      const link: SimLink = { source: s, target: t, trunkWeight: e.weight };
-      this.links.push(link);
-      this.linkRenderData.push(this.makeLinkRenderData(link));
-    }
-  }
-
-  /** 按 predicate 撤边（this.links 与 linkRenderData 同步过滤；边绘制走 edgesGfx 整体重画）。 */
-  private pruneEdgesBy(shouldPrune: (nodeId: string) => boolean): void {
-    const keepLinks: SimLink[] = [];
-    const keepRd: LinkRenderData[] = [];
-    for (let i = 0; i < this.links.length; i++) {
-      const l = this.links[i]!;
-      const s = l.source as SimNode;
-      const t = l.target as SimNode;
-      if (shouldPrune(s.id) || shouldPrune(t.id)) continue;
-      keepLinks.push(l);
-      keepRd.push(this.linkRenderData[i]!);
-    }
-    this.links = keepLinks;
-    this.linkRenderData = keepRd;
-  }
-
-  private removeSimNode(key: string): void {
-    const idx = this.nodeRenderData.findIndex((rd) => rd.simulationData.id === key);
-    if (idx >= 0) {
-      const rd = this.nodeRenderData[idx]!;
-      rd.gfx.destroy();
-      rd.label.destroy();
-      this.nodeRenderData.splice(idx, 1);
-    }
-    this.nodes = this.nodes.filter((n) => n.id !== key);
-    this.nodeById.delete(key);
-  }
-
-  private addTrunkChip(clusterId: string, centroid: { x: number; y: number }): void {
-    const cluster = this.trunkSceneRef ? findClusterDeep(this.trunkSceneRef.clusters, clusterId) : null;
-    const root = new Container({ interactive: true, eventMode: 'static' });
-    root.hitArea = new Circle(0, 0, 18);
-    root.cursor = 'pointer';
-    const circle = new Graphics()
-      .circle(0, 0, 13)
-      .fill({ color: this.theme.bg, alpha: 0.95 })
-      .stroke({ width: 2, color: trunkClusterColor(clusterId) });
-    const label = new Text({
-      interactive: false,
-      eventMode: 'none',
-      text: `✕ ${cluster?.label ?? clusterId}`,
-      anchor: { x: 0.5, y: 0.5 },
-      style: { fontSize: 12, fill: this.theme.label, fontFamily: LABEL_FONT },
-      resolution: window.devicePixelRatio * 4,
-    });
-    root.addChild(circle, label);
-    root.position.set(centroid.x + this.width / 2, centroid.y + this.height / 2);
-    root.on('pointertap', () => {
-      if (!this.dragging) this.callbacks.onTrunkCollapseClick?.(clusterId);
-    });
-    this.chipsLayer.addChild(root);
-    this.trunkChips.set(clusterId, { root, centroid: { x: centroid.x, y: centroid.y } });
-  }
-
-  private removeTrunkChip(clusterId: string): void {
-    const chip = this.trunkChips.get(clusterId);
-    if (!chip) return;
-    this.trunkChips.delete(clusterId);
-    chip.root.destroy({ children: true });
-  }
-
-  /** 展开过渡（设计 §4.1）：成员从质心 350ms easeCubicOut 外扩 + 淡入，stagger 3ms/人封顶 150ms。 */
-  private animateExpansionFrom(
-    clusterId: string,
-    batchKeys: string[],
-    finalPos: ReadonlyMap<string, { x: number; y: number }>,
-    centroid: { x: number; y: number },
-  ): void {
-    const tweenKey = `expand:${clusterId}`;
-    this.tweens.get(tweenKey)?.stop();
-    const byId = new Map(this.nodeRenderData.map((rd) => [rd.simulationData.id, rd] as const));
-    const group = new Group();
-    let maxEnd = 0;
-    batchKeys.forEach((key, i) => {
-      const node = this.nodeById.get(key);
-      const rd = byId.get(key);
-      const to = finalPos.get(key);
-      if (!node || !rd || !to) return;
-      const delay = Math.min(i * 3, 150);
-      node.x = centroid.x; // 起点钉质心，tween 拉向落位
-      node.y = centroid.y;
-      rd.gfx.alpha = 0;
-      const holder = { t: 0 };
-      group.add(
-        new Tween(holder)
-          .to({ t: 1 }, 350)
-          .delay(delay)
-          .onUpdate(() => {
-            const e = easeCubicOut(holder.t);
-            node.x = centroid.x + (to.x - centroid.x) * e;
-            node.y = centroid.y + (to.y - centroid.y) * e;
-            rd.gfx.alpha = holder.t;
-            this.geometryDirty = true;
-          }),
-      );
-      maxEnd = Math.max(maxEnd, delay + 350);
-    });
-    group.getAll().forEach((tw) => tw.start());
-    this.tweens.set(tweenKey, makeTweenNode(group));
-    this.tweenUntil = Math.max(this.tweenUntil, performance.now() + maxEnd + 100);
-  }
-
-  /** 后续批次淡入（150ms，位置已在落位——只动 alpha，不占几何重画）。 */
-  private animateBatchFadeIn(clusterId: string, batchKeys: string[]): void {
-    const byId = new Map(this.nodeRenderData.map((rd) => [rd.simulationData.id, rd] as const));
-    const group = new Group();
-    for (const key of batchKeys) {
-      const rd = byId.get(key);
-      if (!rd) continue;
-      rd.gfx.alpha = 0;
-      const holder = { t: 0 };
-      group.add(
-        new Tween(holder)
-          .to({ t: 1 }, 150)
-          .onUpdate(() => {
-            rd.gfx.alpha = holder.t;
-          }),
-      );
-    }
-    if (group.getAll().length === 0) return;
-    group.getAll().forEach((tw) => tw.start());
-    this.tweens.set(`expand:${clusterId}`, makeTweenNode(group)); // 覆写已完结的首批组
-    this.tweenUntil = Math.max(this.tweenUntil, performance.now() + 250);
-  }
-
-  /** 收起的实际落地（动画完结后）：撤成员/重建聚合边/重挂他簇 spoke。 */
-  private applyCollapse(clusterId: string, members: Set<string>): void {
-    this.trunkCollapsing.delete(clusterId);
-    for (const key of members) this.removeSimNode(key);
-    this.pruneEdgesBy((id) => members.has(id));
-    this.trunkExpandedMembers.delete(clusterId);
-    this.trunkBlobPos.delete(clusterId);
-    this.trunkExpanded.delete(clusterId);
-    this.removeTrunkChip(clusterId);
-    this.restoreBlobNode(clusterId); // 幂等：动画路径已提前恢复则跳过
-    // 本簇聚合边重建（hub/其他 blob 在场的）；按 pair 去重——重入/他簇 spoke 重挂路径
-    // 可能与 scene.links 撞对（终审 minor：双击 chip 曾双份重建）
-    const seenPairs = new Set(this.links.map((l) => {
-      const s = (l.source as SimNode).id;
-      const t = (l.target as SimNode).id;
-      return s < t ? `${s}${TRUNK_PAIR_SEP}${t}` : `${t}${TRUNK_PAIR_SEP}${s}`;
-    }));
-    const topId = topIdOf(clusterId); // 聚合边端点是一级簇 id（终审 Critical #2）
-    for (const l of this.trunkSceneRef?.links ?? []) {
-      if (l.source !== topId && l.target !== topId) continue;
-      const other = l.source === topId ? l.target : l.source;
-      if (!this.nodeById.has(other) || other === topId) continue;
-      const pair = clusterId < other ? `${clusterId}${TRUNK_PAIR_SEP}${other}` : `${other}${TRUNK_PAIR_SEP}${clusterId}`;
-      if (seenPairs.has(pair)) continue;
-      seenPairs.add(pair);
-      const link: SimLink = {
-        source: this.nodeById.get(topId)!,
-        target: this.nodeById.get(other)!,
-        trunkWeight: l.weight,
-      };
-      this.links.push(link);
-      this.linkRenderData.push(this.makeLinkRenderData(link));
-    }
-    // 其他已展开簇的 spoke 现在能落回本 blob（幂等去重，真实边优先）
-    for (const [otherId, otherPayload] of this.trunkPayloads) {
-      if (otherId === clusterId) continue;
-      this.addExpansionEdges(otherPayload);
-    }
-    this.afterTrunkMutation();
-  }
-
-  /** blob 回 trunkBlobPos 缓存位（不跳位）。已存在（动画路径提前恢复）→ null。 */
-  private restoreBlobNode(clusterId: string): NodeRenderData | null {
-    // 嵌套 id（子域下钻后收起）：blob 节点身份恢复为**一级 id**（expandTrunkCluster 的镜像）
-    const topId = clusterId.includes('.') ? clusterId.slice(0, clusterId.indexOf('.')) : clusterId;
-    if (this.nodeById.has(topId)) return null;
-    const blobPos = this.trunkBlobPos.get(clusterId);
-    const cluster = this.trunkSceneRef ? findClusterDeep(this.trunkSceneRef.clusters, topId) : null;
-    if (!blobPos || !cluster) return null;
-    const blob: SimNode = {
-      id: topId,
-      text: cluster.label,
-      path: '',
-      linkCount: 0,
-      trunkCluster: { size: cluster.size },
-      radius: this.radiusOf({ linkCount: 0, trunkCluster: { size: cluster.size } }),
-      rank: 0,
-      x: blobPos.x,
-      y: blobPos.y,
-    };
-    this.nodes.push(blob);
-    this.nodeById.set(topId, blob); // 键 = 一级 id（与 blob.id 同域；终审 Critical #2）
-    const rd = this.makeNodeRenderData(blob);
-    this.nodeRenderData.push(rd);
-    this.buildTrunkChildrenOf(cluster); // 收起回位：子域层随 blob 复建（展开时已销毁）
-    return rd;
-  }
-
-  /** 展开/收起/批次注入的公共收尾：选择残留守卫 + 邻域/度数重算 + 脏标记 + 全量重绘。 */
-  private afterTrunkMutation(): void {
-    if (this.selectedId !== null && !this.nodeById.has(this.selectedId)) {
-      this.selectedId = null;
-      this.selectionDirty = true;
-    }
-    if (this.hoveredNodeId !== null && !this.nodeById.has(this.hoveredNodeId)) this.hoveredNodeId = null;
-    this.recomputeAdjacencyAndRank();
-    this.lastLabelK = 0; // 新标签 scale=1：强制按当前 k 重同步全量标签
-    this.geometryDirty = true;
-    this.updateFocusAndRender();
   }
 
   /** 退回全量（setData 会隐式调用；显式调用用于宿主在 setData 前清理） */
@@ -1271,8 +614,9 @@ export class PixiGraphEngine {
     this.transitionActive = true;
     swap();
     const fit = this.getViewport();
-    // 锚点在**新场景**里解析（blob 身份恒为一级 id）；缺失 → 已换景，清标志收尾
-    const anchor = this.nodeById.get(topIdOf(anchorClusterId));
+    // 锚点在**新场景**里解析：被弹簇正是新场景里的一个 blob（完整 id 直查；
+    // topIdOf 兜底根场景——一级 blob 在根场景的旧语义）。缺失 → 已换景，清标志收尾
+    const anchor = this.nodeById.get(anchorClusterId) ?? this.nodeById.get(topIdOf(anchorClusterId));
     if (!anchor || anchor.x == null || anchor.y == null) {
       this.transitionActive = false;
       return;
@@ -1288,8 +632,9 @@ export class PixiGraphEngine {
     }
   }
 
-  /** 过渡中断清理（用户 zoom 手势 / destroy）：相机动画与过渡标志一起清，不让过渡卡死导航。 */
-  private cancelTransition(): void {
+  /** 过渡中断清理（用户 zoom 手势 / 宿主数据推送 / destroy）：相机动画与过渡标志一起清，
+   *  不让过渡卡死导航。T3 提为 public——页面数据推送 effect 在任何 push 前先调它。 */
+  cancelTransition(): void {
     this.transitionActive = false;
     this.viewportAnim = null;
   }
@@ -1553,8 +898,10 @@ export class PixiGraphEngine {
     }
   }
 
-  /** 把 simulation 坐标 (x, y) 移到屏幕中心（minimap 导航用） */
+  /** 把 simulation 坐标 (x, y) 移到屏幕中心（minimap 导航用）。
+   *  过渡窗口（T3 守卫）：非 zoom 相机操作不得孤儿化在途场景过渡——no-op。 */
   centerOnGraphPoint(x: number, y: number, opts?: { animate?: boolean; durationMs?: number }): void {
+    if (this.transitionActive) return;
     this.hasUserInteracted = true;
     const k = this.currentTransform.k;
     const tx = this.width / 2 - (x + this.width / 2) * k;
@@ -1576,35 +923,18 @@ export class PixiGraphEngine {
     return true;
   }
 
-  /** 定位并选中节点（搜索用）：平滑居中缩放 */
+  /** 定位并选中节点（搜索用）：平滑居中缩放。
+   *  过渡窗口（T3 守卫）：在途场景过渡期间返回 false（不抢相机——否则杀掉在途 leg
+   *  却不清标志，后续所有过渡被 transitionActive 吞掉）。 */
   focusNode(key: string, opts?: { targetK?: number; durationMs?: number }): boolean {
     if (this.destroyed) return false;
+    if (this.transitionActive) return false;
     const node = this.nodeById.get(key);
     if (!node || node.x == null || node.y == null) return false;
     this.selectNode(key);
     const targetK = clamp(opts?.targetK ?? 1.5, K_MIN, K_MAX);
     const tx = this.width / 2 - (node.x + this.width / 2) * targetK;
     const ty = this.height / 2 - (node.y + this.height / 2) * targetK;
-    this.animateToViewport(tx, ty, targetK, opts?.durationMs ?? 600);
-    return true;
-  }
-
-  /**
-   * 缩放聚焦一个簇团（验收反馈拍板 2026-12-03）：带子域的团（递归大簇/「其他」容器）
-   * 点击不再整簇摊成员，改为相机对准该团 + 选中反馈——「点容器看到小团」直觉兑现，
-   * 成员级下钻交给容器内的子域块（点谁摊谁）。目标 k 由团半径推（团占视口短边
-   * ~70%），钳 K_MAX；相机动画复用 focusNode 同一条 animateToViewport 链。
-   */
-  focusTrunkCluster(clusterId: string, opts?: { durationMs?: number }): boolean {
-    if (this.destroyed || !this.trunkMode) return false;
-    // blob 身份恒为一级 id（嵌套 id 场景里子域无 children，本方法不会被调）
-    const blob = this.nodeById.get(topIdOf(clusterId));
-    if (!blob || !blob.trunkCluster || blob.x == null || blob.y == null) return false;
-    this.selectNode(blob.id);
-    const r = trunkBlobRadius(blob.trunkCluster.size) * this.nodeScale;
-    const targetK = clamp((Math.min(this.width, this.height) * 0.35) / r, K_MIN, K_MAX);
-    const tx = this.width / 2 - (blob.x + this.width / 2) * targetK;
-    const ty = this.height / 2 - (blob.y + this.height / 2) * targetK;
     this.animateToViewport(tx, ty, targetK, opts?.durationMs ?? 600);
     return true;
   }
@@ -1638,20 +968,7 @@ export class PixiGraphEngine {
     return count;
   }
 
-  /** e2e/调试钩子：子域常显标签（预算内 + 「+K」除外）总数/当前可见数——缩放门控与贪心碰撞的防汤断言用 */
-  getTrunkChildLabelStats(): { total: number; visible: number } {
-    let total = 0;
-    let visible = 0;
-    for (const entry of this.trunkChildren.values()) {
-      for (const l of entry.labels) {
-        total++;
-        if (l.text.visible) visible++;
-      }
-    }
-    return { total, visible };
-  }
-
-  /** e2e 观测口：当前边总数（跨簇 spoke/真实边在场性的回归断言用，终审 #3） */
+  /** e2e 观测口：当前边总数（聚合边在场性的回归断言用） */
   getLinkCount(): number {
     return this.links.length;
   }
@@ -1707,6 +1024,8 @@ export class PixiGraphEngine {
     if (this.destroyed || this.nodes.length === 0) return null;
     // 隐藏的 pane 尺寸为 0，取景会退化成空矩形
     if (!(this.width > 0) || !(this.height > 0)) return null;
+    // 过渡窗口（T3 守卫）：在途场景过渡期间不出图（fitView 会孤儿化过渡相机）
+    if (this.transitionActive) return null;
 
     const prev = this.getViewport();
     let frame: Bounds | null = null;
@@ -1755,8 +1074,6 @@ export class PixiGraphEngine {
     if (this.refitTimer) clearTimeout(this.refitTimer);
     if (this.hoverLingerTimer) clearTimeout(this.hoverLingerTimer);
     if (this.trunkClickDefer) clearTimeout(this.trunkClickDefer);
-    for (const timer of this.trunkCollapseTimers) clearTimeout(timer);
-    this.trunkCollapseTimers.clear();
     this.pendingReframe = null;
     this.cancelTransition();
     this.tweens.forEach((t) => t.stop());
@@ -1774,7 +1091,6 @@ export class PixiGraphEngine {
       // 这里只把标签从舞台摘除（Container 级），纹理交给管道自己的销毁清扫。
       try {
         this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
-        this.chipsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
         this.nodeRenderData = [];
       } catch (err) {
         console.warn('[graph] engine destroy: label cleanup failed', err);
@@ -1935,7 +1251,6 @@ export class PixiGraphEngine {
     this.nodesLayer.removeChildren().forEach((c) => c.destroy());
     this.labelsLayer.removeChildren().forEach((c) => c.destroy());
     this.linkLayer.removeChildren().forEach((c) => c.destroy());
-    this.chipsLayer.removeChildren().forEach((c) => c.destroy());
     this.selectionGfx = new Graphics();
     this.nodesLayer.addChild(this.selectionGfx);
 
@@ -2174,11 +1489,6 @@ export class PixiGraphEngine {
       this.lastLabelK = k;
       const s = 1 / k;
       for (const rd of this.nodeRenderData) rd.label.scale.set(s, s);
-      for (const entry of this.trunkChildren.values()) {
-        for (const l of entry.labels) l.text.scale.set(s, s);
-        if (entry.overflow) entry.overflow.text.scale.set(s, s);
-        for (const h of entry.hoverTexts) h.scale.set(s, s);
-      }
     }
 
     const t = this.currentTransform;
@@ -2235,57 +1545,6 @@ export class PixiGraphEngine {
       (key) => this.focusedNeighbours.has(key) || !!rdByKey.get(key)!.simulationData.trunkCluster,
     );
 
-    // 子域标签并入同一次贪心碰撞（验收反馈 2026-12-03：容器上密密麻麻压字根治）——
-    // 缩放门控（子域屏幕直径 ≥ CHILD_LABEL_MIN_SCREEN_DIAMETER 才有资格）+ 不钉住
-    // （与 hub/blob 标签互让；跟得越近越让路，防汤第二道闸）。世界盒 = 屏幕 / k。
-    const childLabelRefs: Text[] = [];
-    const overflowRefs: Text[] = [];
-    for (const [parentId, entry] of this.trunkChildren) {
-      const node = this.nodeById.get(parentId);
-      if (!node || node.x == null || node.y == null) {
-        for (const l of entry.labels) l.text.visible = false;
-        if (entry.overflow) entry.overflow.text.visible = false;
-        continue;
-      }
-      const px = node.x + cx;
-      const py = node.y + cy;
-      for (const l of entry.labels) {
-        if (2 * l.r * k < CHILD_LABEL_MIN_SCREEN_DIAMETER) {
-          l.text.visible = false;
-          continue;
-        }
-        const w = l.w / k;
-        const h = l.h / k;
-        const pad = LABEL_PAD / k;
-        boxes.push({
-          x0: px + l.lx - w / 2 - pad,
-          x1: px + l.lx + w / 2 + pad,
-          y0: py + l.ly - h / 2 - pad,
-          y1: py + l.ly + h / 2 + pad,
-        });
-        pinned.push(false);
-        childLabelRefs.push(l.text);
-      }
-      if (entry.overflow) {
-        const o = entry.overflow;
-        if (2 * o.r * k < CHILD_LABEL_MIN_SCREEN_DIAMETER) {
-          o.text.visible = false;
-        } else {
-          const w = o.w / k;
-          const h = o.h / k;
-          const pad = LABEL_PAD / k;
-          boxes.push({
-            x0: px + o.lx - w / 2 - pad,
-            x1: px + o.lx + w / 2 + pad,
-            y0: py + o.ly - h / 2 - pad,
-            y1: py + o.ly + h / 2 + pad,
-          });
-          pinned.push(false);
-          overflowRefs.push(o.text);
-        }
-      }
-    }
-
     const visible = greedyLabelLayout(boxes, pinned);
 
     for (let i = 0; i < orderedKeys.length; i++) {
@@ -2293,13 +1552,6 @@ export class PixiGraphEngine {
       const focused = this.focusedNeighbours.has(orderedKeys[i]!);
       rd.label.visible = visible[i]!;
       rd.label.alpha = focusId !== null && !focused ? dim : 1;
-    }
-    const nodeCount = orderedKeys.length;
-    for (let j = 0; j < childLabelRefs.length; j++) {
-      childLabelRefs[j]!.visible = visible[nodeCount + j] ?? false;
-    }
-    for (let j = 0; j < overflowRefs.length; j++) {
-      overflowRefs[j]!.visible = visible[nodeCount + childLabelRefs.length + j] ?? false;
     }
   }
 
@@ -2486,12 +1738,6 @@ export class PixiGraphEngine {
     if (active) {
       // 隐藏标签：拖拽期不重测/重传标签纹理
       for (const rd of this.nodeRenderData) rd.label.visible = false;
-      // 子域常显标签同规则（拖拽期 syncLabels 跳过，不藏会冻结在旧排布上）；
-      // hover 浮现名是 tooltip 语义，事件态不变（拖拽中 pointer 已被 drag 捕获）
-      for (const entry of this.trunkChildren.values()) {
-        for (const l of entry.labels) l.text.visible = false;
-        if (entry.overflow) entry.overflow.text.visible = false;
-      }
     } else {
       this.geometryDirty = true; // 松手恢复：标签 + minimap 同步要回来
     }
@@ -2616,7 +1862,7 @@ export class PixiGraphEngine {
     this.hasUserInteracted = true;
     if (node) {
       if (node.trunkCluster) {
-        // 双击簇团 = no-op：取消第一次单击排定的展开回调（第二次 end 也会重排，此处统一清）
+        // 双击簇团 = no-op：取消第一次单击排定的进入回调（第二次 end 也会重排，此处统一清）
         if (this.trunkClickDefer) {
           clearTimeout(this.trunkClickDefer);
           this.trunkClickDefer = null;
@@ -2625,27 +1871,12 @@ export class PixiGraphEngine {
       }
       // 死链节点也触发双击（由 GraphPage 决定：新建空白页并打开）
       this.callbacks.onNodeDoubleClick?.(node.id, toEngineNode(node));
-    } else if (this.hitTrunkChip(e)) {
-      // 双击落在收起 chip 上：不触发空白 fit（chip 是收起出口，误触相机跳转很伤）
-      return;
     } else {
+      // 过渡窗口（T3 守卫）：双击空白 fit 跳过——fitView 会孤儿化在途场景过渡
+      if (this.transitionActive) return;
       this.fitView({ animate: true });
     }
   };
-
-  /** 双击命中检测（chip 版）：事件点到某 chip 屏幕位置 ≤ 20 CSS px。 */
-  private hitTrunkChip(e: MouseEvent): boolean {
-    const rect = this.canvas.getBoundingClientRect();
-    const ex = e.clientX - rect.left;
-    const ey = e.clientY - rect.top;
-    const t = this.currentTransform;
-    for (const chip of this.trunkChips.values()) {
-      const sx = chip.root.x * t.k + t.x;
-      const sy = chip.root.y * t.k + t.y;
-      if (Math.hypot(ex - sx, ey - sy) <= 20) return true;
-    }
-    return false;
-  }
 
   /** 簇团单击延迟派发（TRUNK_CLUSTER_CLICK_DEFER_MS）：双击第二击的 dblclick 事件会取消。 */
   private scheduleTrunkClusterClick(clusterId: string): void {
@@ -2698,20 +1929,6 @@ export class PixiGraphEngine {
         const y = d.y + cy;
         n.gfx.position.set(x, y);
         n.label.position.set(x, y - d.radius - LABEL_GAP_SCREEN / this.currentTransform.k);
-      }
-      // chip 跟随团心（resize 后 cx/cy 变化也能钉在簇上——deferred minor 归位）
-      for (const chip of this.trunkChips.values()) {
-        chip.root.position.set(chip.centroid.x + cx, chip.centroid.y + cy);
-      }
-      // 嵌套子域跟随父团节点（父被展开移除 → 隐藏；restoreBlobNode 复建后 Map 恢复）
-      for (const [parentId, entry] of this.trunkChildren) {
-        const node = this.nodeById.get(parentId);
-        if (!node || node.x == null || node.y == null) {
-          entry.root.visible = false;
-          continue;
-        }
-        entry.root.visible = true;
-        entry.root.position.set(node.x + cx, node.y + cy);
       }
       this.redrawEdges();
       this.edgesDirty = false;
