@@ -693,6 +693,10 @@ const en: Record<string, string> = {
   // enter navigation (T3): breadcrumbs + layer back
   'graph.crumbRoot': 'All',
   'graph.layerBack': 'Back',
+  // hover card (T4): note count / sub-cluster list / enter hint on cluster hover
+  'graph.hoverNotes': '{count} notes',
+  'graph.hoverSubclusters': '{count}+ sub-clusters',
+  'graph.hoverEnter': 'Click to enter',
   // One-click image export (sharing / acquisition)
   'graph.export': 'Export image',
   'graph.exportDownload': 'Download PNG',

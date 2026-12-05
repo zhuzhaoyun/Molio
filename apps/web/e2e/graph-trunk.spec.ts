@@ -79,6 +79,8 @@ let smallVaultId: string;
 let smallVaultDir: string;
 let degenerateVaultId: string;
 let degenerateVaultDir: string;
+/** env 门控组用例体内自建的 vault/临时目录（afterAll 统一兜底清理，见其注） */
+const gatedVaults: Array<[string | undefined, string | undefined]> = [];
 
 async function createVault(name: string, dir: string): Promise<string> {
   const res = await fetch(`${DAEMON_API}/knowledge/vaults`, {
@@ -121,6 +123,13 @@ test.afterAll(async () => {
     if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
+  // env 门控组（复合簇三用例）在用例体内建库：断言中途失败会跳过行内清理，
+  // 统一在这里兜底删库+删临时目录，避免泄漏进共享 daemon 的 vault 列表
+  for (const [id, dir] of gatedVaults) {
+    if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+  gatedVaults.length = 0;
 });
 
 test.beforeEach(async ({ page }) => {
@@ -506,6 +515,87 @@ test('刷新保态：深层进入后触发文件变更 → 仍在当前层', asy
   expect(await crumbsCount(page)).toBe(2);
 });
 
+// ─── hover 浮卡（T4）：悬停簇团 → 篇数 +（复合）子簇清单比例条 ───
+
+test('Esc 让位既有气泡：ℹ 统计开着时 Esc 只关统计、不退导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  // 开 ℹ 统计气泡（成员层：统计走成员子图口径）
+  await page.click('.graph-stats-ctrl button');
+  const pop = page.locator('.graph-stats-pop');
+  await expect(pop).toBeVisible({ timeout: 5000 });
+  // Esc：只关气泡，导航层不动（面包屑仍在 = 没退层）
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden({ timeout: 5000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible();
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('Esc 不抢隐藏 tab：图谱 tab keep-alive 隐藏时 Esc 不退其导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  expect(await crumbsCount(page)).toBe(2);
+  // 切到文件 tab（图谱 pane keep-alive 隐藏）→ 在文档视图按 Esc → 图谱导航层必须不动
+  const indexFile = page.locator('.kb-tree-item').filter({ hasText: '总目录.md' }).first();
+  await expect(indexFile).toBeVisible({ timeout: 10000 });
+  await indexFile.click();
+  await expect(page.locator('.kb-wtab.is-active')).toContainText('总目录.md', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  // 切回图谱 tab：面包屑仍在（层级没被隐藏期的 Esc 弹掉）
+  await clickNav(page, 'graph');
+  await expect(page.locator('.graph-page')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 5000 });
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('Esc 独占浮层免疫：KB 右键菜单开着时 Esc 只关菜单、不退导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  expect(await crumbsCount(page)).toBe(2);
+  // 深层时打开 KB 右键菜单（document 层 stopPropagation 独占 Esc 的浮层代表）
+  const indexFile = page.locator('.kb-tree-item').filter({ hasText: '总目录.md' }).first();
+  await expect(indexFile).toBeVisible({ timeout: 10000 });
+  await indexFile.click({ button: 'right' });
+  const menu = page.locator('.ctx-menu');
+  await expect(menu).toBeVisible({ timeout: 5000 });
+  // Esc：只关菜单，导航层不动。导航 Esc 监听必须留在 window 冒泡相位——捕获相位会
+  // 先于菜单的 stopPropagation 执行，把「菜单独占的 Esc」拿去退层（换壳复发，此用例钉住）
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden({ timeout: 5000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible();
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('hover 簇团浮卡：篇数 · 点击进入 · 离开消失', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const blob = await findBlobScreen(page);
+  expect(blob).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await expect(card).toHaveCount(0); // 未悬停：无浮卡
+  await page.mouse.move(blob!.sx, blob!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  await expect(card).toContainText('篇笔记');
+  // 默认 fixture（RECURSE_CAP=300）全叶子：叶子浮卡 = 篇数 + 点击进入
+  await expect(card).toContainText('点击进入');
+  // 移到画布远角（离簇团）→ 浮卡隐藏
+  const canvasBox = await page.locator('[data-testid="graph-canvas"]').boundingBox();
+  await page.mouse.move(canvasBox!.x + 2, canvasBox!.y + 2);
+  await expect(card).toBeHidden({ timeout: 5000 });
+});
+
 test('预装版全库图谱逐节点显示，枝干选择在本地服务换端口后仍生效', async ({ page }) => {
   test.skip(process.env.VITE_MOLIO_HARNESS !== '1', 'Harness distribution');
   const data = await (await fetch(DAEMON_API + '/graph/' + vaultId)).json();
@@ -576,6 +666,7 @@ test('点复合簇进入 L1 子簇层（分段环在场）：子簇 blob + 面�
   const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-l1-'));
   makeSixK5Vault(dir);
   const vid = await createVault('e2e-graph-trunk-l1', dir);
+  gatedVaults.push([vid, dir]);
   await gotoGraph(page, vid);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
   const container = await waitForCompositeContainer(page, vid);
@@ -617,6 +708,7 @@ test('L1 搜索命中子簇名 → 高亮留本层（面包屑不变）', async 
   const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-l1search-'));
   makeSixK5Vault(dir);
   const vid = await createVault('e2e-graph-trunk-l1search', dir);
+  gatedVaults.push([vid, dir]);
   await gotoGraph(page, vid);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
   const container = await waitForCompositeContainer(page, vid);
@@ -641,4 +733,29 @@ test('L1 搜索命中子簇名 → 高亮留本层（面包屑不变）', async 
     .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
     .toBe(optId);
   expect(await crumbsCount(page)).toBe(2); // 留本层：面包屑未变
+});
+
+test('hover 复合簇浮卡：子簇清单比例条 · 点击进入 · 离开消失（env 门控）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-hovercard-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-hovercard', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  const hover = await findBlobScreenByKey(page, container.id);
+  expect(hover).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await page.mouse.move(hover!.sx, hover!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  await expect(card).toContainText('篇笔记');
+  await expect(card).toContainText('个小簇'); // 复合：子簇计数行
+  const rows = card.locator('[data-testid="graph-hovercard-row"]');
+  expect(await rows.count()).toBeGreaterThanOrEqual(1);
+  await expect(rows.first()).toBeVisible();
+  await expect(card).toContainText('点击进入'); // 脚注
+  const canvasBox = await page.locator('[data-testid="graph-canvas"]').boundingBox();
+  await page.mouse.move(canvasBox!.x + 2, canvasBox!.y + 2);
+  await expect(card).toBeHidden({ timeout: 5000 });
 });

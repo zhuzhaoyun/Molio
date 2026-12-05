@@ -1089,6 +1089,16 @@
     color: var(--text-muted);
   }
   html:not([data-theme]) .graph-stats-pop .graph-stat--deadlink { color: #8a92a0; }
+  /* hover 浮卡（T4）同理：跟随系统深色时也要暗色底，否则浅压浅 */
+  html:not([data-theme]) .graph-hovercard {
+    background: rgba(24, 28, 36, 0.94);
+    border-color: rgba(255, 255, 255, 0.10);
+    color: #dfe4ec;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+  }
+  html:not([data-theme]) .graph-hovercard__meta,
+  html:not([data-theme]) .graph-hovercard__rown,
+  html:not([data-theme]) .graph-hovercard__foot { color: #8a92a0; }
   /* 出图气泡同理：漏掉这条就是白卡片配浅色字（浅压浅）——
      显式深色的那份 [data-theme="dark"] 管不到「跟随系统」。 */
   html:not([data-theme]) .graph-export-aspects {
@@ -1311,4 +1321,76 @@
 
 [data-theme="dark"] .graph-layer-back:hover {
   background: rgba(32, 37, 47, 0.98);
+}
+
+/* ── hover 浮卡（进入式导航 T4）：悬停簇团显示篇数 +（复合）子簇清单比例条。
+   磨砂底复用 .graph-stats-pop 的背景/边框配方（同族视觉语言）；圆角 10px；
+   pointer-events:none —— 浮卡绝不拦 hover（拦了会在盖住 blob 的瞬间触发
+   pointerleave → 收卡 → 再 hover 的抖动循环） ── */
+.graph-hovercard {
+  position: absolute;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+  animation: graphPopIn 0.15s ease both;
+}
+
+.graph-hovercard__title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.graph-hovercard__meta {
+  color: var(--text-muted);
+}
+
+.graph-hovercard__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.graph-hovercard__rowlabel {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.graph-hovercard__rowbar {
+  flex: none;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.graph-hovercard__rown {
+  color: var(--text-muted);
+}
+
+.graph-hovercard__foot {
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .graph-hovercard {
+  background: rgba(24, 28, 36, 0.94);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #dfe4ec;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .graph-hovercard__meta,
+[data-theme="dark"] .graph-hovercard__rown,
+[data-theme="dark"] .graph-hovercard__foot {
+  color: #8a92a0;
 }

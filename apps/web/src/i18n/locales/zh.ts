@@ -693,6 +693,10 @@ const zh: Record<string, string> = {
   // 进入式导航（T3）：面包屑 + 返回按钮
   'graph.crumbRoot': '全库',
   'graph.layerBack': '返回',
+  // hover 浮卡（T4）：悬停簇团的篇数 / 子簇清单 / 进入提示
+  'graph.hoverNotes': '{count} 篇笔记',
+  'graph.hoverSubclusters': '{count}+ 个小簇',
+  'graph.hoverEnter': '点击进入',
   // 一键出图（对外分享/获客）
   'graph.export': '导出图片',
   'graph.exportDownload': '下载 PNG',

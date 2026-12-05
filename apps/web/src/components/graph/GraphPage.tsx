@@ -22,6 +22,7 @@ import {
   trunkExportMeta,
   flattenSearchableClusters,
   findClusterDeep,
+  budgetChildLabels,
   childSceneOf,
   memberSubgraphOf,
   revalidateNavStack,
@@ -155,6 +156,28 @@ export function GraphPage({
    *  但有人只想要一张干净的图 —— 给开关，不替他决定。署名始终保留。 */
   const [exportIncludeInfo, setExportIncludeInfo] = useState(true);
   const exportRef = useRef<HTMLDivElement>(null);
+  // 既有浮层（搜索/设置/出图/统计气泡）开合的 render 期同步镜像。keydown handler 是
+  // 注册期闭包，靠 effect deps 重挂换新值有「commit 已落 DOM、passive effect 还没跑」
+  // 的窗——窗内落键读到的还是旧开合（E2E 实抓：气泡可见后 1ms 的 Esc 退了导航层）。
+  // render 期写 ref、dispatch 期读 ref，永远最新。
+  const graphOverlayOpenRef = useRef(false);
+  graphOverlayOpenRef.current = searchOpen || showStats || showExport || showSettings;
+  // 同一次 Esc 的「已被浮层关闭消费」标记：关闭 effect（document 冒泡）在 handler 里
+  // **同步**写 ref，导航 effect（window 冒泡，document 之后执行）读到 true 即让位。
+  // 必须走同步 ref 写而不读 state/ref 的开合值：React 对 setState 的 flush 时机不可
+  // 依赖（本环境实测会渲染在 document 冒泡与 window 冒泡两个监听器之间，开合值已被
+  // 关闭 handler 刷成 false），只有关闭 handler 自己的同步写入与 flush 时机无关。
+  const overlayEscConsumedRef = useRef(false);
+  // 标记是 dispatch 内的临时量，不跨事件：每个 Escape dispatch 开始（window 捕获相位）
+  // 清零。纯清零、不动作的捕获监听不参与 stopPropagation 独占语义（独占浮层拦的是
+  // 冒泡路径，这里只是自家记账）。
+  useEffect(() => {
+    const resetConsumed = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') overlayEscConsumedRef.current = false;
+    };
+    window.addEventListener('keydown', resetConsumed, true);
+    return () => window.removeEventListener('keydown', resetConsumed, true);
+  }, []);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<PixiGraphEngine | null>(null);
@@ -194,6 +217,9 @@ export function GraphPage({
   const [navStack, setNavStack] = useState<TrunkNavEntry[]>([{ kind: 'root' }]);
   const navStackRef = useRef(navStack);
   navStackRef.current = navStack;
+  // hover 浮卡（进入式导航 T4）：引擎 onClusterHover 的最近一次 payload（null = 离场）。
+  // 渲染时再经 activeSceneRef 解析簇——members 层 / 场景切换的残留 payload 自然落空不渲染。
+  const [hoverCard, setHoverCard] = useState<{ clusterId: string; sx: number; sy: number; r: number } | null>(null);
   // scope 的稳定标识：换 file / 换 dir 才重新拉数据
   const scopeKey = graphScope ? `${graphScope.type}:${graphScope.path}` : null;
 
@@ -347,6 +373,11 @@ export function GraphPage({
   trunkSceneRef.current = trunkScene;
   const trunkViewRef = useRef(trunkView);
   trunkViewRef.current = trunkView;
+  // 离开 trunk（开关切全量 / 筛选 / scope）：浮卡跟着收——被悬停的 blob 已不在屏，
+  // Pixi 不会为被销毁对象补发 pointerleave，state 里会留一张陈旧卡（切回 trunk 又闪现）。
+  useEffect(() => {
+    if (!trunkView.active) setHoverCard(null);
+  }, [trunkView.active]);
 
   // ── 进入式导航（T3）：当前层场景派生 + 进入/退出 handler ──
   /** 当前层场景：root → trunkScene；cluster → childSceneOf（null → 视作 root 兜底）；
@@ -375,6 +406,7 @@ export function GraphPage({
    *  接线纪律（页面架构拍板，防双推）：过渡性换景由本 handler 直接驱动引擎并同步
    *  setNavStack；数据推送 effect 不 dep navStack，只负责非过渡推送。 */
   const enterCluster = (clusterId: string, opts?: { focus?: string }) => {
+    setHoverCard(null); // 注意力卫生：进入新层的第一帧不该残留上一层的浮卡
     const engine = engineRef.current;
     const scene = activeSceneRef.current;
     const graph = graphDataRef.current;
@@ -512,7 +544,12 @@ export function GraphPage({
       setShowExport(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setSearchOpen(false); setShowStats(false); setShowExport(false); }
+      if (e.key === 'Escape') {
+        // 本 effect 注册即意味着至少一个浮层开着 → 本次 Esc 被浮层关闭消费；
+        // 同步写 ref 供同一次 dispatch 里后执行的导航 Esc effect 让位（见其注）
+        overlayEscConsumedRef.current = true;
+        setSearchOpen(false); setShowStats(false); setShowExport(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -582,6 +619,16 @@ export function GraphPage({
         // 250ms 双击取消窗由引擎 defer 机制保留（双击簇团 no-op）。
         onTrunkClusterClick: (clusterId) => {
           enterClusterRef.current(clusterId);
+        },
+        // hover 浮卡（T4）：payload 走 ref 校验——当前层场景解析不到该簇（members 层误
+        // 触发等）就不显示；离场 null 立即收卡（引擎 pointerleave 不等 150ms 迟滞）。
+        onClusterHover: (payload) => {
+          if (!payload) {
+            setHoverCard(null);
+            return;
+          }
+          const scene = activeSceneRef.current;
+          setHoverCard(scene && findClusterDeep(scene.clusters, payload.clusterId) ? payload : null);
         },
       });
       engineRef.current = eng;
@@ -740,18 +787,34 @@ export function GraphPage({
     }
   }, [engine, engineData, activeVaultId, graphData, companion, trunkView, trunkScene]);
 
-  // ── Esc 退一层（进入式导航）：searchOpen/showSettings/showExport 任一开着时让既有
-  //    关闭 effect 优先（本 effect 跳过本次 Esc），否则 navDepth > 1 时退出一级 ──
+  // ── Esc 退一层（进入式导航）：本次 Esc 已被浮层关闭消费、或浮层在开但关闭 effect
+  //    尚未挂上时让位（只关气泡不退层），否则 navDepth > 1 且**页面可见**时退出一级
+  //    （keep-alive 隐藏的 KB 图谱 tab 不抢在屏页面的全局 Esc）。让位判断的两道闸
+  //    （E2E 探针实抓，缺一不可）：
+  //    ① overlayEscConsumedRef——浮层开着时的主闸。关闭 effect 挂 document 冒泡、本
+  //      effect 挂 window 冒泡，document 先于 window 执行；关闭 handler 同步写 ref
+  //      （不走 setState：其 flush 时机不可依赖，实测会渲染在两监听器之间，开合值已
+  //      被刷成 false），本 handler 在同一次 dispatch 里后执行、读到的必是真值。
+  //    ② graphOverlayOpenRef——「气泡刚开、关闭 effect 还没挂上」的窗（commit 已落
+  //      DOM、passive effect 未跑，实测气泡可见后 1ms 的 Esc）里 ① 还是 false，读
+  //      render 期同步的开合镜像兜底。
+  //    本监听必须留在 **window 冒泡相位**：document 层有靠 stopPropagation 独占 Esc
+  //    的浮层（KB ContextMenu / 会话标签重命名等），捕获相位先于它们的 stopPropagation
+  //    执行，会把「菜单独占的 Esc」再拿去退导航层（同一次 Esc 关菜单+退层，正是本任务
+  //    要消灭的换壳复发）。冒泡序 document 先于 window，document 层拦掉的 Esc 到不了
+  //    这里。──
   useEffect(() => {
     if (navDepth <= 1) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (searchOpen || showSettings || showExport) return; // 既有关闭 effect 优先
+      if (!activeRef.current) return; // 图谱 tab 被切走（active=false）：Esc 属于在屏页面
+      if (overlayEscConsumedRef.current) return; // 闸①：本次 Esc 已被浮层关闭消费
+      if (graphOverlayOpenRef.current) return; // 闸②：浮层在开（关闭 effect 挂载窗内落键）
       exitToDepthRef.current(navDepth - 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [navDepth, searchOpen, showSettings, showExport]);
+  }, [navDepth]);
 
   // ── 外观/力度参数实时下发（不重建仿真布局）──
   useEffect(() => {
@@ -1260,6 +1323,50 @@ export function GraphPage({
             })}
           </div>
         )}
+
+        {/* hover 浮卡（进入式导航 T4）：悬停簇团 → 篇数 +（复合）子簇清单比例条 + 点击进入。
+            pointer-events:none —— 浮卡绝不拦 hover，否则盖住 blob 的一瞬触发 pointerleave 抖动。
+            payload 坐标是画布内 CSS px（.graph-pixi inset:0 填满 .graph-canvas，直接当偏移用）；
+            右/上越界钳回画布内（右留 250px 卡宽、上让过 trunk 指示器）。 */}
+        {hoverCard && trunkView.active && (() => {
+          const scene = activeSceneRef.current;
+          const cluster = scene ? findClusterDeep(scene.clusters, hoverCard.clusterId) : null;
+          if (!cluster) return null;
+          const children = cluster.children ?? [];
+          const composite = children.length > 0;
+          const top5 = budgetChildLabels(children).visible
+            .map((id) => children.find((c) => c.id === id))
+            .filter((c): c is TrunkCluster => !!c);
+          const maxN = top5[0]?.size ?? 1; // budgetChildLabels 按 size 降序 → 首个即最大（比例条满格）
+          const k = engineRef.current?.getViewport().k ?? 1;
+          const canvasWidth = containerRef.current?.clientWidth ?? 0;
+          const left = Math.min(hoverCard.sx + hoverCard.r * k + 12, Math.max(canvasWidth - 250, 0));
+          const top = Math.max(hoverCard.sy - 40, 70);
+          return (
+            <div className="graph-hovercard" data-testid="graph-hovercard" style={{ left, top }}>
+              <div className="graph-hovercard__title">{cluster.label}</div>
+              {composite ? (
+                <>
+                  <div className="graph-hovercard__meta">
+                    {t('graph.hoverNotes', { count: cluster.size })} · {t('graph.hoverSubclusters', { count: children.length })}
+                  </div>
+                  {top5.map((c) => (
+                    <div key={c.id} className="graph-hovercard__row" data-testid="graph-hovercard-row">
+                      <span className="graph-hovercard__rowlabel">{c.label}</span>
+                      <span className="graph-hovercard__rowbar" style={{ width: `${(c.size / maxN) * 66}px` }} />
+                      <span className="graph-hovercard__rown">·{c.size}</span>
+                    </div>
+                  ))}
+                  <div className="graph-hovercard__foot">{t('graph.hoverEnter')}</div>
+                </>
+              ) : (
+                <div className="graph-hovercard__meta">
+                  {t('graph.hoverNotes', { count: cluster.size })} · {t('graph.hoverEnter')}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {error && (
           <div className="graph-error">
