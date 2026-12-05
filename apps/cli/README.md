@@ -8,7 +8,7 @@ CLI 支持只读查询、AI 问答与受控写入/入库（多库防误写保护
 
 ## 一句话安装（推荐）
 
-在 Codex / Claude Code 中直接接入 Molio 知识库（支持跨库检索 + 防误写入库）：
+在 Codex / Claude Code 中直接接入 Molio 知识库（自动安装薄路由技能 `molio-kb`，跨库定位后直接复用每个知识库内置的 `wiki-query / wiki-ingest / wiki-save / wiki-build / wiki-lint` 原生分层检索与 Wiki 编译管线，技能随 Molio 自动同步升级）：
 
 ```bash
 # 终端一行安装（自动把 molio-kb 技能装进 ~/.codex/skills/）

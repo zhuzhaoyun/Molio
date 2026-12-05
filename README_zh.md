@@ -251,8 +251,8 @@ npx -y @molio/cli setup all        # 同时安装给 Codex + Claude Code + ~/.ag
 
 或者直接把这句话发给 Codex：*「帮我运行 `npx -y @molio/cli setup codex` 接入 Molio 知识库」*。
 
-- **跨库按需检索**：`molio kb search "关键词" --all` 一次搜遍所有本地知识库，命中带所属库名。
-- **防误写安全入库**：`molio kb write` / `append` / `import` 经 daemon 写入即时更新索引；默认防覆盖，多库场景严禁静默写进当前 UI 打开的库（支持 `--vault`、`MOLIO_VAULT` 或项目 `.molio.json` 绑定）。
+- **原生 Wiki 分层检索与构建（零规则重复）**：`molio setup` 安装的薄路由技能在跨库选定目标库后，直接引导 Agent 读取该库内由 Molio 实时维护的 `wiki-query`（`hot.md → 根 INDEX.md → 目录 INDEX.md` 分层检索）、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint` 技能与确定性脚本，Molio 升级技能即自动生效。
+- **远程/命令行兜底**：同时提供跨库检索 `molio kb search --all` 及防误写 `write / append / import`。
 - **MCP server & Pi 插件**（7 个只读工具，已发布到官方 MCP Registry `io.github.zhuzhaoyun/molio`）：
 
 ```bash

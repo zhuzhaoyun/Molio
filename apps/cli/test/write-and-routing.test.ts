@@ -85,15 +85,40 @@ describe('多库写入路由与 CLI 写能力', () => {
     }
   });
 
-  it('kb vaults --json：输出包含 description、topDirs 与 activeVaultId', async () => {
-    const r = await runCliCaptured(['kb', 'vaults', '--json']);
-    assert.equal(r.code, 0);
-    const data = parseStdoutJson(r.stdout);
-    assert.equal(data['activeVaultId'], 'v1');
-    const vaults = data['vaults'] as Array<{ id: string; description?: string; topDirs: string[] }>;
-    assert.equal(vaults.length, 2);
-    assert.equal(vaults[0]!.description, '研发架构与排障记录');
-    assert.deepEqual(vaults[0]!.topDirs, ['Inbox', '架构', '排障']);
+  it('kb vaults --json：输出包含 description、topDirs、hasWiki、skillsDir 与 activeVaultId', async () => {
+    const localVault = join(tmpRoot, 'wiki-vault');
+    mkdirSync(join(localVault, 'wiki'), { recursive: true });
+    mkdirSync(join(localVault, '.claude', 'skills', 'wiki-query'), { recursive: true });
+    writeFileSync(join(localVault, 'wiki', 'INDEX.md'), '# Wiki Index\n', 'utf-8');
+    writeFileSync(
+      join(localVault, '.claude', 'skills', 'wiki-query', 'SKILL.md'),
+      '---\nname: wiki-query\n---\n',
+      'utf-8',
+    );
+    const prevPath = h.daemon.vaults[0]!.path;
+    h.daemon.vaults[0]!.path = localVault;
+    try {
+      const r = await runCliCaptured(['kb', 'vaults', '--json']);
+      assert.equal(r.code, 0);
+      const data = parseStdoutJson(r.stdout);
+      assert.equal(data['activeVaultId'], 'v1');
+      const vaults = data['vaults'] as Array<{
+        id: string;
+        description?: string;
+        topDirs: string[];
+        hasWiki: boolean;
+        skillsDir: string | null;
+      }>;
+      assert.equal(vaults.length, 2);
+      assert.equal(vaults[0]!.description, '研发架构与排障记录');
+      assert.deepEqual(vaults[0]!.topDirs, ['Inbox', '架构', '排障']);
+      assert.equal(vaults[0]!.hasWiki, true);
+      assert.equal(vaults[0]!.skillsDir, join(localVault, '.claude', 'skills'));
+      assert.equal(vaults[1]!.hasWiki, false);
+      assert.equal(vaults[1]!.skillsDir, null);
+    } finally {
+      h.daemon.vaults[0]!.path = prevPath;
+    }
   });
 
   it('kb search --all：跨全部库联合检索并标注所属库；与 --vault 互斥', async () => {

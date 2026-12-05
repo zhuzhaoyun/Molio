@@ -27,6 +27,10 @@ import { EXIT_USAGE, EXIT_VAULT_NOT_FOUND } from './exit-codes.js';
 
 export interface VaultProfile extends Vault {
   topDirs: string[];
+  /** 该库是否已构建分层 Wiki（存在 wiki/INDEX.md 或顶级 wiki 目录）。 */
+  hasWiki: boolean;
+  /** 本机可直接读取的内置 Wiki 技能目录（.agents/skills 优先，其次 .claude/skills；远程库为 null）。 */
+  skillsDir: string | null;
 }
 
 export interface ProjectVaultBinding {
@@ -120,16 +124,43 @@ export async function fetchVaultTopDirsSafe(client: DaemonClient, vaultId: strin
   }
 }
 
-/** 为全部知识库补齐一级目录画像，供 kb vaults 与写入选库提示共用。 */
+function detectLocalVaultWiki(
+  vaultPath: string,
+  topDirs: string[],
+): { hasWiki: boolean; skillsDir: string | null } {
+  if (!vaultPath) {
+    return { hasWiki: topDirs.includes('wiki'), skillsDir: null };
+  }
+  const hasLocalIndex = existsSync(join(vaultPath, 'wiki', 'INDEX.md'));
+  const agentsSkills = join(vaultPath, '.agents', 'skills');
+  const claudeSkills = join(vaultPath, '.claude', 'skills');
+  const skillsDir = existsSync(join(agentsSkills, 'wiki-query', 'SKILL.md'))
+    ? agentsSkills
+    : existsSync(join(claudeSkills, 'wiki-query', 'SKILL.md'))
+      ? claudeSkills
+      : null;
+  return {
+    hasWiki: hasLocalIndex || topDirs.includes('wiki'),
+    skillsDir,
+  };
+}
+
+/** 为全部知识库补齐一级目录与本地 Wiki 技能目录画像，供 kb vaults 与路由选库共用。 */
 export async function enrichVaultProfiles(
   client: DaemonClient,
   vaults: Vault[],
 ): Promise<VaultProfile[]> {
   return Promise.all(
-    vaults.map(async (v) => ({
-      ...v,
-      topDirs: await fetchVaultTopDirsSafe(client, v.id),
-    })),
+    vaults.map(async (v) => {
+      const topDirs = await fetchVaultTopDirsSafe(client, v.id);
+      const { hasWiki, skillsDir } = detectLocalVaultWiki(v.path, topDirs);
+      return {
+        ...v,
+        topDirs,
+        hasWiki,
+        skillsDir,
+      };
+    }),
   );
 }
 
