@@ -8,12 +8,12 @@ import { clickNav } from './helpers/navigation';
  * @area graph
  * @priority P1
  *
- * trunk 视图（全局视图语义 LOD，T2）：大库（>500 节点，过默认 minNodes 门）全局视图
- * 默认进枝干视图——几十个 trunk 对象（簇团 + hub + 聚合边）。
+ * trunk 视图（全局视图语义 LOD，T2）+ 进入式导航（T3：点圆 = 进入单焦点模型——
+ * 复合簇进 L1 子簇场景、叶子簇进成员层子图；面包屑/‹返回/Esc 三手势；刷新保态）。
  * fixture：6 目录 × 85 文件 = 510 md（目录内互链 3 条 + 全员链 1 个总目录 hub），
  * LCG 固定种子可复现；LPA 聚出 6 簇（目录还原），总目录为唯一 hub。
  * E2E 不设 MOLIO_GRAPH_TRUNK_MIN_NODES（共享 daemon env 会波及其他 spec）——
- * 靠 510 文件过默认 500 门。
+ * 靠 510 文件过默认 500 门（默认 RECURSE_CAP=300 → 85 人簇无 children，全叶子）。
  */
 
 const DAEMON_API = `http://localhost:${process.env.MOLIO_E2E_DAEMON_PORT ?? '3100'}/api`;
@@ -45,8 +45,7 @@ function makeTrunkVault(dir: string): void {
     lines.push('', `正文段落 ${i}：占位。`);
     writeFileSync(path.join(dir, dirName, `${name(i)}.md`), lines.join('\n') + '\n');
   }
-  // 死链（未解析 wikilink）：真实库标配。LayoutService 喂 worker 的边必须裁掉死链端点
-  //（forceLink "node not found"，H2 探针实测）——本 fixture 恒带一条钉住该回归
+  // 死链（未解析 wikilink）：真实库标配，钉住「死链不进布局/不进簇」的回归
   writeFileSync(path.join(dir, `主题00`, `${name(0)}.md`), `# ${name(0)}\n\n- 关联 [[不存在的那种目标]]\n`);
   writeFileSync(path.join(dir, '总目录.md'), '# 总目录\n\n索引页。\n');
 }
@@ -54,7 +53,6 @@ function makeTrunkVault(dir: string): void {
 /**
  * 「真团巨库」（500-clique 核心 + 30 卫星 + hub）：换核（Louvain）后 degenerate 的
  * 正确形状——团是真实单社区，最大簇份额 ~94% > 50% → quality=degenerate。
- * 旧形状（520 随机链库）在 Louvain 下聚小社区、不再巨团（换核语义修正，非回归）。
  */
 function makeDegenerateVault(dir: string): void {
   const core = 500;
@@ -81,6 +79,8 @@ let smallVaultId: string;
 let smallVaultDir: string;
 let degenerateVaultId: string;
 let degenerateVaultDir: string;
+/** env 门控组用例体内自建的 vault/临时目录（afterAll 统一兜底清理，见其注） */
+const gatedVaults: Array<[string | undefined, string | undefined]> = [];
 
 async function createVault(name: string, dir: string): Promise<string> {
   const res = await fetch(`${DAEMON_API}/knowledge/vaults`, {
@@ -123,6 +123,13 @@ test.afterAll(async () => {
     if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
+  // env 门控组（复合簇三用例）在用例体内建库：断言中途失败会跳过行内清理，
+  // 统一在这里兜底删库+删临时目录，避免泄漏进共享 daemon 的 vault 列表
+  for (const [id, dir] of gatedVaults) {
+    if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+  gatedVaults.length = 0;
 });
 
 test.beforeEach(async ({ page }) => {
@@ -138,8 +145,7 @@ async function gotoGraph(page: Page, id: string = vaultId): Promise<void> {
 }
 
 /** 引擎快照等来 trunk 节点（首个 cN 簇 blob 在场）。指示器可见 ≠ 快照已就位——React 提交
- *  指示器与 setTrunkData 落引擎之间有窗，慢机 nightly 一夜 4 条同签名速败实抓
- *  （findBlobScreen → null / blobs[0] 读 .x 于 undefined）。一次性采样快照/坐标前统一先过这道闸。 */
+ *  指示器与 setTrunkData 落引擎之间有窗，慢机 nightly 一夜 4 条同签名速败实抓。 */
 async function waitForTrunkNodes(page: Page): Promise<void> {
   await page.waitForFunction(
     () => !!window.__graphEngine?.getSnapshot()?.nodes.some((n) => /^c\d+$/.test(n.key)),
@@ -148,7 +154,17 @@ async function waitForTrunkNodes(page: Page): Promise<void> {
   );
 }
 
-/** 从引擎快照找一个簇 blob（key 形如 cN）→ 屏幕坐标 + sim 坐标（收起回位断言用） */
+/** 引擎快照 key 列表（形态断言：cN 形 = trunk 总览；cN.M 形 = L1 子簇；笔记0xxxx 形 = 成员层） */
+function snapshotKeys(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window.__graphEngine?.getSnapshot()?.nodes ?? []).map((n) => n.key));
+}
+
+/** 面包屑 chip 数（进入式导航层级断言用；不可见时为 0） */
+function crumbsCount(page: Page): Promise<number> {
+  return page.locator('[data-testid="graph-crumbs"] .graph-crumb').count();
+}
+
+/** 从引擎快照找一个簇 blob（key 形如 cN）→ 屏幕坐标 + sim 坐标 */
 async function findBlobScreen(page: Page): Promise<{ sx: number; sy: number; key: string; bx: number; by: number } | null> {
   await waitForTrunkNodes(page);
   return page.evaluate(() => {
@@ -169,27 +185,41 @@ async function findBlobScreen(page: Page): Promise<{ sx: number; sy: number; key
   });
 }
 
-async function expandedContains(page: Page, key: string): Promise<boolean> {
-  return page.evaluate((k) => window.__graphEngine?.getTrunkExpandedClusters().includes(k) ?? false, key);
+/** 从引擎快照找**叶子**簇 blob（getTrunkClustersInfo 里 hasChildren:false）→ 屏幕坐标。
+ *  子域 hitArea 层已随就地展开机器删除——点圆心即点 blob 本体。 */
+async function findLeafBlobScreen(page: Page): Promise<{ sx: number; sy: number; key: string } | null> {
+  await waitForTrunkNodes(page);
+  return page.evaluate(() => {
+    const eng = window.__graphEngine;
+    const snap = eng?.getSnapshot();
+    if (!snap || !eng) return null;
+    const composite = new Set(eng.getTrunkClustersInfo().filter((c) => c.hasChildren).map((c) => c.id));
+    const blob = snap.nodes.find((n) => /^c\d+$/.test(n.key) && !composite.has(n.key));
+    if (!blob) return null;
+    const rect = eng.canvas.getBoundingClientRect();
+    const t = eng.getViewport();
+    return {
+      sx: rect.left + (blob.x + rect.width / 2) * t.k + t.tx,
+      sy: rect.top + (blob.y + rect.height / 2) * t.k + t.ty,
+      key: blob.key,
+    };
+  });
 }
 
-/** 等相机动画息止（视口签名连续 3 次采样不变）。坐标依赖的点击（如 chip）必须先过这道闸：
- *  focusNode 的 600ms 动画飞行途中采样屏幕坐标，慢机上点击会落在旧位置（CI 实抓）。 */
-async function waitForViewportStable(page: Page): Promise<void> {
-  await page.waitForFunction(
-    () => {
-      const w = window;
-      const v = w.__graphEngine?.getViewport();
-      if (!v) return false;
-      const sig = `${v.tx.toFixed(2)}|${v.ty.toFixed(2)}|${v.k.toFixed(3)}`;
-      if (w.__vpSig === sig) w.__vpStable = (w.__vpStable ?? 0) + 1;
-      else w.__vpStable = 0;
-      w.__vpSig = sig;
-      return w.__vpStable >= 3;
-    },
-    null,
-    { timeout: 8000, polling: 150 },
-  );
+/** 从引擎快照找指定簇 blob → 屏幕坐标（复合簇进入用；点圆心） */
+async function findBlobScreenByKey(page: Page, key: string): Promise<{ sx: number; sy: number } | null> {
+  return page.evaluate((k) => {
+    const eng = window.__graphEngine;
+    const snap = eng?.getSnapshot();
+    const blob = snap?.nodes.find((n) => n.key === k);
+    if (!blob || !eng) return null;
+    const rect = eng.canvas.getBoundingClientRect();
+    const t = eng.getViewport();
+    return {
+      sx: rect.left + (blob.x + rect.width / 2) * t.k + t.tx,
+      sy: rect.top + (blob.y + rect.height / 2) * t.k + t.ty,
+    };
+  }, key);
 }
 
 test('大库全局视图默认进枝干：indicator + 开关激活 + trunk 对象 ≤45', async ({ page }) => {
@@ -200,8 +230,7 @@ test('大库全局视图默认进枝干：indicator + 开关激活 + trunk 对�
   await expect(toggle).toHaveClass(/is-active/);
   // 引擎快照：trunk 对象数（簇+hub）远小于全量 510+。
   // 必须 poll：indicator 可见只证 graphData 已到 React，__graphEngine 挂载与
-  // setTrunkData 推送在异步引擎创建链后——慢 CI 上采样会落在「指示器已亮、
-  // 引擎还没数据」的窗口（第二次 CI flake 的机制，本地窗口为 0 不可复现）
+  // setTrunkData 推送在异步引擎创建链后（慢 CI 上采样会落在「指示器已亮、引擎没数据」的窗口）
   await expect
     .poll(() => page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1))
     .toBeGreaterThan(0);
@@ -209,13 +238,13 @@ test('大库全局视图默认进枝干：indicator + 开关激活 + trunk 对�
   expect(count).toBeLessThanOrEqual(45);
 });
 
-test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中按拍板 A 切全量并定位', async ({ page }) => {
+test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中进入成员层 + 定位', async ({ page }) => {
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
 
   // ① 搜簇名（fixture 目录名 = 簇 label）：选项带 data-kind="cluster"，选中后仍 trunk + 高亮该簇。
   // 选择统一走键盘 Enter（组件 onKeyDown 路径）——慢 CI 上鼠标点击要与下拉重渲染
-  // 赛跑 actionability（"element is not stable/detached" flake），键盘无此依赖。
+  // 赛跑 actionability，键盘无此依赖。
   await page.click('[data-testid="graph-search-open"]');
   await page.fill('[data-testid="graph-search-input"]', '主题');
   const clusterOpt = page.locator('[data-testid="graph-search-option"][data-kind="cluster"]').first();
@@ -229,26 +258,26 @@ test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中�
     .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
     .toBe(clusterId);
 
-  // ② 搜簇成员文件名：H2 真展开（替换拍板 A）——仍 trunk、该簇展开、成员选中定位（k>1）、开关不翻转
+  // ② 搜簇成员文件名（进入式导航）：命中成员 → 进入该簇的成员层（搜索路径直换 + 定位）
+  // ——快照出现成员真节点、面包屑两级、该成员被选中；仍处 trunk 导航语境（开关不翻转）。
   await page.fill('[data-testid="graph-search-input"]', '笔记00042');
   const nodeOpt = page.locator('[data-testid="graph-search-option"]').first();
   await expect(nodeOpt).toBeVisible({ timeout: 5000 });
   const nodeKey = await nodeOpt.getAttribute('data-key');
   await page.press('[data-testid="graph-search-input"]', 'Enter');
-  // 轮询真实状态（引擎推送 + focusNode 动画），不赌固定 sleep
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode()))
-    .toBe(true);
   await expect
     .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
     .toBe(nodeKey);
+  // 成员层：引擎退全量态、快照是成员 key 形（笔记0xxxx）
   await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters().length))
-    .toBeGreaterThan(0);
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode()))
+    .toBe(false);
   await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getViewport().k ?? 0))
-    .toBeGreaterThan(1);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible();
+    .poll(async () => ((await snapshotKeys(page)) ?? []).some((k) => /笔记\d{5}\.md$/.test(k)))
+    .toBe(true);
+  const crumbs = page.locator('[data-testid="graph-crumbs"]');
+  await expect(crumbs).toBeVisible({ timeout: 5000 });
+  expect(await crumbsCount(page)).toBe(2);
   await expect(page.locator('[data-testid="graph-view-mode-toggle"]')).toHaveClass(/is-active/);
 });
 
@@ -349,7 +378,7 @@ test('单击铁律：trunk 态点 hub 节点 = 打开文件', async ({ page }) =
 test('全量图标签 LOD：同屏可见标签 ≤60（统一规则防汤，H2）', async ({ page }) => {
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  // 切到全量（511+ 节点）——远焦全局视角下可见标签必须被 cap 住（旧规则 150 预算 + 焦点全显会远超）
+  // 切到全量（511+ 节点）——远焦全局视角下可见标签必须被 cap 住
   await page.click('[data-testid="graph-view-mode-toggle"]');
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeHidden({ timeout: 10000 });
   await expect
@@ -364,330 +393,17 @@ test('全量图标签 LOD：同屏可见标签 ≤60（统一规则防汤，H2�
   await page.waitForTimeout(600);
 });
 
-test('点击簇团展开/收起（H2）：成员注入 + chip 收回 + blob 回原位不跳', async ({ page }) => {
+test('双击簇团 no-op：快照 keys 不变 + 面包屑不出现（T2 deferred minor，H2 兑现）', async ({ page }) => {
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
   const blob = await findBlobScreen(page);
   expect(blob).toBeTruthy();
-  const before = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
-  await page.mouse.click(blob!.sx, blob!.sy);
-  // 250ms 点击 defer 窗后展开（双击抑制），poll 兑现
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  // 成员注入：数据驱动口径（换核后簇大小由 Louvain 决定，不再锚定目录 85）——
-  // 展开后快照 ≈ before − 1（blob 撤）+ 簇 size（成员进，含流式批次）
-  const graphJson = await (await fetch(`${DAEMON_API}/graph/${vaultId}`)).json();
-  const clicked = (graphJson?.communities?.clusters ?? []).find((c: { id: string }) => c.id === blob!.key);
-  const expandedCount = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
-  expect(expandedCount).toBeGreaterThan(before + Math.min(5, (clicked?.size ?? 6) - 1));
-  // chip 收回：点 chip 屏幕坐标（canvas CSS px + boundingRect 偏移）→ 回 trunk 全 blob
-  const chip = await page.evaluate(
-    (k) => {
-      const eng = window.__graphEngine;
-      const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-      if (!pos || !eng) return null;
-      const rect = eng.canvas.getBoundingClientRect();
-      return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-    },
-    blob!.key,
-  );
-  expect(chip).toBeTruthy();
-  await page.mouse.click(chip!.sx, chip!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(false);
-  const after = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
-  expect(after).toBeLessThanOrEqual(45);
-  // blob 回展开前坐标（缓存回位，不跳位）
-  const back = await page.evaluate(
-    (k) => window.__graphEngine?.getSnapshot()?.nodes.find((n) => n.key === k) ?? null,
-    blob!.key,
-  );
-  expect(back).toBeTruthy();
-  expect(Math.abs(back!.x - blob!.bx)).toBeLessThan(0.5);
-  expect(Math.abs(back!.y - blob!.by)).toBeLessThan(0.5);
-});
-
-test('双击簇团 no-op（T2 deferred minor，H2 兑现）', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
+  const before = await snapshotKeys(page);
   await page.mouse.dblclick(blob!.sx, blob!.sy);
   await page.waitForTimeout(600); // 250ms defer 窗 + 余量
-  expect(await page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters().length)).toBe(0);
+  expect(await snapshotKeys(page)).toEqual(before);
   expect(await page.evaluate(() => window.__graphEngine?.getTrunkMode())).toBe(true);
-});
-
-test('刷新保态（H2 代拍 O）：后台刷新不重置视口、展开态按身份保住', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
-  await page.mouse.click(blob!.sx, blob!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  const vp = await page.evaluate(() => window.__graphEngine?.getViewport());
-  // 直接写盘新增一个孤立 md → tree-changed → 防抖刷新（crumb +1：trunk-crumbs 徽标从无到有 = 刷新落地）
-  writeFileSync(path.join(vaultDir, '刷新观察.md'), '# 刷新观察\n\n无链接孤立节点。\n');
-  await expect(page.locator('.graph-trunk-crumbs')).toBeVisible({ timeout: 30000 });
-  // 视口未被程序重置（preserveViewport），展开态保住（同簇身份 ≥80% 重合）
-  const vp2 = await page.evaluate(() => window.__graphEngine?.getViewport());
-  expect(Math.abs(vp2.k - vp.k)).toBeLessThan(0.01);
-  expect(Math.abs(vp2.tx - vp.tx)).toBeLessThan(0.01);
-  expect(Math.abs(vp2.ty - vp.ty)).toBeLessThan(0.01);
-  expect(await expandedContains(page, blob!.key)).toBe(true);
-});
-
-test('巨簇分批展开（H2 代拍 F）：degenerate 库主簇流式注入，全程不 refit', async ({ page }) => {
-  await gotoGraph(page, degenerateVaultId);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 30000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
-  const before = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
-  const vp = await page.evaluate(() => window.__graphEngine?.getViewport());
-  await page.mouse.click(blob!.sx, blob!.sy);
-  // 流式注入：快照节点数最终显著增长（degenerate 主簇数百成员，首批 300 + 余批流式）
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1), { timeout: 20000 })
-    .toBeGreaterThan(before + 100);
-  // 视口全程不被程序改写（展开不 refit）
-  const vp2 = await page.evaluate(() => window.__graphEngine?.getViewport());
-  expect(Math.abs(vp2.k - vp.k)).toBeLessThan(0.01);
-  expect(Math.abs(vp2.tx - vp.tx)).toBeLessThan(1);
-  expect(Math.abs(vp2.ty - vp.ty)).toBeLessThan(1);
-});
-
-test('展开后空闲红线（H2）：动画与批次停息后状态稳定，#415 不回退', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
-  await page.mouse.click(blob!.sx, blob!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  // 过渡动画（350ms+stagger）与批次流息止后，快照与标签计数不再变化（空闲期无持续重绘的 proxy；
-  // render=0 的直接测量由 scripts/graph-perf-probe.mjs 承担）
-  await page.waitForTimeout(1200);
-  const sample = () =>
-    page.evaluate(() =>
-      JSON.stringify({
-        n: window.__graphEngine?.getSnapshot()?.nodes.length ?? -1,
-        labels: window.__graphEngine?.getVisibleLabelCount() ?? -1,
-        vp: window.__graphEngine?.getViewport(),
-      }),
-    );
-  const s1 = await sample();
-  await page.waitForTimeout(600);
-  const s2 = await sample();
-  expect(s2).toBe(s1);
-});
-
-test('终审 #1：已展开簇的成员搜索只定位——收起再展开仍回簇位（位置缓存不被原点锚覆写）', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-  // 挑离原点最远的簇 blob（判别度：腐化时成员会跳到原点锚）
-  const blob = await page.evaluate(() => {
-    const eng = window.__graphEngine;
-    const snap = eng?.getSnapshot();
-    const blobs = (snap?.nodes ?? []).filter((n) => /^c\d+$/.test(n.key));
-    let best = blobs[0];
-    for (const b of blobs) if (Math.hypot(b.x, b.y) > Math.hypot(best.x, best.y)) best = b;
-    const rect = eng!.canvas.getBoundingClientRect();
-    const t = eng!.getViewport();
-    return { sx: rect.left + (best.x + rect.width / 2) * t.k + t.tx, sy: rect.top + (best.y + rect.height / 2) * t.k + t.ty, key: best.key, bx: best.x, by: best.y };
-  });
-  expect(blob).toBeTruthy();
-  await page.mouse.click(blob!.sx, blob!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  // 展开后拿一个成员 key（非 hub 的 .md）
-  const member = await page.evaluate(() => {
-    const snap = window.__graphEngine?.getSnapshot();
-    const m = snap?.nodes.find((n) => n.key.endsWith('.md') && n.key !== '总目录.md');
-    return m?.key ?? null;
-  });
-  expect(member).toBeTruthy();
-  // 二次搜索同簇成员（旧缺陷路径：已展开仍走展开 → 原点锚 mini-sim 覆写缓存）
-  await page.click('[data-testid="graph-search-open"]');
-  await page.fill('[data-testid="graph-search-input"]', member!.split('/').pop()!.replace(/\.md$/, ''));
-  await page.press('[data-testid="graph-search-input"]', 'Enter');
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
-    .toBe(member);
-  // 相机动画（focusNode 600ms）飞行途中采样 chip 屏幕坐标会打在旧位置——慢机 CI 实抓；
-  // 先等视口稳定再取坐标点击（与流式完成的稳定性判据同款纪律，不赌固定 sleep）
-  await waitForViewportStable(page);
-  // 搜索聚焦（k=1.5 钉成员）后，远簇的质心 chip 可能被推出视口（Louvain 布局下实测
-  // c6 的 chip 落在视口右上外侧）——fit 全图保证 chip 可点，再取坐标。位置断言走
-  // sim 坐标（与视口无关），fit 不影响本用例的判别力。
-  await page.evaluate(() => window.__graphEngine?.fitView({ animate: false }));
-  await waitForViewportStable(page);
-  // 收起（chip）→ 再搜索（缓存重展开）：成员质心必须回到 blob 原位附近，而非原点
-  const chip = await page.evaluate(
-    (k) => {
-      const eng = window.__graphEngine;
-      const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-      if (!pos || !eng) return null;
-      const rect = eng.canvas.getBoundingClientRect();
-      return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-    },
-    blob!.key,
-  );
-  await page.mouse.click(chip!.sx, chip!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(false);
-  await page.fill('[data-testid="graph-search-input"]', member!.split('/').pop()!.replace(/\.md$/, ''));
-  await page.press('[data-testid="graph-search-input"]', 'Enter');
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  const centroid = await page.evaluate(
-    (k) => {
-      const snap = window.__graphEngine?.getSnapshot();
-      const members = (snap?.nodes ?? []).filter((n) => n.key.endsWith('.md') && n.key !== '总目录.md');
-      if (members.length === 0) return null;
-      return {
-        x: members.reduce((s, m) => s + m.x, 0) / members.length,
-        y: members.reduce((s, m) => s + m.y, 0) / members.length,
-      };
-    },
-    blob!.key,
-  );
-  expect(centroid).toBeTruthy();
-  expect(Math.hypot(centroid!.x - blob!.bx, centroid!.y - blob!.by)).toBeLessThan(250);
-});
-
-test('终审 #2：收起后的簇不被后台刷新复活', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
-  await page.mouse.click(blob!.sx, blob!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  // 收起 → 写文件触发后台刷新（crumb 徽标出现 = 刷新落地）
-  const chip = await page.evaluate(
-    (k) => {
-      const eng = window.__graphEngine;
-      const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-      if (!pos || !eng) return null;
-      const rect = eng.canvas.getBoundingClientRect();
-      return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-    },
-    blob!.key,
-  );
-  await page.mouse.click(chip!.sx, chip!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(false);
-  writeFileSync(path.join(vaultDir, '刷新不复活.md'), '# 刷新不复活\n\n孤立节点。\n');
-  await expect(page.locator('.graph-trunk-crumbs')).toBeVisible({ timeout: 30000 });
-  // 已收起 = 不得复活（刷新只匹配 live 条目）
-  expect(await expandedContains(page, blob!.key)).toBe(false);
-  expect(await page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters().length)).toBe(0);
-});
-
-test('终审 #3：expand B → collapse B → expand A，A↔B 连接仍在（spoke 与展开态解耦）', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-  // 拿两个簇 blob
-  const blobs = await page.evaluate(() => {
-    const eng = window.__graphEngine;
-    const snap = eng?.getSnapshot();
-    const rect = eng!.canvas.getBoundingClientRect();
-    const t = eng!.getViewport();
-    return (snap?.nodes ?? [])
-      .filter((n) => /^c\d+$/.test(n.key))
-      .slice(0, 2)
-      .map((b) => ({
-        sx: rect.left + (b.x + rect.width / 2) * t.k + t.tx,
-        sy: rect.top + (b.y + rect.height / 2) * t.k + t.ty,
-        key: b.key,
-      }));
-  });
-  expect(blobs.length).toBe(2);
-  const chipAt = (key: string) =>
-    page.evaluate((k) => {
-      const eng = window.__graphEngine;
-      const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-      if (!pos || !eng) return null;
-      const rect = eng.canvas.getBoundingClientRect();
-      return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-    }, key);
-  // 对照：直接展开 A（此刻无他簇展开）→ 边数含 A↔B spokes → 收起
-  await page.mouse.click(blobs[0]!.sx, blobs[0]!.sy);
-  await expect
-    .poll(() => expandedContains(page, blobs[0]!.key), { timeout: 5000 })
-    .toBe(true);
-  const controlLinks = await page.evaluate(() => window.__graphEngine?.getLinkCount() ?? -1);
-  const chipA = await chipAt(blobs[0]!.key);
-  await page.mouse.click(chipA!.sx, chipA!.sy);
-  await expect
-    .poll(() => expandedContains(page, blobs[0]!.key), { timeout: 5000 })
-    .toBe(false);
-  // 场景：展开 B → 收起 B → 再展开 A——A 的载荷必须仍带 A↔B spoke（旧缺陷：expandedIds
-  // 取了含已收起 B 的页面缓存 → 误发真实边 → 端点不在场被丢 → A↔B 连接消失）
-  await page.mouse.click(blobs[1]!.sx, blobs[1]!.sy);
-  await expect
-    .poll(() => expandedContains(page, blobs[1]!.key), { timeout: 5000 })
-    .toBe(true);
-  const chipB = await chipAt(blobs[1]!.key);
-  await page.mouse.click(chipB!.sx, chipB!.sy);
-  await expect
-    .poll(() => expandedContains(page, blobs[1]!.key), { timeout: 5000 })
-    .toBe(false);
-  await page.mouse.click(blobs[0]!.sx, blobs[0]!.sy);
-  await expect
-    .poll(() => expandedContains(page, blobs[0]!.key), { timeout: 5000 })
-    .toBe(true);
-  const scenarioLinks = await page.evaluate(() => window.__graphEngine?.getLinkCount() ?? -1);
-  expect(scenarioLinks).toBe(controlLinks);
-});
-
-test('chip 双击：一次收起、无重复边、不触发空白 fit（验收反馈修复钉）', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  const blob = await findBlobScreen(page);
-  expect(blob).toBeTruthy();
-  const baseLinks = await page.evaluate(() => window.__graphEngine?.getLinkCount() ?? -1);
-  const baseVp = await page.evaluate(() => window.__graphEngine?.getViewport());
-  await page.mouse.click(blob!.sx, blob!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(true);
-  const chip = await page.evaluate(
-    (k) => {
-      const eng = window.__graphEngine;
-      const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-      if (!pos || !eng) return null;
-      const rect = eng.canvas.getBoundingClientRect();
-      return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-    },
-    blob!.key,
-  );
-  expect(chip).toBeTruthy();
-  // 双击 chip：第一次触发收起，第二次被重入守卫吃掉——不得双份重建聚合边
-  await page.mouse.dblclick(chip!.sx, chip!.sy);
-  await expect
-    .poll(() => expandedContains(page, blob!.key), { timeout: 5000 })
-    .toBe(false);
-  await page.waitForTimeout(600);
-  const links = await page.evaluate(() => window.__graphEngine?.getLinkCount() ?? -1);
-  expect(links).toBe(baseLinks); // 回到 trunk 基线边数（重复边会让它 > base）
-  // 双击落在 chip 上不触发空白 fit：视口不被程序改写
-  const vp = await page.evaluate(() => window.__graphEngine?.getViewport());
-  expect(Math.abs(vp.k - baseVp.k)).toBeLessThan(0.01);
-  expect(Math.abs(vp.tx - baseVp.tx)).toBeLessThan(1);
-  expect(Math.abs(vp.ty - baseVp.ty)).toBeLessThan(1);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
 });
 
 test('选择残留回归（终审 Important-2）：trunk 选中簇后切全量，簇 id 选择清除不压暗', async ({ page }) => {
@@ -708,6 +424,176 @@ test('选择残留回归（终审 Important-2）：trunk 选中簇后切全量�
     .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode()))
     .toBe(false);
   expect(await page.evaluate(() => window.__graphEngine?.getSelectedKey())).toBeNull();
+});
+
+// ─── 进入式导航（T3）：点圆 = 进入单焦点模型 ───
+
+test('点叶子簇进入成员层：真节点在场 + 面包屑 + Esc 返回 root', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  // 进入成员层：快照出现成员 key（笔记0xxxx 形）+ 面包屑可见且 chip 数 2（root › 该簇）
+  await expect
+    .poll(async () => ((await snapshotKeys(page)) ?? []).some((k) => /笔记\d{5}\.md$/.test(k)), { timeout: 8000 })
+    .toBe(true);
+  const crumbs = page.locator('[data-testid="graph-crumbs"]');
+  await expect(crumbs).toBeVisible({ timeout: 5000 });
+  expect(await crumbsCount(page)).toBe(2);
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode()))
+    .toBe(false);
+  // Esc 退一层：快照回 cN 形 + crumbs 隐藏
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /笔记\d{5}\.md$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
+});
+
+test('面包屑跳回任意级 + ‹返回按钮', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+
+  // 进入成员层 → 点面包屑首 chip（root）→ 回 root
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  await page.click('[data-testid="graph-crumb"][data-depth="0"]');
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /笔记\d{5}\.md$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
+
+  // 再进一层 → 点 ‹返回按钮 → 回上一层（root）
+  const leaf2 = await findLeafBlobScreen(page);
+  expect(leaf2).toBeTruthy();
+  await page.mouse.click(leaf2!.sx, leaf2!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  expect(await crumbsCount(page)).toBe(2);
+  await page.click('[data-testid="graph-layer-back"]');
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /笔记\d{5}\.md$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
+});
+
+test('刷新保态：深层进入后触发文件变更 → 仍在当前层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect
+    .poll(async () => ((await snapshotKeys(page)) ?? []).some((k) => /笔记\d{5}\.md$/.test(k)), { timeout: 8000 })
+    .toBe(true);
+  const before = await snapshotKeys(page);
+  // 从成员层快照拿一个成员 key——新文件链该成员，Louvain 会把它并进同一簇（成员
+  // 集只增不减 → revalidateNavStack 重合度 1.0，栈不截断）
+  const member = before.find((k) => /笔记\d{5}\.md$/.test(k))!;
+  const bare = member.split('/').pop()!.replace(/\.md$/, '');
+  writeFileSync(path.join(vaultDir, '新成员.md'), `# 新成员\n\n- 关联 [[${bare}]]\n`);
+  // 刷新落地的判据就是结果本身：tree-changed → 防抖（511 节点 = 800ms）→ 重新拉取 →
+  // 深层分支重派生成员子图 → 新成员出现在快照里。轮询真实状态，不赌固定 sleep。
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.includes('新成员.md') && !keys.some((k) => /^c\d+$/.test(k));
+    }, { timeout: 30000 })
+    .toBe(true);
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+// ─── hover 浮卡（T4）：悬停簇团 → 篇数 +（复合）子簇清单比例条 ───
+
+test('Esc 让位既有气泡：ℹ 统计开着时 Esc 只关统计、不退导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  // 开 ℹ 统计气泡（成员层：统计走成员子图口径）
+  await page.click('.graph-stats-ctrl button');
+  const pop = page.locator('.graph-stats-pop');
+  await expect(pop).toBeVisible({ timeout: 5000 });
+  // Esc：只关气泡，导航层不动（面包屑仍在 = 没退层）
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden({ timeout: 5000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible();
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('Esc 不抢隐藏 tab：图谱 tab keep-alive 隐藏时 Esc 不退其导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  expect(await crumbsCount(page)).toBe(2);
+  // 切到文件 tab（图谱 pane keep-alive 隐藏）→ 在文档视图按 Esc → 图谱导航层必须不动
+  const indexFile = page.locator('.kb-tree-item').filter({ hasText: '总目录.md' }).first();
+  await expect(indexFile).toBeVisible({ timeout: 10000 });
+  await indexFile.click();
+  await expect(page.locator('.kb-wtab.is-active')).toContainText('总目录.md', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  // 切回图谱 tab：面包屑仍在（层级没被隐藏期的 Esc 弹掉）
+  await clickNav(page, 'graph');
+  await expect(page.locator('.graph-page')).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 5000 });
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('Esc 独占浮层免疫：KB 右键菜单开着时 Esc 只关菜单、不退导航层', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 8000 });
+  expect(await crumbsCount(page)).toBe(2);
+  // 深层时打开 KB 右键菜单（document 层 stopPropagation 独占 Esc 的浮层代表）
+  const indexFile = page.locator('.kb-tree-item').filter({ hasText: '总目录.md' }).first();
+  await expect(indexFile).toBeVisible({ timeout: 10000 });
+  await indexFile.click({ button: 'right' });
+  const menu = page.locator('.ctx-menu');
+  await expect(menu).toBeVisible({ timeout: 5000 });
+  // Esc：只关菜单，导航层不动。导航 Esc 监听必须留在 window 冒泡相位——捕获相位会
+  // 先于菜单的 stopPropagation 执行，把「菜单独占的 Esc」拿去退层（换壳复发，此用例钉住）
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden({ timeout: 5000 });
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible();
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('hover 簇团浮卡：篇数 · 点击进入 · 离开消失', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const blob = await findBlobScreen(page);
+  expect(blob).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await expect(card).toHaveCount(0); // 未悬停：无浮卡
+  await page.mouse.move(blob!.sx, blob!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  await expect(card).toContainText('篇笔记');
+  // 默认 fixture（RECURSE_CAP=300）全叶子：叶子浮卡 = 篇数 + 点击进入
+  await expect(card).toContainText('点击进入');
+  // 移到画布远角（离簇团）→ 浮卡隐藏
+  const canvasBox = await page.locator('[data-testid="graph-canvas"]').boundingBox();
+  await page.mouse.move(canvasBox!.x + 2, canvasBox!.y + 2);
+  await expect(card).toBeHidden({ timeout: 5000 });
 });
 
 test('预装版全库图谱逐节点显示，枝干选择在本地服务换端口后仍生效', async ({ page }) => {
@@ -740,186 +626,12 @@ test('预装版全库图谱逐节点显示，枝干选择在本地服务换端�
   await waitForTrunkNodes(page);
 });
 
-// ─── 嵌套子域（换核设计 §五：形态 A + 下钻）───
-// 门控：本用例需要 daemon 以 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_RECURSE_CAP=8
-// 启动（小图 + 低递归门造 children；真实尺度 mergeable fixture 无法合成——团不并、
-// 环粘不住，见实现 ledger）。默认 e2e 运行不带 env → 跳过；手动/专项：
-//   MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_RECURSE_CAP=8 pnpm --filter @molio/web exec playwright test graph-trunk -g 子域
-const childrenEnv = !!process.env.MOLIO_GRAPH_RECURSE_CAP;
-
-test('嵌套子域：容器+子域在场、点子域下钻、收起复原', async ({ page }) => {
-  test.skip(!childrenEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_RECURSE_CAP=8 启动 e2e daemon');
-  // fixture A 文件化：fa/fb 两 K5 桥 10 条 + fx 30-clique 膨胀器 → L1 [10, 30]，
-  // cap 8 → 10-簇 children [5,5]、30-clique 不可分无 children
-  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-children-'));
-  const K5 = (folder: string, p: string) => {
-    mkdirSync(path.join(dir, folder), { recursive: true });
-    for (let i = 0; i < 5; i++) {
-      const links = Array.from({ length: 5 }, (_, j) => (j === i ? null : `[[${folder}/${p}${j}]]`)).filter(Boolean);
-      writeFileSync(path.join(dir, folder, `${p}${i}.md`), `# ${p}${i}\n\n${links.map((l) => `- ${l}`).join('\n')}\n`);
-    }
-  };
-  K5('fa', 'a');
-  K5('fb', 'b');
-  mkdirSync(path.join(dir, 'fx'), { recursive: true });
-  for (let i = 0; i < 30; i++) {
-    const links = Array.from({ length: 30 }, (_, j) => (j === i ? null : `[[fx/x${j}]]`)).filter(Boolean);
-    writeFileSync(path.join(dir, 'fx', `x${i}.md`), `# x${i}\n\n${links.map((l) => `- ${l}`).join('\n')}\n`);
-  }
-  // 桥：a_i—b_i 与 a_i—b_{(i+1)%5}（共 10 条）
-  for (let i = 0; i < 5; i++) {
-    const extra = [`[[fb/b${i}]]`, `[[fb/b${(i + 1) % 5}]]`].map((l) => `- ${l}`).join('\n');
-    writeFileSync(path.join(dir, 'fa', `a${i}.md`), `# a${i}\n\n${Array.from({ length: 5 }, (_, j) => (j === i ? null : `[[fa/a${j}]]`)).filter(Boolean).map((l) => `- ${l}`).join('\n')}\n${extra}\n`);
-  }
-  const vid = await createVault('e2e-graph-trunk-children', dir);
-  await gotoGraph(page, vid);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-
-  // ① 容器+子域在场：10-簇有 children [5,5]；30-clique 无
-  await expect
-    .poll(
-      async () => {
-        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-        return v.length === 1 && v[0]!.children.length === 2 ? v : null;
-      },
-      { timeout: 10000 },
-    )
-    .toBeTruthy();
-  const childrenInfo = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-  const parent = childrenInfo[0]!;
-  expect(parent.children.map((c) => c.size).sort((a, b) => a - b)).toEqual([5, 5]);
-
-  // ② 点子域下钻：换算屏幕坐标（父 sim 坐标 + 子域偏移 → transform）
-  const child = parent.children[0]!;
-  const click = await page.evaluate(
-    ({ parentId, dx, dy }) => {
-      const eng = window.__graphEngine;
-      const snap = eng?.getSnapshot();
-      const node = snap?.nodes.find((n) => n.key === parentId);
-      if (!node) return null;
-      const rect = eng!.canvas.getBoundingClientRect();
-      const t = eng!.getViewport();
-      return {
-        sx: rect.left + (node.x + dx + rect.width / 2) * t.k + t.tx,
-        sy: rect.top + (node.y + dy + rect.height / 2) * t.k + t.ty,
-      };
-    },
-    { parentId: parent.id, dx: child.x, dy: child.y },
-  );
-  expect(click).toBeTruthy();
-  await page.mouse.click(click!.sx, click!.sy);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? []), { timeout: 15000 })
-    .toContain(parent.children[0]!.id);
-
-  // ③ 收起复原（终审 #5 硬化：chip 是展开的必然产物，等它出现即可；断言落到
-  // 引擎态——展开列表清空 + 节点数回落 trunk 基线 + 子域层重建）
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkCollapseChipPos('__any__') !== undefined), { timeout: 3000 })
-    .toBe(true); // 引擎 API 在场（真 chip 位置下一步取）
-  const chipPos = await page.evaluate((k) => {
-    const eng = window.__graphEngine;
-    const pos = eng?.getTrunkCollapseChipPos(k) ?? null;
-    if (!pos) return null;
-    const rect = eng!.canvas.getBoundingClientRect();
-    return { sx: rect.left + pos.sx, sy: rect.top + pos.sy };
-  }, parent.children[0]!.id);
-  expect(chipPos).toBeTruthy();
-  const baseline = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
-  await page.mouse.click(chipPos!.sx, chipPos!.sy);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? []), { timeout: 10000 })
-    .toEqual([]);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1), { timeout: 10000 })
-    .toBeLessThan(baseline); // 成员撤场回落（blob 回位 ±1）
-  await expect
-    .poll(
-      async () => {
-        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-        return v.length === 1 && v[0]!.children.length === 2 ? v : null;
-      },
-      { timeout: 10000 },
-    )
-    .toBeTruthy(); // 子域层随 blob 复建
-});
-
-// ─── 「其他」容器（2026-12-02：超额簇折容器带子域）───
-// 门控：本用例需要 daemon 以 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4
-// 启动（小图 + 低 cap 造超额场景；fixture 与 RECURSE_CAP 用例互不波及——各自独立门控）。
+// ─── 复合簇进入（env 门控：cap 折叠出带 children 的容器）───
+// 门控：本组用例需要 daemon 以 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4
+// 启动（小图 + 低 cap 造容器；fixture 与 RECURSE_CAP 用例互不波及——各自独立门控）。
 // 默认 e2e 运行不带 env → 跳过；手动/专项：
-//   MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 pnpm --filter @molio/web exec playwright test graph-trunk -g 其他
-// ⚠️ 别把 MAX_CLUSTERS 与 RECURSE_CAP 同时开跑全量：低 RECURSE_CAP 会让默认 fixture 的
-// 85 人簇全带 children，点击语义变为缩放聚焦（2026-12-03 拍板），H2 展开用例会红。
+//   MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 pnpm --filter @molio/web exec playwright test graph-trunk -g 复合|L1
 const otherEnv = !!process.env.MOLIO_GRAPH_TRUNK_MAX_CLUSTERS;
-
-test('其他容器：超额簇折容器带子域、碎屑指示消失、点子域下钻', async ({ page }) => {
-  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
-  // 6 个互不相连的 K5（da..df）→ 6 真簇；cap=4 保留 4，超额 2 折 1 个容器（children [5,5]）。
-  // 旧语义（落碎屑）下碎屑指示 = 10；新语义 crumb=0 → 指示不渲染。
-  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-other-'));
-  for (const folder of ['da', 'db', 'dc', 'dd', 'de', 'df']) {
-    mkdirSync(path.join(dir, folder), { recursive: true });
-    for (let i = 0; i < 5; i++) {
-      const links = Array.from({ length: 5 }, (_, j) => (j === i ? null : `[[${folder}/n${j}]]`)).filter(Boolean);
-      writeFileSync(path.join(dir, folder, `n${i}.md`), `# n${i}\n\n${links.map((l) => `- ${l}`).join('\n')}\n`);
-    }
-  }
-  const vid = await createVault('e2e-graph-trunk-other', dir);
-  await gotoGraph(page, vid);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-
-  // ① 容器在场：唯一带 children 的一级簇，children [5,5]
-  await expect
-    .poll(
-      async () => {
-        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-        return v.length === 1 && v[0]!.children.length === 2 ? v : null;
-      },
-      { timeout: 10000 },
-    )
-    .toBeTruthy();
-  const info = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-  const container = info[0]!;
-  expect(container.children.map((c) => c.size).sort((a, b) => a - b)).toEqual([5, 5]);
-
-  // ② 碎屑指示消失：crumbCount=0（旧语义这里是 10）
-  await expect(page.locator('[data-testid="graph-trunk-indicator"] .graph-trunk-crumbs')).toHaveCount(0);
-
-  // ③ 点容器子域下钻：走 H2 展开机器（嵌套 id）
-  const child = container.children[0]!;
-  const click = await page.evaluate(
-    ({ parentId, dx, dy }) => {
-      const eng = window.__graphEngine;
-      const snap = eng?.getSnapshot();
-      const node = snap?.nodes.find((n) => n.key === parentId);
-      if (!node) return null;
-      const rect = eng!.canvas.getBoundingClientRect();
-      const t = eng!.getViewport();
-      return {
-        sx: rect.left + (node.x + dx + rect.width / 2) * t.k + t.tx,
-        sy: rect.top + (node.y + dy + rect.height / 2) * t.k + t.ty,
-      };
-    },
-    { parentId: container.id, dx: child.x, dy: child.y },
-  );
-  expect(click).toBeTruthy();
-  await page.mouse.click(click!.sx, click!.sy);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? []), { timeout: 15000 })
-    .toContain(child.id);
-
-  // ④ 搜索联动（Review Focus #5 实测）：搜索框默认收起，先点开；容器子域拍平
-  // 进搜索候选——'de' 只命中子域簇一项（文件节点 label 是 n0 等，不会撞，
-  // 簇候选项带 ◍ 前缀；label span 无 testid 只有 class），点选走 topIdOf 高亮不炸
-  await page.locator('[data-testid="graph-search-open"]').click();
-  await page.locator('[data-testid="graph-search-input"]').fill('de');
-  await expect(page.locator('[data-testid="graph-search-results"]')).toBeVisible();
-  await expect(page.locator('[data-testid="graph-search-option"]')).toHaveCount(1);
-  await page.locator('[data-testid="graph-search-option"]').click();
-});
 
 /** 6×K5 fixture（da..df，目录内全互链）→ cap=4 下 4 真簇 + 1 容器（children [5,5]）。 */
 function makeSixK5Vault(dir: string): void {
@@ -932,122 +644,241 @@ function makeSixK5Vault(dir: string): void {
   }
 }
 
-/** 等「6×K5 + cap=4」容器场景就位：唯一带 children 的一级簇，children [5,5]。 */
-async function waitForOtherContainer(page: Page): Promise<{
-  id: string;
-  children: Array<{ id: string; label: string; size: number; x: number; y: number; r: number }>;
-}> {
+/** 等「6×K5 + cap=4」容器就位：唯一带 children 的一级簇（daemon 真相直读，不猜折叠序）。 */
+async function waitForCompositeContainer(page: Page, vid: string): Promise<{ id: string; childId: string; childLabel: string }> {
+  await waitForTrunkNodes(page);
+  const res = await fetch(`${DAEMON_API}/graph/${vid}`);
+  const json = (await res.json()) as {
+    communities?: { clusters?: Array<{ id: string; children?: Array<{ id: string; label: string }> }> };
+  };
+  const container = (json.communities?.clusters ?? []).find((c) => c.children?.length);
+  expect(container).toBeTruthy();
+  // 引擎侧同样确认复合簇在场（分段环在场断言：复合簇 blob 存在即环有宿主——环几何
+  // 由 trunkScene.test.ts 的 segmentRingAngles 单测钉死，E2E 不重复断言 Graphics 内联绘制）
   await expect
-    .poll(
-      async () => {
-        const v = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-        return v.length === 1 && v[0]!.children.length === 2 ? v[0] : null;
-      },
-      { timeout: 10000 },
-    )
-    .toBeTruthy();
-  return (await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []))[0]!;
+    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkClustersInfo().some((c) => c.hasChildren) ?? false))
+    .toBe(true);
+  return { id: container!.id, childId: container!.children![0]!.id, childLabel: container!.children![0]!.label };
 }
 
-/** 点某 blob（一级簇）本体：sim 坐标 → 屏幕坐标后真实 mouse click。
- *  子域 hitArea（= max(r, 6)，小 fixture 的 6 地板会盖掉大半团）且圆心恒是最大
- *  子域落位——按 16 角 × 半径步进采样，找「所有子域 hitArea 外、blob 拾取带
- *  （1.5R）内」的点击点；找不到说明子域铺满拾取带，测试失败。 */
-async function clickBlobRim(page: Page, parentId: string): Promise<void> {
-  const click = await page.evaluate((pid) => {
-    const eng = window.__graphEngine;
-    const snap = eng?.getSnapshot();
-    const node = snap?.nodes.find((n) => n.key === pid);
-    if (!node) return null;
-    const entry = eng?.getTrunkChildrenInfo().find((e) => e.id === pid);
-    const parentR = 4 + Math.sqrt(entry?.size ?? 0); // trunkBlobRadius，nodeScale=1
-    const children = entry?.children ?? [];
-    const clear = (x: number, y: number): boolean =>
-      children.every((c) => Math.hypot(x - c.x, y - c.y) > Math.max(c.r, 6) + 0.3);
-    for (let a = 0; a < 16; a++) {
-      const th = (a / 16) * 2 * Math.PI;
-      for (let dist = parentR * 1.02; dist <= parentR * 1.4; dist += 0.5) {
-        const x = Math.cos(th) * dist;
-        const y = Math.sin(th) * dist;
-        if (!clear(x, y)) continue;
-        const rect = eng!.canvas.getBoundingClientRect();
-        const t = eng!.getViewport();
-        return {
-          sx: rect.left + (node.x + x + rect.width / 2) * t.k + t.tx,
-          sy: rect.top + (node.y + y + rect.height / 2) * t.k + t.ty,
-        };
-      }
-    }
-    return null;
-  }, parentId);
+test('点复合簇进入 L1 子簇层（分段环在场）：子簇 blob + 面包屑 + Esc 回 root', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-l1-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-l1', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+
+  // 点容器圆心（子域 hitArea 层已删——圆心即 blob 本体）→ 进入 L1 子簇场景
+  const click = await findBlobScreenByKey(page, container.id);
   expect(click).toBeTruthy();
   await page.mouse.click(click!.sx, click!.sy);
-}
-
-test('容器点击 = 缩放聚焦不摊成员（验收反馈：点「其他·196」砸出 196 个单节点根治）', async ({ page }) => {
-  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
-  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-focus-'));
-  makeSixK5Vault(dir);
-  const vid = await createVault('e2e-graph-trunk-focus', dir);
-  await gotoGraph(page, vid);
-  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-  const container = await waitForOtherContainer(page);
-
-  const before = await page.evaluate(() => ({
-    expanded: window.__graphEngine?.getTrunkExpandedClusters() ?? [],
-    selected: window.__graphEngine?.getSelectedKey() ?? null,
-  }));
-  expect(before.expanded).toEqual([]);
-
-  // 点容器本体（躲开子域 hitArea 的环带）——旧语义（#443 拍板保留的「一级点击 =
-  // 整簇展开」）会把容器全部成员摊成单节点、子域层撤场；新语义 = 缩放聚焦
-  // （相机对准 + 选中反馈），成员级下钻交给容器内的子域块（点谁摊谁）
-  await clickBlobRim(page, container.id);
-
-  // 单击有延迟派发窗口（双击取消窗），给足时间后：不摊成员
-  await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => window.__graphEngine?.getTrunkExpandedClusters() ?? [])).toEqual([]);
-  // 聚焦反馈：容器被选中（focusTrunkCluster 的 selectNode；旧路径不选中 → RED 判据）
+  // L1：快照 keys 变 cN.M 形（子簇 id）+ 面包屑 2 级 + getTrunkClustersInfo 显示子簇
   await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null), { timeout: 5000 })
-    .toBe(container.id);
-  // 子域层仍在场（未被展开撤场）
-  const after = await page.evaluate(() => window.__graphEngine?.getTrunkChildrenInfo() ?? []);
-  expect(after.length).toBe(1);
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toBeVisible({ timeout: 5000 });
+  expect(await crumbsCount(page)).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (cid) => window.__graphEngine?.getTrunkClustersInfo().some((c) => c.id === cid) ?? false,
+        container.childId,
+      ),
+    )
+    .toBe(true);
+  // Esc 回 root：快照回 cN 形（无 cN.M）
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /\./.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
 });
 
-test('子域标签 LOD：聚焦浮现、远景隐藏（验收反馈：容器上密密麻麻压字根治）', async ({ page }) => {
+test('L1 搜索命中子簇名 → 高亮留本层（面包屑不变）', async ({ page }) => {
   test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
-  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-childlabel-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-l1search-'));
   makeSixK5Vault(dir);
-  const vid = await createVault('e2e-graph-trunk-childlabel', dir);
+  const vid = await createVault('e2e-graph-trunk-l1search', dir);
+  gatedVaults.push([vid, dir]);
   await gotoGraph(page, vid);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
-  await waitForTrunkNodes(page);
-  const container = await waitForOtherContainer(page);
+  const container = await waitForCompositeContainer(page, vid);
 
-  // 聚焦容器（上一用例拍板的点击语义）
-  await clickBlobRim(page, container.id);
+  // 进入 L1 → 搜子簇 label：子簇 id 本身是当前场景 blob → 高亮（selectedKey）+ 留本层
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
   await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null), { timeout: 5000 })
-    .toBe(container.id);
-
-  // 聚焦后：子域标签浮现（getter 未实现 → RED；聚焦动画 600ms + 延迟启动余量交给 poll——
-  // 动画中途 k 未达标，门控会正确地先藏后亮，所以必须等真实条件而非采样一次）
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await page.click('[data-testid="graph-search-open"]');
+  await page.fill('[data-testid="graph-search-input"]', container.childLabel);
+  const opt = page.locator('[data-testid="graph-search-option"][data-kind="cluster"]').first();
+  await expect(opt).toBeVisible({ timeout: 5000 });
+  const optId = await opt.getAttribute('data-key');
+  await page.press('[data-testid="graph-search-input"]', 'Enter');
   await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.()?.visible ?? 0), {
-      timeout: 15000,
-    })
-    .toBeGreaterThan(0);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.() ?? null), { timeout: 8000 })
-    .toEqual(expect.objectContaining({ total: 2 }));
-
-  // 远景（k=0.3，子域屏幕直径 ≈1px）：常显标签全部隐藏——「全局视图不画子域名」，
-  // 完整名仍有 hover 通道（预算外子域 pointerover 浮现）
-  await page.evaluate((pid) => window.__graphEngine?.focusNode(pid, { targetK: 0.3 }), container.id);
-  await expect
-    .poll(() => page.evaluate(() => window.__graphEngine?.getTrunkChildLabelStats?.() ?? null), { timeout: 8000 })
-    .toEqual(expect.objectContaining({ total: 2, visible: 0 }));
+    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
+    .toBe(optId);
+  expect(await crumbsCount(page)).toBe(2); // 留本层：面包屑未变
 });
+
+test('hover 复合簇浮卡：子簇清单比例条 · 点击进入 · 离开消失（env 门控）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-hovercard-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-hovercard', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  const hover = await findBlobScreenByKey(page, container.id);
+  expect(hover).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await page.mouse.move(hover!.sx, hover!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  await expect(card).toContainText('篇笔记');
+  await expect(card).toContainText('个小簇'); // 复合：子簇计数行
+  const rows = card.locator('[data-testid="graph-hovercard-row"]');
+  expect(await rows.count()).toBeGreaterThanOrEqual(1);
+  await expect(rows.first()).toBeVisible();
+  await expect(card).toContainText('点击进入'); // 脚注
+  const canvasBox = await page.locator('[data-testid="graph-canvas"]').boundingBox();
+  await page.mouse.move(canvasBox!.x + 2, canvasBox!.y + 2);
+  await expect(card).toBeHidden({ timeout: 5000 });
+});
+
+// ─── 终审 + OCR 修复 wave 修复钉（env 门控同上：MAX_CLUSTERS 折叠容器场景）───
+
+test('root 搜索命中子簇名 → 爬祖先高亮父容器（终审 Important 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-ancestor-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-ancestor', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+
+  // root 层搜子簇 label：root 拍平候选里的子域 id（cN.M 形）不是当前场景 blob——
+  // 旧代码静默 no-op（搜了没反应）；修复后沿 dotted id 爬到父容器 blob 高亮
+  await page.click('[data-testid="graph-search-open"]');
+  await page.fill('[data-testid="graph-search-input"]', container.childLabel);
+  const opt = page.locator('[data-testid="graph-search-option"][data-kind="cluster"]').first();
+  await expect(opt).toBeVisible({ timeout: 5000 });
+  const optId = await opt.getAttribute('data-key');
+  expect(optId).toContain('.'); // 选中项确是子簇 id（证明爬祖先真的发生了）
+  await page.press('[data-testid="graph-search-input"]', 'Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.__graphEngine?.getSelectedKey()))
+    .toBe(container.id); // 高亮落到父容器 blob（root 场景在场者）
+  expect(await page.evaluate(() => window.__graphEngine?.getSelectedKey())).not.toBe(optId);
+});
+
+test('enter 过渡中滚轮打断：swap 兜底不丢（OCR 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-wheel-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-wheel', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  // 250ms 点击 defer + 第一段相机（430ms）飞行途中滚轮打断：旧代码 zoom 的
+  // cancelTransition 杀掉 onDone → swap 永久丢失（面包屑在、画面停在旧场景）
+  await page.waitForTimeout(330);
+  await page.mouse.wheel(0, -240);
+  // 修复后兜底补执行换景：快照含子簇 key + 面包屑仍在（画面与导航栈不脱节）
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  expect(await crumbsCount(page)).toBe(2);
+});
+
+test('L1 hover 子簇浮卡：Esc 退层即收卡（终审修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-cardexit-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-cardexit', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  // 进入 L1 → hover 一个子簇 blob → 卡出现
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await page.waitForTimeout(1100); // 等换景与第二段相机息止（坐标稳定后再 hover）
+  const child = await findBlobScreenByKey(page, container.childId);
+  expect(child).toBeTruthy();
+  const card = page.locator('[data-testid="graph-hovercard"]');
+  await page.mouse.move(child!.sx, child!.sy);
+  await expect(card).toBeVisible({ timeout: 5000 });
+  // Esc 退层：被悬停的 blob 随换景销毁、Pixi 不补发 pointerleave——修复后浮卡必须收掉
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0, { timeout: 8000 });
+  await expect(card).toBeHidden({ timeout: 5000 });
+});
+
+test('点簇后 250ms 内 Esc：换景取消未派发的单击 defer，不拽回（OCR 修复钉）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-defer-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-defer', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  // 进入 L1（此刻 navDepth=2，Esc 有层可退）
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+  await page.mouse.click(click!.sx, click!.sy);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  await page.waitForTimeout(1100); // 进入过渡息止
+  // 点一个子簇（叶子 → 成员层，defer 定时器 250ms 排定）→ 窗内 Esc 退层：
+  // 修复后换景（setTrunkData）取消未派发 defer；旧代码 defer 稍后照发 → 被拽回深层
+  const child = await findBlobScreenByKey(page, container.childId);
+  expect(child).toBeTruthy();
+  await page.mouse.click(child!.sx, child!.sy);
+  await page.waitForTimeout(150); // defer 窗内（250ms 前）
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0, { timeout: 8000 });
+  await page.waitForTimeout(600); // defer 窗 + 余量：不得被拽回深层
+  expect(await page.locator('[data-testid="graph-crumbs"]').count()).toBe(0);
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.some((k) => /^c\d+$/.test(k)) && !keys.some((k) => /\./.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+});
+

@@ -215,13 +215,13 @@ export function tileIsolatedNodes(
   return out;
 }
 
-// ── collide 半径公式（单一来源 = @molio/contracts；引擎 collideRadius 与 mini-sim（trunkExpand.ts）共用）──
+// ── collide 半径公式（单一来源 = @molio/contracts；引擎 collideRadius 消费）──
 
 /** collide 半径 = 绘制半径 × MULT + PAD（远看均布、放大后彼此分离），封顶 COLLIDE_MAX。 */
 export const COLLIDE_RADIUS_MULT = GRAPH_LAYOUT_RECIPE.collideMult;
 export const COLLIDE_PAD = GRAPH_LAYOUT_RECIPE.collidePad;
 export const COLLIDE_MAX = GRAPH_LAYOUT_RECIPE.collideMax;
 
-/** 纯函数形式（引擎侧按 SimNode 取 d.radius 后调用；trunkExpand 的 mini-sim 直接用）。
+/** 纯函数形式（引擎侧按 SimNode 取 d.radius 后调用）。
  *  实现自 H3 起在 contracts（daemon 预跑共用）；此处 re-export 保持既有导入点不变。 */
 export { collideRadiusValue } from '@molio/contracts';
