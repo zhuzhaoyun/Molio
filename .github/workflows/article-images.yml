@@ -1,0 +1,88 @@
+name: article-images
+
+# 文章图床：把 apps/landing-page/images/articles/ 下的图片同步到 OSS 桶，
+# 让公众号文章能用公网绝对地址插图。
+#
+# 为什么走这里而不是 molio.cn：官网源站的部署通道不在仓库里（服务器上的
+# 图比仓库新，说明是带外更新），而 OSS 桶匿名可读、CI 有现成 STS OIDC
+# 凭据链（同 release.yml）。桶里的文章图同时充当资产备份——molio.cn 服务器
+# 曾丢失过 jiansuo 一批已发布的图。
+#
+# 用法（合并后手动触发）：
+#   gh workflow run article-images.yml --ref main
+# 可选 input prefix：默认 articles；若 RAM 角色策略只放行 releases/* 前缀，
+# 传 releases/articles（URL 相应变为 .../releases/articles/...）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: 'OSS 目标前缀（默认 articles；角色策略仅放行 releases/* 时用 releases/articles）'
+        required: false
+        default: 'articles'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ossutil
+        run: curl -fsSL https://gosspublic.alicdn.com/ossutil/install.sh | sudo bash
+
+      # 与 release.yml 相同的 STS OIDC 凭据链（scripts/sts_oidc.py）
+      - name: Obtain STS credentials via OIDC
+        env:
+          ALIYUN_ROLE_ARN: ${{ vars.ALIYUN_ROLE_ARN }}
+          ALIYUN_OIDC_PROVIDER_ARN: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
+        run: |
+          export ID_TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.aliyuncs.com" | jq -r '.value')
+          if [ -z "$ID_TOKEN" ] || [ "$ID_TOKEN" = "null" ]; then
+            echo "❌ Failed to get OIDC token from GitHub"
+            exit 1
+          fi
+          pip install -q alibabacloud_sts20150401 alibabacloud_credentials
+          python3 scripts/sts_oidc.py \
+            --role-arn "${ALIYUN_ROLE_ARN}" \
+            --oidc-provider-arn "${ALIYUN_OIDC_PROVIDER_ARN}" \
+            --session-name "github-actions-${{ github.run_id }}" \
+            > /tmp/sts_output.json
+          AK_ID=$(jq -r '.AccessKeyId' /tmp/sts_output.json)
+          AK_SECRET=$(jq -r '.AccessKeySecret' /tmp/sts_output.json)
+          STS_TOKEN=$(jq -r '.SecurityToken' /tmp/sts_output.json)
+          if [ -z "$AK_ID" ] || [ "$AK_ID" = "null" ]; then
+            echo "❌ Failed to extract credentials; response keys were:"
+            jq -r 'keys[]' /tmp/sts_output.json
+            exit 1
+          fi
+          # 临时凭据进 env 供下一步使用（不回显）
+          echo "OSS_ACCESS_KEY_ID=$AK_ID" >> $GITHUB_ENV
+          echo "OSS_ACCESS_KEY_SECRET=$AK_SECRET" >> $GITHUB_ENV
+          echo "OSS_SECURITY_TOKEN=$STS_TOKEN" >> $GITHUB_ENV
+
+      - name: Upload article images
+        env:
+          OSS_BUCKET: ${{ vars.OSS_BUCKET }}
+          OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+        run: |
+          test -n "$OSS_BUCKET" || { echo "❌ vars.OSS_BUCKET 未配置"; exit 1; }
+          test -n "$OSS_ENDPOINT" || { echo "❌ vars.OSS_ENDPOINT 未配置"; exit 1; }
+          if [ ! -d apps/landing-page/images/articles ] || [ -z "$(ls -A apps/landing-page/images/articles 2>/dev/null)" ]; then
+            echo "❌ apps/landing-page/images/articles/ 为空——没有可上传的图"
+            exit 1
+          fi
+          ossutil cp -r -f apps/landing-page/images/articles/ "oss://${OSS_BUCKET}/${{ inputs.prefix }}/" \
+            --endpoint="${OSS_ENDPOINT}" \
+            -i "${OSS_ACCESS_KEY_ID}" \
+            -k "${OSS_ACCESS_KEY_SECRET}" \
+            -s "${OSS_SECURITY_TOKEN}"
+          echo "✅ 上传完成，对象清单："
+          ossutil ls "oss://${OSS_BUCKET}/${{ inputs.prefix }}/" \
+            --endpoint="${OSS_ENDPOINT}" \
+            -i "${OSS_ACCESS_KEY_ID}" \
+            -k "${OSS_ACCESS_KEY_SECRET}" \
+            -s "${OSS_SECURITY_TOKEN}"
