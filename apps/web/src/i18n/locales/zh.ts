@@ -688,6 +688,8 @@ const zh: Record<string, string> = {
   'graph.trunkIndicator': '枝干视图',
   'graph.trunkCrumbs': '另有 {count} 个零散节点未显示',
   'graph.trunkDegenerate': '簇结构不明显，建议切换全量查看原图',
+  'graph.trunkDegenerateInfo': '约 {count}% 的内容未形成明显簇',
+  'graph.trunkDegenerateInfoFallback': '簇结构不明显',
   'graph.trunkClustersLabel': '簇',
   'graph.trunkHubsLabel': '枢纽',
   // 进入式导航（T3）：面包屑 + 返回按钮

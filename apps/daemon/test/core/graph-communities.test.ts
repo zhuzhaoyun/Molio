@@ -181,6 +181,23 @@ describe('detectCommunities', () => {
     assert.equal(c.quality, 'degenerate');
   });
 
+  it('7b. otherHeldShare：「其他」容器+溢出占非 hub 输入的比例（判据②数值，web 分治横幅用）', () => {
+    // 12 团无 hub → 全进一个簇，其他持有 0；孤立碎屑不属判据②口径（test 5 域）
+    const keys = Array.from({ length: 12 }, (_, i) => `x${i + 1}.md`);
+    const clean = detectCommunities(graph(keys.map((k) => md(k)), cliqueEdges(keys)), { minNodes: 0 });
+    assert.equal(clean.otherHeldShare, 0);
+    // 60×6 团（test 11 同构）：超额 20 团折进容器持有 120/360 = 1/3
+    const cliques = Array.from({ length: 60 }, (_, d) =>
+      Array.from({ length: 6 }, (_, i) => `d${String(d).padStart(2, '0')}n${i + 1}.md`),
+    );
+    const nodes = cliques.flatMap((ks, d) => ks.map((k) => md(k, { folder: `dir${String(d).padStart(2, '0')}` })));
+    const edges = cliques.flatMap((ks, d) => cliqueEdges(ks.map((k) => `dir${String(d).padStart(2, '0')}/${k}`)));
+    const mixed = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    assert.ok(Math.abs((mixed.otherHeldShare ?? -1) - 1 / 3) < 1e-9, `期望 1/3，实得 ${mixed.otherHeldShare}`);
+    // 空图：nonHubTotal=0 → 0（不除零）
+    assert.equal(detectCommunities(graph([], [])).otherHeldShare, 0);
+  });
+
   it('8. 命名：同文件夹两个不相连团 → 同名簇全部带 ·size 后缀', () => {
     const { nodes, edges } = twoCliques('topic-a', ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'], null, []);
     const keysB = ['a6.md', 'a7.md', 'a8.md', 'a9.md', 'a10.md'];

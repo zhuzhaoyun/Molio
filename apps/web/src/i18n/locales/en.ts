@@ -688,6 +688,8 @@ const en: Record<string, string> = {
   'graph.trunkIndicator': 'Trunk view',
   'graph.trunkCrumbs': '{count} scattered nodes not shown',
   'graph.trunkDegenerate': 'Cluster structure is weak — switch to full view for the original graph',
+  'graph.trunkDegenerateInfo': 'About {count}% of content is not in distinct clusters',
+  'graph.trunkDegenerateInfoFallback': 'Cluster structure is weak',
   'graph.trunkClustersLabel': 'clusters',
   'graph.trunkHubsLabel': 'hubs',
   // enter navigation (T3): breadcrumbs + layer back

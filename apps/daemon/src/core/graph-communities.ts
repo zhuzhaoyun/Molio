@@ -99,7 +99,7 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
   }
 
   if (graph.nodes.length < minNodes) {
-    return { clusters: [], hubIds: [], links: [], crumbCount, quality: 'ok' };
+    return { clusters: [], hubIds: [], links: [], crumbCount, quality: 'ok', otherHeldShare: 0 };
   }
 
   // 连通真实节点（hub 判定的取值域），按 key 升序（确定性的第一来源）
@@ -312,8 +312,10 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     (nonHubTotal > 0 && maxClusterSize / nonHubTotal > 0.5) ||
     (nonHubTotal > 0 && otherHeldMembers / nonHubTotal > CAP_FOLD_DEGENERATE_SHARE);
   const quality: GraphCommunities['quality'] = degenerate ? 'degenerate' : 'ok';
+  // 判据②的数值透传（web 端按库规模分治横幅：巨库不劝「看原图」，改纯告知百分比）
+  const otherHeldShare = nonHubTotal > 0 ? otherHeldMembers / nonHubTotal : 0;
 
-  return { clusters, hubIds: [...hubSet].sort(), links, crumbCount, quality };
+  return { clusters, hubIds: [...hubSet].sort(), links, crumbCount, quality, otherHeldShare };
 }
 
 /**

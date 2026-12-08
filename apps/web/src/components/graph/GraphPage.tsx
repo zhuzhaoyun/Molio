@@ -26,6 +26,7 @@ import {
   childSceneOf,
   memberSubgraphOf,
   revalidateNavStack,
+  degenerateBannerKind,
   type TrunkScene,
   type TrunkCluster,
   type TrunkNavEntry,
@@ -1312,11 +1313,29 @@ export function GraphPage({
             )}
           </div>
         )}
-        {trunkView.active && navDepth === 1 && trunkScene?.quality === 'degenerate' && (
-          <div className="graph-trunk-banner" data-testid="graph-trunk-banner">
-            {t('graph.trunkDegenerate')}
-          </div>
-        )}
+        {/* degenerate 横幅分治（round 6 拍板：按库规模）——可全量读的库保留「建议看原图」；
+            巨库全量本身不可读，劝切原图是坏建议，改纯告知百分比（share 缺省→兜底文案）。
+            testid 不变（advice/info 同一容器，data-variant 区分），E2E 断言不受影响 */}
+        {trunkView.active &&
+          navDepth === 1 &&
+          trunkScene &&
+          degenerateBannerKind(trunkScene.quality, graphData?.nodes.length ?? 0) === 'advice' && (
+            <div className="graph-trunk-banner" data-testid="graph-trunk-banner" data-variant="advice">
+              {t('graph.trunkDegenerate')}
+            </div>
+          )}
+        {trunkView.active &&
+          navDepth === 1 &&
+          trunkScene &&
+          degenerateBannerKind(trunkScene.quality, graphData?.nodes.length ?? 0) === 'info' && (
+            <div className="graph-trunk-banner" data-testid="graph-trunk-banner" data-variant="info">
+              {trunkScene.otherHeldShare !== undefined
+                ? t('graph.trunkDegenerateInfo', {
+                    count: Math.round(trunkScene.otherHeldShare * 100),
+                  })
+                : t('graph.trunkDegenerateInfoFallback')}
+            </div>
+          )}
 
         {/* 面包屑（进入式导航 T3）：导航栈逐层 chip；当前层不可点，父层点击退到该层 */}
         {navDepth > 1 && trunkScene && (

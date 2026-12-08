@@ -39,6 +39,8 @@ export interface TrunkScene {
   links: TrunkLink[];
   crumbCount: number;
   quality: 'ok' | 'degenerate';
+  /** 「其他」容器+溢出占非 hub 输入比例（0-1，degenerate 判据②数值）；旧 payload 缺省 */
+  otherHeldShare?: number;
 }
 
 /** communities 缺失或 clusters 空 → null（fail-open：调用方走全量现状） */
@@ -88,7 +90,25 @@ export function buildTrunkScene(graph: GraphData): TrunkScene | null {
     links: filterTrunkLinks(c.links.map((l) => ({ source: l.source, target: l.target, weight: l.weight }))),
     crumbCount: c.crumbCount,
     quality: c.quality,
+    otherHeldShare: c.otherHeldShare,
   };
+}
+
+/** 全量视图可读上限（round 6 分治横幅）：节点数超过它的库全量本身不可读（几千点的
+ *  原图一团乱麻），trunk 才是唯一可读视图——此时 degenerate 横幅不再劝「切换全量
+ *  查看原图」，改纯告知百分比。 */
+export const FULL_VIEW_READABLE_MAX = 1200;
+
+/** degenerate 横幅分治（真机 round 6 拍板：按库规模）：
+ *  - null：quality ok → 不显示（现状）
+ *  - 'advice'：库可全量读（节点 ≤ FULL_VIEW_READABLE_MAX）→ 保留「建议切换全量查看原图」
+ *  - 'info'：巨库 → 纯告知（百分比文案；share 缺省由调用方落兜底文案） */
+export function degenerateBannerKind(
+  quality: TrunkScene['quality'],
+  nodeCount: number,
+): 'advice' | 'info' | null {
+  if (quality !== 'degenerate') return null;
+  return nodeCount <= FULL_VIEW_READABLE_MAX ? 'advice' : 'info';
 }
 
 // ─── 嵌套子域（进入式导航 T3：就地排布/质心校正机器已删——children 只作为

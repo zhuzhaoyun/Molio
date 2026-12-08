@@ -19,6 +19,8 @@ import {
   memberSubgraphOf,
   segmentRingAngles,
   revalidateNavStack,
+  degenerateBannerKind,
+  FULL_VIEW_READABLE_MAX,
   type TrunkCluster,
   type TrunkNavEntry,
   type TrunkScene,
@@ -200,6 +202,26 @@ describe('渲染公式', () => {
     assert.equal(trunkExportMeta(noCluster, '簇', '枢纽'), '枢纽 1');
   });
   // ⑦ expanded 用例随进入式导航 T3 删除（就地展开机器不在，签名收为三参）
+});
+
+describe('degenerate 横幅分治（round 6：按库规模拍板）', () => {
+  it('quality ok → null；可全量读库 → advice；巨库 → info（阈值边界含等号钉）', () => {
+    assert.equal(degenerateBannerKind('ok', 5000), null);
+    assert.equal(degenerateBannerKind('degenerate', 0), 'advice');
+    assert.equal(degenerateBannerKind('degenerate', FULL_VIEW_READABLE_MAX), 'advice', '边界含等号');
+    assert.equal(degenerateBannerKind('degenerate', FULL_VIEW_READABLE_MAX + 1), 'info');
+    assert.equal(degenerateBannerKind('degenerate', 7039), 'info', 'digitaleemployee 级巨库');
+  });
+
+  it('buildTrunkScene 透传 otherHeldShare（旧 payload 缺省 → undefined）', () => {
+    const data = graphFixture();
+    assert.equal(buildTrunkScene(data)!.otherHeldShare, undefined);
+    const withShare = buildTrunkScene({
+      ...data,
+      communities: { ...data.communities!, otherHeldShare: 0.456 },
+    })!;
+    assert.equal(withShare.otherHeldShare, 0.456);
+  });
 });
 
 // ─── 嵌套子域（换核设计 §五：形态 A；layoutChildClusters/blendChildPlacements/planChildCorrections
