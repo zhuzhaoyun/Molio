@@ -7,7 +7,7 @@
 // 绝不 5xx 长阻塞拖垮爬虫与代理链路。
 import { Hono, type Context } from 'hono';
 import { MarketServiceError, type MarketService } from '../market/service.js';
-import { renderListingPage, renderLlmsTxt, renderNotFoundPage, renderProductPage, renderProductsSitemap } from './render.js';
+import { renderListingPage, renderLlmsTxt, renderNotFoundPage, renderProductPage, renderProductsSitemap, resolveProductGroups } from './render.js';
 
 export interface SsrRoutesDeps { service: MarketService; }
 
@@ -42,8 +42,10 @@ export function ssrRoutes(deps: SsrRoutesDeps): Hono {
         : [];
       // 只推荐同分类；不足 6 个不拿无关商品凑数。分类为空的旧数据也不跨类推荐。
       const related = sameCategory.slice(0, 6);
+      // 组合推荐组（古籍全套 / K12 配套科目）：按当前在售目录解析，全套未上架自动隐藏
+      const groups = resolveProductGroups(all);
       c.header('Cache-Control', PAGE_CACHE);
-      return c.html(renderProductPage(listing, related));
+      return c.html(renderProductPage(listing, related, groups));
     } catch (e) {
       if (!(e instanceof MarketServiceError && e.status === 404)) {
         // 非预期错误（DB 故障等）：记日志，但对爬虫仍按 404 降级（设计约定，不产生 5xx）
