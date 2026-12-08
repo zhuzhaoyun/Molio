@@ -55,6 +55,8 @@ import {
   findClusterDeep,
   topIdOf,
   segmentRingAngles,
+  trunkRingWidth,
+  RING_GAP,
   type TrunkScene,
 } from '../trunkScene';
 import {
@@ -609,7 +611,10 @@ export class PixiGraphEngine {
       return this.app.renderer.extract.canvas({
         target: this.stage,
         frame: new Rectangle(view.x, view.y, view.w, view.h),
-        resolution: 1, // 1x 足够：就 dissolve 的过渡层，dpr 2 的 toDataURL 开销（~百 ms 卡顿）不值
+        // dpr≤2（round 6）：retina 上 1x 快照被 CSS 拉伸 2 倍，溶解段整体发糊——观感
+        // 折损在读屏最久的过渡层上。direct canvas 无 toDataURL 编码（旧 ~百 ms 卡顿的
+        // 大头），2x 提取只贵几 ms，且落在预截帧（俯冲尾段）上不可感知。
+        resolution: Math.min(window.devicePixelRatio || 1, 2),
         antialias: true,
         clearColor: this.theme.bg,
       }) as unknown as HTMLCanvasElement;
@@ -697,22 +702,36 @@ export class PixiGraphEngine {
         const shot = this.swapPrefetchedShot ?? undefined;
         this.swapPrefetchedShot = null;
         this.playSwapCrossfade({ zoomWhileFade: true, shot }); // 预截帧边放大边溶解（接缝零阻塞）
-        swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
-        const fit = this.getViewport();
-        // 第二段 = demo 同语义：新场景以缩小尺寸从被点圆位置（屏幕中心）**长出**——
-        // 相机 k 继续升高，两段同向「向前飞」（真机验收反馈：原「深缩放位反向缩出」的
-        // 态感根因 = 换景后起点落在簇间空隙的空白放大帧 + 相机方向反转）。
-        // 长出因子钳 6-14：起点占终态 7-17%，场景整体初始即可见（demo 1/sTo 同量级）。
-        const grow = Math.min(Math.max(kEnd / fit.k, 6), 14);
-        const k0 = fit.k / grow;
-        const from = this.centerTransformOn(0, 0, k0);
-        this.setTransform(from.tx, from.ty, k0);
-        this.animateToViewport(fit.tx, fit.ty, fit.k, TRANSITION_MS);
-        if (this.viewportAnim) {
-          this.viewportAnim.onDone = () => {
-            this.transitionActive = false;
-          };
-        }
+        // 让渡两帧再换景（round 6 探针实证）：playSwapCrossfade 的 rAF 在本帧提交淡出
+        // 样式，帧末 paint 后 transition 生效并移交合成线程；下一帧才进换景重活。
+        // 旧序把 setTrunkData/setData 的同步构建压在淡出提交之前——构建阻塞主线程
+        // 期间（实测 85 成员层 236ms、531 成员 532ms）rAF 全饿死，接缝定格为一张
+        // 不动的实心帧（「衔接不流畅」的机械根因）。重构后构建阻塞期间淡出/放大由
+        // 合成线程继续走，定格窗缩到 ~两帧（33ms，不可感知）。
+        const gen = ++this.swapGen;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            // 两帧窗内被直换/新过渡/取消兜底接管（swapGen 变动）或已销毁 → 这里的
+            // 换景作废（接管方已按新语义推送场景；不变量同 cancelTransition 兜底）
+            if (this.destroyed || gen !== this.swapGen) return;
+            swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
+            const fit = this.getViewport();
+            // 第二段 = demo 同语义：新场景以缩小尺寸从被点圆位置（屏幕中心）**长出**——
+            // 相机 k 继续升高，两段同向「向前飞」（真机验收反馈：原「深缩放位反向缩出」的
+            // 态感根因 = 换景后起点落在簇间空隙的空白放大帧 + 相机方向反转）。
+            // 长出因子钳 6-14：起点占终态 7-17%，场景整体初始即可见（demo 1/sTo 同量级）。
+            const grow = Math.min(Math.max(kEnd / fit.k, 6), 14);
+            const k0 = fit.k / grow;
+            const from = this.centerTransformOn(0, 0, k0);
+            this.setTransform(from.tx, from.ty, k0);
+            this.animateToViewport(fit.tx, fit.ty, fit.k, TRANSITION_MS);
+            if (this.viewportAnim) {
+              this.viewportAnim.onDone = () => {
+                this.transitionActive = false;
+              };
+            }
+          });
+        });
       };
     }
   }
@@ -1335,16 +1354,20 @@ export class PixiGraphEngine {
     if (!isCluster) return;
     // 环的子簇数据源是 trunkSceneRef（setTrunkData 在 buildAndRender 前已赋值，顺序即正确）。
     // 环带语法（真机验收 round 5）：**在场 = 可进入的容器**，连续 vs 分段 = 有无内部结构——
-    // 同位置（r+3..r+10）同色（簇色 85%），叶子簇与普通节点（实心无环）一眼可分。
+    // 同色（簇色 85%），叶子簇与普通节点（实心无环）一眼可分。宽度走 trunkRingWidth
+    // （round 6）：随簇半径成比例、夹 4~8——小簇光环减负、巨簇环带不无限变粗。
     const cluster = findClusterDeep(this.trunkSceneRef?.clusters ?? [], n.id);
+    const ringColor = trunkClusterColor(n.id);
+    const band = trunkRingWidth(n.radius);
     if (!cluster?.children?.length) {
-      // 叶子簇：连续环带（stroke 中心 r+6.5、宽 7 = 精确覆盖 r+3..r+10）
-      gfx.circle(0, 0, n.radius + 6.5).stroke({ width: 7, color: trunkClusterColor(n.id), alpha: 0.85 });
+      // 叶子簇：连续环带（stroke 中心 = 内缘 + band/2，宽 band）
+      gfx
+        .circle(0, 0, n.radius + RING_GAP + band / 2)
+        .stroke({ width: band, color: ringColor, alpha: 0.85 });
       return;
     }
-    const innerR = n.radius + 3;
-    const outerR = n.radius + 10;
-    const ringColor = trunkClusterColor(n.id);
+    const innerR = n.radius + RING_GAP;
+    const outerR = innerR + band;
     for (const seg of segmentRingAngles(cluster.children.map((c) => c.size))) {
       gfx
         .moveTo(Math.cos(seg.start) * outerR, Math.sin(seg.start) * outerR)

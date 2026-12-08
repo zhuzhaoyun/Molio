@@ -5,6 +5,7 @@ import {
   buildTrunkScene,
   resolveTrunkView,
   trunkBlobRadius,
+  trunkRingWidth,
   trunkEdgeWidth,
   trunkClusterColor,
   trunkExportMeta,
@@ -165,6 +166,19 @@ describe('渲染公式', () => {
     assert.equal(trunkEdgeWidth(1), 1);
     assert.ok(Math.abs(trunkEdgeWidth(58) - (1 + Math.log2(58))) < 1e-9);
     assert.equal(trunkEdgeWidth(0), 1, 'weight<1 钳到 1');
+  });
+
+  it('⑤b′ trunkRingWidth：随半径成比例、夹 [4, 8]（round 6 环带取值范围）', () => {
+    assert.equal(trunkRingWidth(6.2), 4, '最小簇（size 5，r≈6.2）钳下限');
+    assert.equal(trunkRingWidth(14.2), 4, 'r 14.2 仍在下限（14.2×0.28≈3.98）');
+    assert.ok(Math.abs(trunkRingWidth(20) - 5.6) < 1e-9, '比例段：20×0.28');
+    assert.ok(Math.abs(trunkRingWidth(28.1) - 7.868) < 1e-3, '其他-581 级簇（r≈28.1）仍比例段');
+    assert.equal(trunkRingWidth(40), 8, '巨簇钳上限（40×0.28=11.2 → 8）');
+    assert.equal(trunkRingWidth(200), 8, '超大簇不随盘面无限变粗');
+    // 单调不降（比例段线性、两端钳平）
+    for (let r = 4; r <= 60; r += 0.5) {
+      assert.ok(trunkRingWidth(r + 0.5) >= trunkRingWidth(r), `r=${r} 单调`);
+    }
   });
 
   it('⑤c trunkClusterColor：确定性 + 落在调色板内', () => {

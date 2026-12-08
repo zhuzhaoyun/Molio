@@ -242,6 +242,22 @@ export function trunkBlobRadius(size: number): number {
   return 4 + Math.sqrt(size);
 }
 
+/** 环带宽度比例（进入式导航 round 6）：宽 = 簇半径 × 此比例，再夹上下限 */
+export const RING_WIDTH_RATIO = 0.28;
+/** 环带宽度下限（画布单位）：小簇保住「可进入容器」的可读环带 */
+export const RING_WIDTH_MIN = 4;
+/** 环带宽度上限（画布单位）：巨簇环带不随盘面无限变粗（真机 round 6 拍板：需要取值范围） */
+export const RING_WIDTH_MAX = 8;
+/** 环带内缘与簇盘面之间的固定间隙（画布单位） */
+export const RING_GAP = 1.5;
+
+/** 簇环带宽度：随簇半径成比例、夹 [RING_WIDTH_MIN, RING_WIDTH_MAX]。旧配方是固定绝对宽
+ *  （r+3..r+10 恒 7）——小簇上环带占比过重（光环喧宾夺主）、巨簇上占比过薄；比例式让
+ *  「在场 = 可进入的容器」的环带语言在任意簇尺寸下读感一致（连续/分段两形态共用）。 */
+export function trunkRingWidth(r: number): number {
+  return Math.min(Math.max(r * RING_WIDTH_RATIO, RING_WIDTH_MIN), RING_WIDTH_MAX);
+}
+
 /** 聚合边粗细 ∝ log(簇间边数)：1 + log2(weight)，weight<1 钳到 1（引擎再乘 edgeWidth） */
 export function trunkEdgeWidth(weight: number): number {
   return 1 + Math.log2(Math.max(weight, 1));
