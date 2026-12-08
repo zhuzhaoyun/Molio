@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getVault, type SqliteDb } from './db.js';
-import { isIndexableExt, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
+import { isIndexableExt, readIndexableContent, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { isVecModelPresent, vecModelsRoot } from './vec-preload.js';
 
@@ -317,7 +317,7 @@ export async function vecBuildVault(
             'SELECT 1 FROM vault_files_vec WHERE vault_id = ? AND file_path = ? AND model = ? AND mtime = ? AND size = ?',
           ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size);
           if (!row) {
-            const content = await fs.promises.readFile(abs, 'utf-8').catch(() => undefined);
+            const content = readIndexableContent(abs);
             if (content !== undefined) {
               const chunks = chunkText(content);
               const vec = meanPool(chunks.length ? await embedder.embed(chunks) : []);

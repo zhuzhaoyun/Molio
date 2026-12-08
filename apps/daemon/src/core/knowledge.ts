@@ -21,6 +21,13 @@ import {
   resolveVirtualToReal,
   type ExternalRootRef,
 } from './external-roots.js';
+import {
+  MINDMAP_EXTS,
+  isMindMapFile,
+  extractMindMapMarkdown,
+  MindMapParseError,
+} from './mindmap/index.js';
+export { MINDMAP_EXTS };
 
 // The "hit MAX_TOTAL … truncating" warning fires at most once per scan, but the
 // UI rescans the vault on every `tree-changed` event and on mount/vault-switch —
@@ -349,7 +356,23 @@ export function readFile(
     return { path: reqPath, content: '', size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding, tooLarge: true };
   }
 
-  const content = isText ? decodeAll(fs.readFileSync(real), encoding ?? 'utf-8') : '';
+  const isMindMap = isMindMapFile(real);
+  let content = '';
+  if (isText) {
+    content = decodeAll(fs.readFileSync(real), encoding ?? 'utf-8');
+  } else if (isMindMap) {
+    try {
+      content = extractMindMapMarkdown(real);
+    } catch (err) {
+      const reason =
+        err instanceof MindMapParseError && err.code === 'XMIND_ENCRYPTED'
+          ? '该文件已加密'
+          : err instanceof MindMapParseError && err.code === 'XMIND_TOO_LARGE'
+            ? '文件解压后超出大小上限'
+            : '文件格式不受支持或已损坏';
+      content = `> [!warning]\n> 无法解析该 XMind 文件（${reason}）。请点击顶部按钮在 XMind 中打开查看。\n`;
+    }
+  }
   return { path: reqPath, content, size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding };
 }
 
@@ -855,7 +878,7 @@ export const BINARY_EXTS = ['.pdf', '.docx', '.doc', '.pptx', '.ppt', '.xlsx', '
 export const PROTECTED_DIRS = ['wiki', 'docling_output'];
 
 /** Union of all supported extensions — what scanTree displays == what imports accept. */
-export const ALLOWED_EXTS = [...TEXT_EXTS, ...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS, ...BINARY_EXTS];
+export const ALLOWED_EXTS = [...TEXT_EXTS, ...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS, ...BINARY_EXTS, ...MINDMAP_EXTS];
 
 /** Check whether a relative path lies inside a protected directory or is one. */
 export function isInsideProtected(relPath: string): boolean {
@@ -1146,6 +1169,7 @@ const MIME_TYPES: Record<string, string> = {
   '.toml': 'text/plain',
   '.ini': 'text/plain',
   '.sql': 'application/sql',
+  '.xmind': 'application/vnd.xmind.workbook',
   '.log': 'text/plain',
   // Images
   '.png': 'image/png',
