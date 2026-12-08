@@ -899,8 +899,9 @@ test('进入过渡第二段：新场景从缩小位长出（相机复位后 k < 
   // 语义钉①（相机）：换景瞬间必有一次「复位」（k 单步骤降 >50%——深缩放位换到缩小位）；
   // 复位后的起点 k 必须 < 终态 fit.k×2——即第二段从「缩小位长出」（demo 语义：两段
   // 同向向前飞），而非「深缩放位反向缩出」（旧观感缺陷：起点落在簇间空隙的空白放大帧）。
-  // 语义钉②（交叉淡化）：换景窗口内溶解层（data-graph-swap-fade，旧帧 240ms 渐隐）至少
-  // 一个样本在场——无淡化时换景读作「先消失再长出」两次切换；且事后必须移除（不留残层）。
+  // 语义钉②（交叉淡化，round 2+3）：换景窗口内溶解层（data-graph-swap-fade）至少一个
+  // 样本在场——无淡化时换景读作「先消失再长出」两次切换；round 3 起 enter 为「边放大边
+  // 溶解」400ms（与长出期重叠拉满），溶解窗应 ≥3 个采样点；且事后必须移除（不留残层）。
   const samples: Array<{ k: number; fade: boolean }> = [];
   await page.mouse.click(click!.sx, click!.sy);
   for (let i = 0; i < 32; i++) {
@@ -927,7 +928,11 @@ test('进入过渡第二段：新场景从缩小位长出（相机复位后 k < 
     `复位后起点 k=${ks[resetIdx!]!.toFixed(2)} 应 < fit.k×2（fit.k=${fitK.toFixed(2)}），即新场景以缩小尺寸完整在视野长出`,
   ).toBeLessThan(fitK * 2);
   expect(samples.some((s) => s.fade), '换景溶解层应在场（交叉淡化：旧帧渐隐与新场景长出重叠）').toBe(true);
-  // 溶解层自移除（transitionend 240ms / 700ms 兜底）——循环结束再等 400ms 后收验
+  // round 3：enter 溶解层「边放大边溶解」400ms——与新场景 430ms 长出期几乎全程重叠
+  // （旧簇未淡完时新场景已在长出，串行两段并成一次）。溶解窗应覆盖 ≥3 个采样点。
+  const fadeSamples = samples.filter((s) => s.fade);
+  expect(fadeSamples.length, `溶解窗应 ≥~400ms（实采 ${fadeSamples.length} 点）`).toBeGreaterThanOrEqual(3);
+  // 溶解层自移除（transitionend 400ms / 800ms 兜底）——循环结束再等 400ms 后收验
   await page.waitForTimeout(400);
   expect(
     await page.evaluate(() => !!document.querySelector('[data-graph-swap-fade]')),
