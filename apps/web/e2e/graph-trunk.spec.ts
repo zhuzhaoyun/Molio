@@ -882,3 +882,49 @@ test('点簇后 250ms 内 Esc：换景取消未派发的单击 defer，不拽回
     .toBe(true);
 });
 
+
+test('进入过渡第二段：新场景从缩小位长出（相机复位后 k < fit×2）', async ({ page }) => {
+  test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-grow-'));
+  makeSixK5Vault(dir);
+  const vid = await createVault('e2e-graph-trunk-grow', dir);
+  gatedVaults.push([vid, dir]);
+  await gotoGraph(page, vid);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const container = await waitForCompositeContainer(page, vid);
+  const click = await findBlobScreenByKey(page, container.id);
+  expect(click).toBeTruthy();
+
+  // k 轨迹采样（探针照搬：40ms × 32 次 ≈ 1.3s，盖住 250ms 点击 defer + 两段各 430ms）。
+  // 语义钉：换景瞬间相机必有一次「复位」（k 单步骤降 >50%——深缩放位换到缩小位）；
+  // 复位后的起点 k 必须 < 终态 fit.k×2——即第二段从「缩小位长出」（demo 语义：两段
+  // 同向向前飞），而非「深缩放位反向缩出」（旧观感缺陷：起点落在簇间空隙的空白放大帧）。
+  const samples: number[] = [];
+  await page.mouse.click(click!.sx, click!.sy);
+  for (let i = 0; i < 32; i++) {
+    samples.push(await page.evaluate(() => window.__graphEngine?.getViewport().k ?? 0));
+    await page.waitForTimeout(40);
+  }
+  const fitK = samples[samples.length - 1]!;
+  let resetIdx = -1;
+  for (let i = 0; i < samples.length - 1; i++) {
+    if (samples[i]! > 1 && samples[i + 1]! < samples[i]! * 0.5) {
+      resetIdx = i + 1;
+      break;
+    }
+  }
+  expect(resetIdx, '换景复位应存在（第二段起点必须换到缩小位，而非继续深缩放）').toBeGreaterThanOrEqual(0);
+  expect(
+    samples[resetIdx!]!,
+    `复位后起点 k=${samples[resetIdx!]!.toFixed(2)} 应 < fit.k×2（fit.k=${fitK.toFixed(2)}），即新场景以缩小尺寸完整在视野长出`,
+  ).toBeLessThan(fitK * 2);
+
+  // 终态互补校验：确在 L1 子簇层（轨迹断言之外的在屏事实）
+  await expect
+    .poll(async () => {
+      const keys = (await snapshotKeys(page)) ?? [];
+      return keys.length > 0 && keys.every((k) => /^c\d+\.\d+$/.test(k));
+    }, { timeout: 8000 })
+    .toBe(true);
+  expect(await crumbsCount(page)).toBe(2);
+});

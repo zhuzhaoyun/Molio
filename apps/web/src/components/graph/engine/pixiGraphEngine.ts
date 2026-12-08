@@ -614,8 +614,14 @@ export class PixiGraphEngine {
         this.pendingSwap = null; // 正常路径消费
         swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
         const fit = this.getViewport();
-        const deep = this.centerTransformOn(0, 0, kEnd);
-        this.setTransform(deep.tx, deep.ty, kEnd);
+        // 第二段 = demo 同语义：新场景以缩小尺寸从被点圆位置（屏幕中心）**长出**——
+        // 相机 k 继续升高，两段同向「向前飞」（真机验收反馈：原「深缩放位反向缩出」的
+        // 态感根因 = 换景后起点落在簇间空隙的空白放大帧 + 相机方向反转）。
+        // 长出因子钳 6-14：起点占终态 7-17%，场景整体初始即可见（demo 1/sTo 同量级）。
+        const grow = Math.min(Math.max(kEnd / fit.k, 6), 14);
+        const k0 = fit.k / grow;
+        const from = this.centerTransformOn(0, 0, k0);
+        this.setTransform(from.tx, from.ty, k0);
         this.animateToViewport(fit.tx, fit.ty, fit.k, TRANSITION_MS);
         if (this.viewportAnim) {
           this.viewportAnim.onDone = () => {
