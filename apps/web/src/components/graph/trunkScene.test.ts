@@ -5,19 +5,25 @@ import {
   buildTrunkScene,
   resolveTrunkView,
   trunkBlobRadius,
+  trunkRingWidth,
   trunkEdgeWidth,
   trunkClusterColor,
   trunkExportMeta,
-  layoutChildClusters,
   budgetChildLabels,
-  blendChildPlacements,
   findClusterDeep,
   flattenSearchableClusters,
   topIdOf,
-  planChildCorrections,
   filterTrunkLinks,
   trunkEdgeAlpha,
+  childSceneOf,
+  memberSubgraphOf,
+  segmentRingAngles,
+  revalidateNavStack,
+  degenerateBannerKind,
+  FULL_VIEW_READABLE_MAX,
   type TrunkCluster,
+  type TrunkNavEntry,
+  type TrunkScene,
 } from './trunkScene.ts';
 import { NODE_TYPE_COLORS } from './types.ts';
 
@@ -164,6 +170,19 @@ describe('渲染公式', () => {
     assert.equal(trunkEdgeWidth(0), 1, 'weight<1 钳到 1');
   });
 
+  it('⑤b′ trunkRingWidth：随半径成比例、夹 [4, 8]（round 6 环带取值范围）', () => {
+    assert.equal(trunkRingWidth(6.2), 4, '最小簇（size 5，r≈6.2）钳下限');
+    assert.equal(trunkRingWidth(14.2), 4, 'r 14.2 仍在下限（14.2×0.28≈3.98）');
+    assert.ok(Math.abs(trunkRingWidth(20) - 5.6) < 1e-9, '比例段：20×0.28');
+    assert.ok(Math.abs(trunkRingWidth(28.1) - 7.868) < 1e-3, '其他-581 级簇（r≈28.1）仍比例段');
+    assert.equal(trunkRingWidth(40), 8, '巨簇钳上限（40×0.28=11.2 → 8）');
+    assert.equal(trunkRingWidth(200), 8, '超大簇不随盘面无限变粗');
+    // 单调不降（比例段线性、两端钳平）
+    for (let r = 4; r <= 60; r += 0.5) {
+      assert.ok(trunkRingWidth(r + 0.5) >= trunkRingWidth(r), `r=${r} 单调`);
+    }
+  });
+
   it('⑤c trunkClusterColor：确定性 + 落在调色板内', () => {
     const palette = [...new Set(Object.values(NODE_TYPE_COLORS))];
     for (const id of ['c1', 'c2', 'c3', 'c10', 'c40']) {
@@ -182,62 +201,34 @@ describe('渲染公式', () => {
     const noCluster = { ...s, clusters: [] };
     assert.equal(trunkExportMeta(noCluster, '簇', '枢纽'), '枢纽 1');
   });
+  // ⑦ expanded 用例随进入式导航 T3 删除（就地展开机器不在，签名收为三参）
+});
 
-  it('⑦ trunkExportMeta 混合场景（H2 代拍 Q）：expandedCount>0 加「（已展开 K）」括注；=0 逐字节兼容', () => {
-    const s = buildTrunkScene(graphFixture())!; // 2 簇 1 hub
-    assert.equal(trunkExportMeta(s, '主题', '枢纽', 2), '主题 2（已展开 2） · 枢纽 1');
-    assert.equal(trunkExportMeta(s, '主题', '枢纽', 0), '主题 2 · 枢纽 1');
-    assert.equal(trunkExportMeta(s, '主题', '枢纽'), '主题 2 · 枢纽 1');
-    assert.equal(trunkExportMeta(s, '主题', '枢纽', 1, '展開中'), '主题 2（展開中 1） · 枢纽 1');
-    assert.equal(trunkExportMeta({ ...s, clusters: [] }, '主题', '枢纽', 1), '枢纽 1'); // 无簇段无括注
+describe('degenerate 横幅分治（round 6：按库规模拍板）', () => {
+  it('quality ok → null；可全量读库 → advice；巨库 → info（阈值边界含等号钉）', () => {
+    assert.equal(degenerateBannerKind('ok', 5000), null);
+    assert.equal(degenerateBannerKind('degenerate', 0), 'advice');
+    assert.equal(degenerateBannerKind('degenerate', FULL_VIEW_READABLE_MAX), 'advice', '边界含等号');
+    assert.equal(degenerateBannerKind('degenerate', FULL_VIEW_READABLE_MAX + 1), 'info');
+    assert.equal(degenerateBannerKind('degenerate', 7039), 'info', 'digitaleemployee 级巨库');
+  });
+
+  it('buildTrunkScene 透传 otherHeldShare（旧 payload 缺省 → undefined）', () => {
+    const data = graphFixture();
+    assert.equal(buildTrunkScene(data)!.otherHeldShare, undefined);
+    const withShare = buildTrunkScene({
+      ...data,
+      communities: { ...data.communities!, otherHeldShare: 0.456 },
+    })!;
+    assert.equal(withShare.otherHeldShare, 0.456);
   });
 });
 
-// ─── 嵌套子域（换核设计 §五：形态 A）───
-describe('嵌套子域（layoutChildClusters / budgetChildLabels / children 透传）', () => {
+// ─── 嵌套子域（换核设计 §五：形态 A；layoutChildClusters/blendChildPlacements/planChildCorrections
+// 的用例随进入式导航 T1 移除——旧排布机器由 T3 删除，此处不再为其钉行为）───
+describe('嵌套子域（budgetChildLabels / children 透传）', () => {
   const mkChildren = (sizes: number[]): TrunkCluster[] =>
     sizes.map((s, i) => ({ id: `c1.${i + 1}`, label: `子域${i + 1}`, size: s, memberIds: [] }));
-
-  it('⑧ 子域排布：确定性、两两不重叠、包络在父团内（构造性保证）', () => {
-    const children = mkChildren([50, 40, 30, 20, 10, 5, 3]);
-    const parentR = trunkBlobRadius(158);
-    const p1 = layoutChildClusters(children, parentR);
-    const p2 = layoutChildClusters(children, parentR);
-    assert.deepEqual([...p1.entries()], [...p2.entries()], '同输入两次逐字段相等');
-
-    const list = children.map((c) => ({ id: c.id, ...p1.get(c.id)! }));
-    for (const a of list) {
-      assert.ok(Math.hypot(a.x, a.y) + a.r <= parentR + 1e-9, `${a.id} 包络在父团内`);
-      for (const b of list) {
-        if (a.id >= b.id) continue;
-        const dist = Math.hypot(a.x - b.x, a.y - b.y);
-        assert.ok(dist >= a.r + b.r - 1e-9, `${a.id}/${b.id} 不重叠（dist=${dist.toFixed(2)}, r+r=${(a.r + b.r).toFixed(2)}）`);
-      }
-    }
-  });
-
-  it('⑨ 环缝重叠反例（终审 Important #4）：等大子域填满环时首尾不得重叠', () => {
-    // 「一大 + 一串等大」恰好填满一环 → 最后一个与环上第一个之间的闭合缝
-    // 必须校验（终审数值反例：s0/s6 重叠 3.58 单位）
-    const children = mkChildren([5, 4, 4, 4, 4, 4, 4, 4]);
-    const parentR = trunkBlobRadius(33);
-    const p = layoutChildClusters(children, parentR);
-    const list = children.map((c) => ({ id: c.id, ...p.get(c.id)! }));
-    for (const a of list) {
-      assert.ok(Math.hypot(a.x, a.y) + a.r <= parentR + 1e-9, `${a.id} 包络内`);
-      for (const b of list) {
-        if (a.id >= b.id) continue;
-        const dist = Math.hypot(a.x - b.x, a.y - b.y);
-        assert.ok(dist >= a.r + b.r - 1e-9, `${a.id}/${b.id} 不重叠（dist=${dist.toFixed(2)}, r+r=${(a.r + b.r).toFixed(2)}）`);
-      }
-    }
-  });
-
-  it('⑨b 单子域居中；空 children 返回空 Map', () => {
-    const one = layoutChildClusters(mkChildren([100]), 20);
-    assert.deepEqual(one.get('c1.1'), { x: 0, y: 0, r: 2 + Math.sqrt(100) });
-    assert.equal(layoutChildClusters([], 20).size, 0);
-  });
 
   it('⑩ 标签预算：size 降序前 5 常显，其余 +K；同 size 按 id 稳定', () => {
     const children = mkChildren([50, 40, 30, 20, 10, 5, 3, 2]);
@@ -298,27 +289,6 @@ describe('嵌套子域（layoutChildClusters / budgetChildLabels / children 透�
     assert.equal(findClusterDeep(scene.clusters, 'c9'), null);
   });
 
-  it('⑬ 质心校正：向质心混合后仍不重叠、包络内、确定性；空质心=保持基础排布', () => {
-    const children = mkChildren([50, 40, 30, 20, 10, 5, 3]);
-    const parentR = trunkBlobRadius(158);
-    // 质心故意挤在同一象限（校正最坏情形）
-    const centroids = new Map(children.map((c, i) => [c.id, { x: (i % 3) * 4 - 4, y: Math.floor(i / 3) * 4 - 4 }] as const));
-    const p1 = blendChildPlacements(children, parentR, centroids);
-    const p2 = blendChildPlacements(children, parentR, centroids);
-    assert.deepEqual([...p1.entries()], [...p2.entries()], '确定性');
-    const list = children.map((c) => ({ id: c.id, ...p1.get(c.id)! }));
-    for (const a of list) {
-      assert.ok(Math.hypot(a.x, a.y) + a.r <= parentR + 1e-9, `${a.id} 包络内`);
-      for (const b of list) {
-        if (a.id >= b.id) continue;
-        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r - 1e-6, `${a.id}/${b.id} 不重叠`);
-      }
-    }
-    // 空质心 → 与基础排布一致
-    const empty = blendChildPlacements(children, parentR, new Map());
-    assert.deepEqual([...empty.entries()], [...layoutChildClusters(children, parentR).entries()]);
-  });
-
   it('⑭ 搜索拍平：子域主标签=子域名（简洁），跨父簇重名才带「父·子」消歧', () => {
     const clusters: TrunkCluster[] = [
       { id: 'c1', label: '工厂', size: 100, memberIds: [], children: [
@@ -375,30 +345,228 @@ describe('嵌套子域（layoutChildClusters / budgetChildLabels / children 透�
     assert.equal(trunkEdgeAlpha(9), 0.22);
   });
 
-  it('⑮ topIdOf 归一 + 校正决策：展开在场 → null（不得撕扯展开动画，终审 #6）', () => {
+  it('⑮ topIdOf 归一：嵌套 id → 一级簇 id（blob 节点身份恒为一级 id）', () => {
     assert.equal(topIdOf('c1'), 'c1');
     assert.equal(topIdOf('c1.2'), 'c1');
     assert.equal(topIdOf('c1.2.3'), 'c1');
+  });
+});
 
-    const clusters: TrunkCluster[] = [
-      { id: 'c1', label: 'a', size: 2, memberIds: ['a.md', 'b.md'], children: [
-        { id: 'c1.1', label: 'x', size: 1, memberIds: ['a.md'] },
-        { id: 'c1.2', label: 'y', size: 1, memberIds: ['b.md'] },
-      ] },
+// ─── 进入式导航（2026-12-03-graph-enter-navigation：进入单焦点模型的纯函数层，T2/T3 消费）───
+
+describe('childSceneOf', () => {
+  /** 两子簇复合簇：子域甲（size 5，3 成员）/ 子域乙（size 3，2 成员） */
+  function twoChildCluster(): TrunkCluster {
+    return {
+      id: 'c1',
+      label: '主题甲',
+      size: 5,
+      memberIds: ['topic-a/a1.md', 'topic-a/a2.md', 'topic-a/a3.md', 'topic-b/b1.md', 'topic-b/b2.md'],
+      children: [
+        { id: 'c1.1', label: '子域甲', size: 5, memberIds: ['topic-a/a1.md', 'topic-a/a2.md', 'topic-a/a3.md'] },
+        { id: 'c1.2', label: '子域乙', size: 3, memberIds: ['topic-b/b1.md', 'topic-b/b2.md'] },
+      ],
+    };
+  }
+
+  it('⑰ children → L1 场景（blobs=children、hubs 空、crumbCount 0、quality ok）', () => {
+    const s = childSceneOf(twoChildCluster(), graphFixture())!;
+    assert.ok(s);
+    assert.deepEqual(s.clusters.map((c) => [c.id, c.size]), [['c1.1', 5], ['c1.2', 3]], 'size 透传');
+    assert.deepEqual(s.hubs, [], 'L1 层无 hub');
+    assert.equal(s.crumbCount, 0);
+    assert.equal(s.quality, 'ok');
+  });
+
+  it('⑰b 无 children（缺省/空数组）→ null（叶子簇走成员层）', () => {
+    const leaf: TrunkCluster = { id: 'c2', label: '主题乙', size: 2, memberIds: ['topic-b/b1.md', 'topic-b/b2.md'] };
+    assert.equal(childSceneOf(leaf, graphFixture()), null);
+    assert.equal(childSceneOf({ ...leaf, children: [] }, graphFixture()), null);
+  });
+
+  it('⑰c 聚合边按 memberIds 从全图边聚合（跨子簇 2 条 → weight 2；端点在外 → 丢弃）', () => {
+    const g = graphFixture();
+    g.edges = [
+      { source: 'topic-a/a1.md', target: 'topic-a/a2.md' }, // A 内部：不计
+      { source: 'topic-a/a3.md', target: 'topic-b/b1.md' }, // A→B
+      { source: 'topic-b/b2.md', target: 'topic-a/a2.md' }, // B→A（方向无关，同 pair 聚合）
+      { source: 'topic-b/b1.md', target: '总目录.md' }, // 端点在子簇外：丢弃
     ];
-    const positions = new Map([
-      ['a.md', { x: 10, y: 0 }],
-      ['b.md', { x: 0, y: 10 }],
+    const s = childSceneOf(twoChildCluster(), g)!;
+    assert.deepEqual(s.links, [{ source: 'c1.1', target: 'c1.2', weight: 2 }], '恰 1 条 pair，端点序归一（c1.1<c1.2）');
+  });
+
+  it('⑰d 聚合确定性：同输入两次 deepEqual + (source,target) 字典序', () => {
+    const cluster: TrunkCluster = {
+      id: 'c1',
+      label: '主题甲',
+      size: 7,
+      memberIds: ['a1.md', 'a2.md', 'a3.md', 'b1.md', 'b2.md', 'd1.md', 'd2.md'],
+      children: [
+        { id: 'c1.1', label: '甲', size: 3, memberIds: ['a1.md', 'a2.md', 'a3.md'] },
+        { id: 'c1.2', label: '乙', size: 2, memberIds: ['b1.md', 'b2.md'] },
+        { id: 'c1.3', label: '丙', size: 2, memberIds: ['d1.md', 'd2.md'] },
+      ],
+    };
+    const g: GraphData = {
+      nodes: [],
+      edges: [
+        { source: 'b1.md', target: 'd1.md' }, // c1.2→c1.3
+        { source: 'a1.md', target: 'd2.md' }, // c1.1→c1.3
+        { source: 'a3.md', target: 'b2.md' }, // c1.1→c1.2
+        { source: 'd2.md', target: 'a2.md' }, // c1.3→c1.1（同 pair 累计）
+        { source: 'ghost.md', target: 'b1.md' }, // 端点不在任何 child：丢弃
+      ],
+      deadLinks: [],
+    };
+    const s1 = childSceneOf(cluster, g)!;
+    const s2 = childSceneOf(cluster, g)!;
+    assert.deepEqual(s1, s2, '同输入两次逐字段相等');
+    assert.deepEqual(
+      s1.links.map((l) => `${l.source}-${l.target}:${l.weight}`),
+      ['c1.1-c1.2:1', 'c1.1-c1.3:2', 'c1.2-c1.3:1'],
+      '按 (source,target) 字典序',
+    );
+  });
+
+  it('⑰e 两层嵌套（child 自带 children）→ L1 场景透传孙层', () => {
+    const cluster = twoChildCluster();
+    cluster.children![0]!.children = [{ id: 'c1.1.1', label: '孙域', size: 2, memberIds: ['topic-a/a1.md', 'topic-a/a2.md'] }];
+    const s = childSceneOf(cluster, graphFixture())!;
+    assert.deepEqual(s.clusters[0]!.children?.map((c) => c.id), ['c1.1.1'], '孙层原样透传');
+    assert.equal(s.clusters[0]!.size, 5);
+  });
+});
+
+describe('memberSubgraphOf', () => {
+  it('⑱ nodes/edges 裁到 memberIds 内（死链节点保留、输出顺序=graph 原顺序、memberIds 顺序无关）', () => {
+    const cluster: TrunkCluster = {
+      id: 'c1',
+      label: '主题甲',
+      size: 3,
+      // 刻意乱序 + 含死链幻影 key：顺序无关、不过滤
+      memberIds: ['__dead__x.md', 'topic-a/a2.md', 'topic-a/a1.md'],
+    };
+    const sub = memberSubgraphOf(cluster, graphFixture());
+    assert.deepEqual(
+      sub.nodes.map((n) => n.key),
+      ['topic-a/a1.md', 'topic-a/a2.md', '__dead__x.md'],
+      '输出顺序 = graph 原顺序（非 memberIds 顺序）',
+    );
+    assert.equal(sub.nodes.find((n) => n.key === '__dead__x.md')?.deadLink, true, '死链节点保留（不过滤）');
+    assert.deepEqual(sub.edges, [{ source: 'topic-a/a1.md', target: 'topic-a/a2.md' }], '只留两端都在场的边');
+  });
+
+  it('⑱b 空 memberIds → 空数组（不抛错）', () => {
+    const sub = memberSubgraphOf({ id: 'c9', label: '空簇', size: 0, memberIds: [] }, graphFixture());
+    assert.deepEqual(sub, { nodes: [], edges: [] });
+  });
+});
+
+describe('segmentRingAngles', () => {
+  const GAP = Math.PI / 45; // 4°
+
+  it('⑲ ≤6 段 + 段缝存在 + 总跨度=2π − 段数×gap（7 个 size 取前 6 段）', () => {
+    const out = segmentRingAngles([100, 80, 60, 40, 20, 10, 5]);
+    assert.equal(out.length, 6, '超过 maxSegments(6) 截断');
+    for (const seg of out) assert.ok(seg.end - seg.start > 0, '每段弧长 > 0');
+    for (let i = 1; i < out.length; i++) {
+      assert.ok(Math.abs(out[i]!.start - out[i - 1]!.end - GAP) < 1e-9, `相邻段间隔 = gapRad（第 ${i} 缝）`);
+    }
+    assert.equal(out[0]!.start, -Math.PI / 2, '首段从 12 点钟（−π/2）起');
+    const last = out[out.length - 1]!;
+    assert.ok(Math.abs(last.end - (-Math.PI / 2 + 2 * Math.PI - GAP)) < 1e-9, '末段 end = −π/2 + 2π − gap（环绕缝收口）');
+    // 弧长 ∝ size：段弧长和 = 2π − 段数×gap
+    const arcSum = out.reduce((s, seg) => s + (seg.end - seg.start), 0);
+    assert.ok(Math.abs(arcSum - (2 * Math.PI - 6 * GAP)) < 1e-9, '弧净占 2π − 6·gap');
+    // 弧长比例：最大段是最小段的 10 倍（100 vs 10）
+    const l0 = out[0]!.end - out[0]!.start;
+    const l5 = out[5]!.end - out[5]!.start;
+    assert.ok(Math.abs(l0 / l5 - 10) < 1e-9, '段长 ∝ size');
+  });
+
+  it('⑲b 单段占满（2π − gap）；opts 覆盖 maxSegments/gapRad', () => {
+    const one = segmentRingAngles([42]);
+    assert.deepEqual(one.length, 1);
+    assert.equal(one[0]!.start, -Math.PI / 2);
+    assert.ok(Math.abs(one[0]!.end - (-Math.PI / 2 + 2 * Math.PI - GAP)) < 1e-9, '单段弧长 = 2π − gap');
+
+    const two = segmentRingAngles([1, 1, 1], { maxSegments: 2, gapRad: 0.1 });
+    assert.equal(two.length, 2, 'opts.maxSegments 生效');
+    assert.ok(Math.abs(two[1]!.start - two[0]!.end - 0.1) < 1e-9, 'opts.gapRad 生效');
+  });
+
+  it('⑲c sizes 空 → []；确定性（同输入两次逐字段相等；乱序输入按 size 降序归一）', () => {
+    assert.deepEqual(segmentRingAngles([]), []);
+    const sizes = [40, 100, 20, 80, 60, 10];
+    const a = segmentRingAngles(sizes);
+    const b = segmentRingAngles(sizes);
+    assert.deepEqual(a, b);
+    assert.deepEqual(a, segmentRingAngles([100, 80, 60, 40, 20, 10]), '与手排降序输入结果一致');
+  });
+});
+
+describe('revalidateNavStack', () => {
+  const nextRoot: TrunkScene = {
+    hubs: [],
+    clusters: [
+      {
+        id: 'c1',
+        label: '主题甲',
+        size: 4,
+        memberIds: ['a.md', 'b.md', 'c.md', 'd.md'],
+        children: [
+          {
+            id: 'c1.1',
+            label: '子域甲',
+            size: 3,
+            memberIds: ['a.md', 'b.md', 'c.md'],
+            children: [{ id: 'c1.1.1', label: '孙域', size: 2, memberIds: ['a.md', 'b.md'] }],
+          },
+        ],
+      },
+    ],
+    links: [],
+    crumbCount: 0,
+    quality: 'ok',
+  };
+
+  it('⑳ 目标消失 → 截断到消失层之前', () => {
+    const stack: TrunkNavEntry[] = [
+      { kind: 'root' },
+      { kind: 'cluster', clusterId: 'c1', memberIds: ['a.md', 'b.md', 'c.md', 'd.md'] },
+      { kind: 'members', clusterId: 'c9', memberIds: ['x.md'] }, // c9 在新场景不存在
+    ];
+    assert.deepEqual(revalidateNavStack(stack, nextRoot), [
+      { kind: 'root' },
+      { kind: 'cluster', clusterId: 'c1', memberIds: ['a.md', 'b.md', 'c.md', 'd.md'] },
     ]);
-    // 展开在场 → null（Review Focus #3）；布局未就绪 → null
-    assert.equal(planChildCorrections(clusters, positions, 1), null);
-    assert.equal(planChildCorrections(clusters, null, 0), null);
-    // 正常路径：质心相对系（父心 (5,5) → 子域质心 (5,-5)/(-5,5)）
-    const plans = planChildCorrections(clusters, positions, 0)!;
-    assert.equal(plans.length, 1);
-    assert.deepEqual(plans[0]!.centroids.get('c1.1'), { x: 5, y: -5 });
-    assert.deepEqual(plans[0]!.centroids.get('c1.2'), { x: -5, y: 5 });
-    // 无子域 → null
-    assert.equal(planChildCorrections([{ id: 'c9', label: 'z', size: 1, memberIds: ['q.md'] }], positions, 0), null);
+  });
+
+  it('⑳b 重合度 <0.8 → 截断（旧 [a,b,c,d,e] 新 [a,b] → 0.4）', () => {
+    const stack: TrunkNavEntry[] = [
+      { kind: 'root' },
+      { kind: 'cluster', clusterId: 'c1', memberIds: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'] },
+    ];
+    // nextRoot.c1.memberIds = [a,b,c,d] → 交集 4 / 旧 5 = 0.8，先构造更低重合度的场景
+    const shrunk: TrunkScene = {
+      ...nextRoot,
+      clusters: [{ ...nextRoot.clusters[0]!, memberIds: ['a.md', 'b.md'], size: 2, children: undefined }],
+    };
+    const out = revalidateNavStack(stack, shrunk);
+    assert.deepEqual(out, [{ kind: 'root' }], '交集 2 / 旧 5 = 0.4 < 0.8 → 只剩 root');
+  });
+
+  it('⑳c ≥0.8 保留（0.8 边界）+ root 恒在 + 无深度上限（三层栈全保留）', () => {
+    const stack: TrunkNavEntry[] = [
+      { kind: 'root' },
+      // 旧 5 成员 vs 新 4 成员（a,b,c,d）→ 交集 4/5 = 0.8，恰好压线保留
+      { kind: 'cluster', clusterId: 'c1', memberIds: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'] },
+      { kind: 'cluster', clusterId: 'c1.1', memberIds: ['a.md', 'b.md', 'c.md'] }, // 深查找命中孙层之上的子代
+      { kind: 'members', clusterId: 'c1.1.1', memberIds: ['a.md', 'b.md'] }, // 深查找穿透两层 children
+    ];
+    const out = revalidateNavStack(stack, nextRoot);
+    assert.deepEqual(out, stack, '三层导航条目全保留（无深度上限），root 恒在首位');
+    assert.equal(out[0]!.kind, 'root');
   });
 });

@@ -242,6 +242,10 @@ export interface GraphCommunities {
   crumbCount: number;
   /** 最大簇吞掉 >50% 非 hub 节点 → "degenerate"（web 端提示「簇结构不明显」） */
   quality: 'ok' | 'degenerate';
+  /** 「其他」容器（含溢出落碎屑的）持有成员占非 hub 输入的比例（0-1，degenerate 判据②的
+   *  数值）。web 端按库规模分治横幅文案用（巨库不劝「看原图」，改纯告知百分比）。
+   *  旧 payload 缺省 = web 兜底不带百分比的文案 */
+  otherHeldShare?: number;
 }
 
 // ─── Search ───
