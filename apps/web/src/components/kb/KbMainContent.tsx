@@ -74,13 +74,14 @@ function getTurndown(): TurndownService {
 }
 
 /** File categories for rendering strategy */
-type FileCategory = 'text' | 'image' | 'video' | 'audio' | 'binary' | 'pdf';
+type FileCategory = 'text' | 'image' | 'video' | 'audio' | 'binary' | 'pdf' | 'mindmap';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico']);
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi']);
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.m4a', '.flac', '.aac', '.ogg']);
 const PDF_EXTS = new Set(['.pdf']);
 const BINARY_EXTS = new Set(['.docx', '.doc', '.pptx', '.ppt', '.xlsx', '.xls']);
+const MINDMAP_EXTS = new Set(['.xmind']);
 
 function getFileCategory(fileName: string): FileCategory {
   const lastDot = fileName.lastIndexOf('.');
@@ -89,6 +90,7 @@ function getFileCategory(fileName: string): FileCategory {
   if (VIDEO_EXTS.has(ext)) return 'video';
   if (AUDIO_EXTS.has(ext)) return 'audio';
   if (PDF_EXTS.has(ext)) return 'pdf';
+  if (MINDMAP_EXTS.has(ext)) return 'mindmap';
   if (BINARY_EXTS.has(ext)) return 'binary';
   return 'text';
 }
@@ -1135,7 +1137,7 @@ export function KbMainContent({
 
           {/* Binary/PDF file: open with system app (Electron only) — icon-only, label 移到 tooltip，
               避免「用外部程序打开」宽文本把 header action 区顶宽、与居中的文件名重叠。 */}
-          {(category === 'binary' || category === 'pdf') && isElectron && (
+          {(category === 'binary' || category === 'pdf' || category === 'mindmap') && isElectron && (
             <button
               type="button"
               className="kb-btn"
@@ -1440,6 +1442,32 @@ export function KbMainContent({
               />
             </Suspense>
           </ViewerErrorBoundary>
+        </div>
+      ) : category === 'mindmap' ? (
+        <div className="kb-content-area" ref={contentRef}>
+          <div className="kb-mindmap-banner" data-testid="kb-mindmap-banner">
+            <span className="kb-mindmap-banner-text">
+              XMind 思维导图（只读大纲视图）· 编辑请用 XMind 打开，保存后自动同步索引
+            </span>
+            {isElectron && (
+              <button
+                type="button"
+                className="kb-btn kb-btn-ghost"
+                onClick={handleOpenExternal}
+                data-testid="kb-mindmap-open-external"
+              >
+                在 XMind 中打开
+              </button>
+            )}
+          </div>
+          {fileContent ? (
+            <MdRenderer
+              content={fileContent.content}
+              themeConfig={themeConfig}
+            />
+          ) : (
+            <div className="kb-empty-state"><p>Loading...</p></div>
+          )}
         </div>
       ) : category === 'binary' ? (
         <div className="kb-content-area">
