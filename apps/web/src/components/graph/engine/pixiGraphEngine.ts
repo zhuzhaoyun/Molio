@@ -597,6 +597,26 @@ export class PixiGraphEngine {
 
   /** 换景交叉淡化覆盖层（换景前最后一帧快照；destroy 兜底清理用）。 */
   private swapFadeOverlay: HTMLElement | null = null;
+  /** enter 俯冲尾段的预截帧定时器（onDone 用它的成品，接缝处零阻塞；destroy 清理）。 */
+  private swapShotTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 预截帧成品（enter 专用：onDone 时若已在手则零阻塞开溶解）。 */
+  private swapPrefetchedShot: HTMLCanvasElement | null = null;
+
+  /** 截当前视口一帧（1x，clearColor 铺底）；失败返回 null（调用方退化硬切）。 */
+  private captureViewportShot(): HTMLCanvasElement | null {
+    try {
+      const view = viewportWorldRect(this.getViewport(), { w: this.width, h: this.height });
+      return this.app.renderer.extract.canvas({
+        target: this.stage,
+        frame: new Rectangle(view.x, view.y, view.w, view.h),
+        resolution: 1, // 1x 足够：就 dissolve 的过渡层，dpr 2 的 toDataURL 开销（~百 ms 卡顿）不值
+        antialias: true,
+        clearColor: this.theme.bg,
+      }) as unknown as HTMLCanvasElement;
+    } catch {
+      return null;
+    }
+  }
 
   /** demo 同款交叉淡化的单 stage 实现：换景前截当前视口一帧 → DOM 覆盖层盖在画布上层，
    *  渐隐期间新场景在下层同时长出/缩出——旧画面「渐变消失」与新建构重叠（真机验收反馈：
@@ -604,29 +624,28 @@ export class PixiGraphEngine {
    *  - enter（zoomWhileFade）：边放大边溶解 400ms——旧场景继续向用户扑来（scale 1→1.45），
    *    线性渐隐前段保实感；与新场景 430ms 长出期几乎全程重叠，串行两段并成一次交叉淡化。
    *  - exit：240ms 纯淡出（用户已认可的形态，勿动）。
-   *  截帧失败退化为硬切（原观感），不阻塞换景。 */
-  private playSwapCrossfade(opts?: { zoomWhileFade?: boolean }): void {
+   *  shot 缺失时现场截帧（enter 正常路径走预截帧，接缝零阻塞——真机验收 round 4）。 */
+  private playSwapCrossfade(opts?: { zoomWhileFade?: boolean; shot?: HTMLCanvasElement }): void {
     try {
-      const view = viewportWorldRect(this.getViewport(), { w: this.width, h: this.height });
-      const shot = this.app.renderer.extract.canvas({
-        target: this.stage,
-        frame: new Rectangle(view.x, view.y, view.w, view.h),
-        resolution: 1, // 1x 足够：240ms 就 dissolve 的过渡层，dpr 2 的 toDataURL 开销（~百 ms 卡顿）不值
-        antialias: true,
-        clearColor: this.theme.bg,
-      }) as unknown as HTMLCanvasElement;
+      const shot = opts?.shot ?? this.captureViewportShot();
+      if (!shot) return;
+      const zoom = opts?.zoomWhileFade === true;
+      // 快照 canvas **直接挂载**（零 PNG 编码——toDataURL 曾是接缝 ~百 ms 卡顿的大头）：
+      // 外层 div 管定位/过渡，内层先铺一张主题底色 div、快照 canvas 原样 inset:0 盖上。
       const overlay = document.createElement('div');
       overlay.setAttribute('data-graph-swap-fade', '');
-      const zoom = opts?.zoomWhileFade === true;
+      const frameCss = 'position:absolute;inset:0;width:100%;height:100%;';
       overlay.style.cssText = zoom
         ? // 边放大边溶解：scale 走 ease-out（扑来动作前快后缓）；opacity 线性（前段保实感）
           'position:absolute;inset:0;pointer-events:none;z-index:3;opacity:1;' +
-          'transform-origin:center;transition:opacity 400ms linear,transform 400ms ease-out;' +
-          'background-size:100% 100%;' +
-          `background-image:url(${shot.toDataURL('image/png')});`
+          'transform-origin:center;transition:opacity 400ms linear,transform 400ms ease-out;'
         : 'position:absolute;inset:0;pointer-events:none;z-index:3;opacity:1;' +
-          'transition:opacity 240ms ease-out;background-size:100% 100%;' +
-          `background-image:url(${shot.toDataURL('image/png')});`;
+          'transition:opacity 240ms ease-out;';
+      const inner = document.createElement('div');
+      inner.style.cssText = frameCss + `background-color:${this.theme.bg};`;
+      overlay.appendChild(inner);
+      shot.style.cssText = frameCss;
+      overlay.appendChild(shot);
       this.swapFadeOverlay?.remove(); // 上一枚仍在飞（理论不可达——transitionActive 闸）也要让位
       this.swapFadeOverlay = overlay;
       this.container.appendChild(overlay);
@@ -659,10 +678,25 @@ export class PixiGraphEngine {
     const { tx, ty } = this.centerTransformOn(anchor.x, anchor.y, kEnd);
     // 进入过渡的 kEnd 远超 K_MAX：clampK=false（瞬时相机位；用户手势仍受 d3-zoom scaleExtent 约束）
     this.animateToViewport(tx, ty, kEnd, TRANSITION_MS, { clampK: false });
+    // 预截帧（真机验收 round 4）：俯冲还剩 ~50ms 时（easeCubicOut(0.88)≈99.8%，画面已一致）
+    // 就把换景帧截好——截帧阻塞落在动画尾巴上（不可感知），接缝处不再有可见定格。
+    // 定时器与 onDone 都在主线程：重载下二者同步滑移，顺序恒成立；未触发则 onDone 现场截兜底。
+    this.swapPrefetchedShot = null;
+    if (this.swapShotTimer) clearTimeout(this.swapShotTimer);
+    this.swapShotTimer = setTimeout(() => {
+      this.swapShotTimer = null;
+      this.swapPrefetchedShot = this.captureViewportShot();
+    }, TRANSITION_MS - 50);
     if (this.viewportAnim) {
       this.viewportAnim.onDone = () => {
         this.pendingSwap = null; // 正常路径消费
-        this.playSwapCrossfade({ zoomWhileFade: true }); // 截**换景前**最后一帧：边放大边溶解（round 3）
+        if (this.swapShotTimer) {
+          clearTimeout(this.swapShotTimer);
+          this.swapShotTimer = null;
+        }
+        const shot = this.swapPrefetchedShot ?? undefined;
+        this.swapPrefetchedShot = null;
+        this.playSwapCrossfade({ zoomWhileFade: true, shot }); // 预截帧边放大边溶解（接缝零阻塞）
         swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
         const fit = this.getViewport();
         // 第二段 = demo 同语义：新场景以缩小尺寸从被点圆位置（屏幕中心）**长出**——
@@ -1168,6 +1202,8 @@ export class PixiGraphEngine {
     if (this.refitTimer) clearTimeout(this.refitTimer);
     if (this.hoverLingerTimer) clearTimeout(this.hoverLingerTimer);
     if (this.trunkClickDefer) clearTimeout(this.trunkClickDefer);
+    if (this.swapShotTimer) clearTimeout(this.swapShotTimer);
+    this.swapPrefetchedShot = null;
     this.pendingReframe = null;
     this.cancelTransition();
     this.tweens.forEach((t) => t.stop());
@@ -1925,9 +1961,13 @@ export class PixiGraphEngine {
             this.unpinAllNodes(); // mousedown 钉过全部，单击也要解除，否则图被钉住
             if (Date.now() - this.dragStartTime < 500 && moved <= CLICK_MOVE_TOLERANCE) {
               // trunk 簇团单击：延迟派发给双击留取消窗（双击簇团 no-op，T2 deferred minor）；
-              // hub/成员立即打开文件（铁律零延迟）
-              if (subj.trunkCluster) this.scheduleTrunkClusterClick(subj.id);
-              else this.callbacks.onNodeClick?.(subj.id, toEngineNode(subj));
+              // hub/成员立即打开文件（铁律零延迟）。
+              // 即时选中反馈（真机验收 round 4）：250ms 取消窗内先上选中环+放大，
+              // 「点击→有反应」零延迟，窗口从死等变蓄势（丝滑度对齐返回动画）。
+              if (subj.trunkCluster) {
+                this.selectNode(subj.id);
+                this.scheduleTrunkClusterClick(subj.id);
+              } else this.callbacks.onNodeClick?.(subj.id, toEngineNode(subj));
             }
           }
         }),
@@ -1958,10 +1998,16 @@ export class PixiGraphEngine {
     this.hasUserInteracted = true;
     if (node) {
       if (node.trunkCluster) {
-        // 双击簇团 = no-op：取消第一次单击排定的进入回调（第二次 end 也会重排，此处统一清）
+        // 双击簇团 = no-op：取消第一次单击排定的进入回调（第二次 end 也会重排，此处统一清）。
+        // 若本次双击的第一击已上即时选中环，一并撤掉（恢复 no-op 语义，不留残环）。
         if (this.trunkClickDefer) {
           clearTimeout(this.trunkClickDefer);
           this.trunkClickDefer = null;
+        }
+        if (this.selectedId === node.id) {
+          this.selectedId = null;
+          this.selectionDirty = true;
+          this.updateFocusAndRender();
         }
         return;
       }

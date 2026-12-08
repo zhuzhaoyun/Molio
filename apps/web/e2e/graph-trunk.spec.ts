@@ -404,6 +404,19 @@ test('双击簇团 no-op：快照 keys 不变 + 面包屑不出现（T2 deferred
   expect(await snapshotKeys(page)).toEqual(before);
   expect(await page.evaluate(() => window.__graphEngine?.getTrunkMode())).toBe(true);
   await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
+  // round 4：双击的第一击已上即时选中环——no-op 语义应一并撤掉（不留残环）
+  expect(await page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null)).toBeNull();
+});
+
+test('簇点击即时选中：单击瞬间上选中环，零死等（round 4 丝滑度钉）', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
+  const blob = await findBlobScreen(page);
+  expect(blob).toBeTruthy();
+  await page.mouse.click(blob!.sx, blob!.sy);
+  // 第一个采样点即断言：drag end 同步 selectNode（先于 250ms 进入 defer 派发）——
+  // 「点击→有反应」零延迟，取消窗从死等变蓄势
+  expect(await page.evaluate(() => window.__graphEngine?.getSelectedKey() ?? null)).toBe(blob!.key);
 });
 
 test('选择残留回归（终审 Important-2）：trunk 选中簇后切全量，簇 id 选择清除不压暗', async ({ page }) => {
