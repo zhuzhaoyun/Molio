@@ -148,9 +148,11 @@ export async function setupCmd(ctx: CmdContext, args: string[]): Promise<number>
     out(`✅ 已安装 molio-kb 技能: ${dest}`);
   }
   if (daemonOnline) {
-    out(`✅ 本机 Molio 服务已就绪${daemonVersion ? `（v${daemonVersion}）` : ''}，现在可以直接在 ${target === 'claude' ? 'Claude Code' : 'Codex'} 中提问或入库。`);
+    out(`✅ 本机 Molio 服务在线${daemonVersion ? `（v${daemonVersion}）` : ''}，现在可以直接在 ${target === 'claude' ? 'Claude Code' : 'Codex'} 中提问或构建 Wiki。`);
+  } else if (ctx.client.canUseOfflineFallback()) {
+    out(`✅ 本机知识库注册表已就绪（即使不启动 Molio 桌面端，也可直接在 ${target === 'claude' ? 'Claude Code' : 'Codex'} 中检索与构建本地 Wiki）。`);
   } else {
-    errLog('ℹ️ 技能已装好；本机暂未检测到运行中的 Molio 服务，使用前请先启动 Molio 桌面版。');
+    errLog('ℹ️ 技能已装好；首次使用请先在 Molio 桌面版中创建一个知识库。');
   }
   return EXIT_OK;
 }

@@ -43,7 +43,7 @@ describe('molio setup', () => {
       const content = readFileSync(dest, 'utf-8');
       assert.match(content, /^---\r?\nname: molio-kb/m);
       assert.match(r.stdout, /已安装 molio-kb 技能/);
-      assert.match(r.stderr, /暂未检测到运行中的 Molio 服务/);
+      assert.match(r.stderr, /首次使用请先在 Molio 桌面版中创建一个知识库/);
     } finally {
       if (prev === undefined) delete process.env['MOLIO_DAEMON_URL'];
       else process.env['MOLIO_DAEMON_URL'] = prev;

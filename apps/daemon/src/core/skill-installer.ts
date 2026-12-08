@@ -9,9 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type Database from 'better-sqlite3';
 import { ThrottledWarn } from './throttled-warn.js';
-import { isAlreadySynced, mirrorDirIfChanged } from './skills/dirsync.js';
+import { hashDir, isAlreadySynced, mirrorDirIfChanged } from './skills/dirsync.js';
 import { materializeComposedSource } from './skills/compose.js';
-import { guardedMirror } from './skills/mirror-state.js';
+import { getMirrorHash, guardedMirror, setMirrorHash } from './skills/mirror-state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -606,15 +606,17 @@ export function reconcileBundledSync(
 ): void {
   const sourceDir = opts?.sourceDir ?? resolveSkillsSourceDir();
   const claudeSkillsDir = path.join(vaultPath, '.claude', 'skills');
+  const agentsSkillsDir = path.join(vaultPath, '.agents', 'skills');
   const sourceExists = fs.existsSync(sourceDir);
   if (!sourceExists) {
     skillWarn.warn(`source-dir:${sourceDir}`, `[skill-installer] Skills source directory not found: ${sourceDir}`);
   }
 
   // --- Step 1: remove deprecated skills from previous Molio versions -------
-  if (fs.existsSync(claudeSkillsDir)) {
+  for (const targetRoot of [claudeSkillsDir, agentsSkillsDir]) {
+    if (!fs.existsSync(targetRoot)) continue;
     for (const skillName of DEPRECATED_SKILLS) {
-      const skillDest = path.join(claudeSkillsDir, skillName);
+      const skillDest = path.join(targetRoot, skillName);
       if (!fs.existsSync(skillDest)) continue;
 
       // Only remove if it looks like a Molio-installed skill (has our SKILL.md).
@@ -679,6 +681,36 @@ export function reconcileBundledSync(
           } else if (mirrorDirIfChanged(composed.dir, skillDest)) {
             console.log(`[skill-installer] Installed/updated skill "${skillName}" → ${skillDest}`);
           }
+
+          // Mirror to `<vault>/.agents/skills/<skillName>` so Codex CLI / DSH
+          // and other Agent-Skills-compliant runtimes natively discover bundled
+          // Wiki skills when opened inside the vault. Respect flat `<slug>.md`
+          // user overrides and preserve hand-edited `.agents/skills/<slug>` copies
+          // without emitting duplicate quarantine events.
+          const agentsDest = path.join(agentsSkillsDir, skillName);
+          const flatOverride = `${agentsDest}.md`;
+          if (!fs.lstatSync(flatOverride, { throwIfNoEntry: false })) {
+            if (guarded && opts?.db) {
+              const agentsKey = `.agents/${skillName}`;
+              const srcHash = hashDir(composed.dir);
+              if (!fs.existsSync(agentsDest)) {
+                mirrorDirIfChanged(composed.dir, agentsDest);
+                setMirrorHash(opts.db, vaultPath, agentsKey, srcHash);
+              } else {
+                const destHash = hashDir(agentsDest);
+                const baselineHash = getMirrorHash(opts.db, vaultPath, agentsKey);
+                if (destHash === srcHash) {
+                  setMirrorHash(opts.db, vaultPath, agentsKey, srcHash);
+                } else if (baselineHash && destHash === baselineHash) {
+                  mirrorDirIfChanged(composed.dir, agentsDest);
+                  setMirrorHash(opts.db, vaultPath, agentsKey, srcHash);
+                }
+                // else: user hand-edited `.agents/skills/<slug>` (or pre-existing custom copy) → leave untouched.
+              }
+            } else {
+              mirrorDirIfChanged(composed.dir, agentsDest);
+            }
+          }
         } finally {
           composed.dispose();
         }
@@ -694,8 +726,9 @@ export function reconcileBundledSync(
   // --- Step 3: remove managed bundled skills that are no longer effective --
   for (const skillName of managedSlugs) {
     if (effectiveSlugs.has(skillName)) continue;
-    const skillDest = path.join(claudeSkillsDir, skillName);
-    if (!fs.existsSync(skillDest)) continue;
+    const claudeDest = path.join(claudeSkillsDir, skillName);
+    const agentsDest = path.join(agentsSkillsDir, skillName);
+    if (!fs.existsSync(claudeDest) && !fs.existsSync(agentsDest)) continue;
     // Ownership PROOF, not guesswork: the old "has a SKILL.md" guard was
     // inverted — a user's own same-named skill ALWAYS has a SKILL.md, so it
     // would be rm -rf'd the moment the bundled skill toggled off. Only delete
@@ -705,28 +738,25 @@ export function reconcileBundledSync(
     // dir stay.
     const skillSrc = path.join(sourceDir, skillName);
     if (!sourceExists || !fs.existsSync(skillSrc)) continue;
-    let provable = false;
-    if (opts?.db) {
-      // Guarded mode proves ownership against the COMPOSED view (an
-      // overlay-carrying dest must NOT match — it is user content).
-      const proofView = materializeComposedSource(skillSrc, opts?.customBySlug?.get(skillName));
-      try {
-        provable = isAlreadySynced(proofView.dir, skillDest);
-      } finally {
-        proofView.dispose();
-      }
-    } else {
-      provable = isAlreadySynced(skillSrc, skillDest);
-    }
-    if (!provable) continue;
+    const proofView = opts?.db
+      ? materializeComposedSource(skillSrc, opts?.customBySlug?.get(skillName))
+      : { dir: skillSrc, dispose: () => {} };
     try {
-      fs.rmSync(skillDest, { recursive: true, force: true });
-      console.log(`[skill-installer] Removed disabled skill "${skillName}"`);
-    } catch (err) {
-      console.error(
-        `[skill-installer] Failed to remove disabled skill "${skillName}":`,
-        err instanceof Error ? err.message : err,
-      );
+      for (const skillDest of [claudeDest, agentsDest]) {
+        if (!fs.existsSync(skillDest)) continue;
+        if (!isAlreadySynced(proofView.dir, skillDest)) continue;
+        try {
+          fs.rmSync(skillDest, { recursive: true, force: true });
+          console.log(`[skill-installer] Removed disabled skill "${skillName}"`);
+        } catch (err) {
+          console.error(
+            `[skill-installer] Failed to remove disabled skill "${skillName}":`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    } finally {
+      proofView.dispose();
     }
   }
 

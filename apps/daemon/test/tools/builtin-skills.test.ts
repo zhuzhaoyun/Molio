@@ -80,5 +80,24 @@ describe('builtin wiki operation skills', () => {
       const unique = new Set(versions.map((entry) => entry.split('=')[1]));
       assert.equal(unique.size, 1, `wiki-* skills must share one version, got: ${versions.join(', ')}`);
     });
+
+    it('ships modular wiki-build references, cross-platform scripts, and .agents/skills mirror', () => {
+      const refsDir = path.join(skillsDir, 'wiki-build', 'references');
+      for (const ref of ['conventions.md', 'large-source.md', 'pdf-and-media.md']) {
+        assert.ok(fs.existsSync(path.join(refsDir, ref)), `missing wiki-build/references/${ref}`);
+      }
+      const scriptsDir = path.join(skillsDir, 'wiki-build', 'scripts');
+      assert.ok(fs.existsSync(path.join(scriptsDir, 'index-audit.mjs')), 'missing index-audit.mjs');
+      assert.ok(fs.existsSync(path.join(scriptsDir, 'probe-pdf.py')), 'missing probe-pdf.py');
+
+      // Codex / Agent-Skills native discovery mirror under <vault>/.agents/skills/
+      const agentsSkillsDir = path.join(tmpDir, '.agents', 'skills');
+      for (const name of WIKI_SKILLS) {
+        assert.ok(
+          fs.existsSync(path.join(agentsSkillsDir, name, 'SKILL.md')),
+          `missing Codex .agents/skills/${name}/SKILL.md mirror`,
+        );
+      }
+    });
   });
 });

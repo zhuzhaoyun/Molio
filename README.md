@@ -251,8 +251,8 @@ npx -y @molio/cli setup all        # install for Codex + Claude Code + ~/.agents
 
 Or simply tell Codex: *"Run `npx -y @molio/cli setup codex` to connect my Molio knowledge base."*
 
-- **Cross-vault search**: `molio kb search "query" --all` searches across every local vault at once.
-- **Safe write-back**: `molio kb write` / `append` / `import` updates the full-text index immediately, blocks accidental overwrites by default, and refuses silent fallback to the active UI vault when multiple vaults exist.
+- **Native Wiki construction & tiered retrieval (single source of truth)**: `molio setup` installs a thin router skill that locates the right vault and delegates directly to the vault's own Molio-managed `wiki-query` (`hot.md → root INDEX.md → dir INDEX.md`), `wiki-ingest`, `wiki-save`, `wiki-build`, and `wiki-lint` skills and deterministic scripts — whenever Molio updates its built-in skills, Codex picks them up automatically.
+- **Remote / CLI fallback**: includes cross-vault `molio kb search "query" --all` and guarded `write / append / import`.
 - **MCP server & Pi package** (read-only 7 tools, published to the official MCP Registry as `io.github.zhuzhaoyun/molio`):
 
 ```bash

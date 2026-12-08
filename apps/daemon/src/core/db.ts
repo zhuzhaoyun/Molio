@@ -65,6 +65,7 @@ export function openDatabase(dataDir?: string): SqliteDb {
   migrate(db);
   dbInstance = db;
   dbFile = file;
+  syncVaultsSnapshot(db);
   return db;
 }
 
@@ -1001,6 +1002,7 @@ export function createVault(db: SqliteDb, name: string, vaultPath: string, descr
   db.prepare(
     'INSERT INTO vaults (id, name, path, description, created_at) VALUES (?, ?, ?, ?, ?)'
   ).run(id, name, vaultPath, description ?? null, now);
+  syncVaultsSnapshot(db);
   return { id, name, path: vaultPath, description, fileCount: 0, createdAt: now };
 }
 
@@ -1011,6 +1013,7 @@ export function createVault(db: SqliteDb, name: string, vaultPath: string, descr
  */
 export function updateVaultPath(db: SqliteDb, id: string, nextPath: string): void {
   db.prepare('UPDATE vaults SET path = ? WHERE id = ?').run(nextPath, id);
+  syncVaultsSnapshot(db);
 }
 
 export function deleteVault(db: SqliteDb, id: string): void {
@@ -1029,6 +1032,8 @@ export function deleteVault(db: SqliteDb, id: string): void {
   // Clear active-vault if it pointed at the deleted vault.
   if (getActiveVaultId(db) === id) {
     setActiveVaultId(db, null);
+  } else {
+    syncVaultsSnapshot(db);
   }
 }
 
@@ -1067,6 +1072,28 @@ export function setActiveVaultId(db: SqliteDb, id: string | null): void {
     setKv(db, ACTIVE_VAULT_KEY, id);
   } else {
     deleteKv(db, ACTIVE_VAULT_KEY);
+  }
+  syncVaultsSnapshot(db);
+}
+
+/**
+ * 同步一份纯文本 JSON 快照 `<dataDir>/vaults.json`，供 Molio 桌面端未启动时
+ * `@molio/cli` 零原生依赖离线读取知识库注册表（兼容 Node 20+）。
+ */
+export function syncVaultsSnapshot(db: SqliteDb): void {
+  try {
+    const dbPath = db.name;
+    if (!dbPath || dbPath === ':memory:') return;
+    const snapshotPath = path.join(path.dirname(dbPath), 'vaults.json');
+    const vaults = listVaults(db).map(({ fileCount: _drop, ...meta }) => meta);
+    const activeVaultId = getActiveVaultId(db);
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify({ version: 1, updatedAt: Date.now(), activeVaultId, vaults }, null, 2),
+      'utf8',
+    );
+  } catch {
+    // Best-effort snapshot; never block primary DB operations.
   }
 }
 

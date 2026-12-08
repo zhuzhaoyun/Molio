@@ -21,10 +21,11 @@ export async function kbVaultsCmd(ctx: CmdContext): Promise<number> {
   }
   out(
     formatTable(
-      ['ID', '名称', '描述', '一级目录', '文件数', ''],
+      ['ID', '名称', 'Wiki', '描述', '一级目录', '文件数', ''],
       profiles.map((v) => [
         v.id,
         v.name,
+        v.hasWiki ? '✓' : '-',
         v.description ?? '',
         v.topDirs.slice(0, 5).join(', '),
         String(v.fileCount ?? 0),

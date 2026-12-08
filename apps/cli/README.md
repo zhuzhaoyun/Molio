@@ -2,13 +2,13 @@
 
 Molio 知识库能力 CLI + MCP server。把 [Molio](https://github.com/zhuzhaoyun/Molio) 本地知识库（vaults / 文件树 / 读取 / 搜索 / AI 问答）暴露给外部桌面 agent（腾讯 WorkBuddy、千问等）与 shell 脚本调用。
 
-**本包是 Molio daemon（默认 `http://127.0.0.1:3100`）的薄 HTTP 客户端，不含任何知识库逻辑。** 使用前请先启动 Molio 桌面版（或 `@molio/daemon`）。
+**本包默认优先连接本机 Molio daemon（`http://127.0.0.1:3100`）；当 Molio 桌面端未启动时，会自动离线降级直读本机 `~/.molio` 注册表与本地知识库目录**——日常在 Codex / Claude Code 中检索或构建本地 Wiki **无需打开 Molio 客户端**（仅 `kb ask` 或连接远程 NAS 容器时需 daemon 在线）。
 
 CLI 支持只读查询、AI 问答与受控写入/入库（多库防误写保护）；`molio mcp` 保持只读 7 tools 以兼容连接器最小权限审核。
 
 ## 一句话安装（推荐）
 
-在 Codex / Claude Code 中直接接入 Molio 知识库（支持跨库检索 + 防误写入库）：
+在 Codex / Claude Code 中直接接入 Molio 知识库（自动安装薄路由技能 `molio-kb`，跨库定位后直接复用每个知识库内置的 `wiki-query / wiki-ingest / wiki-save / wiki-build / wiki-lint` 原生分层检索与 Wiki 编译管线，技能随 Molio 自动同步升级）：
 
 ```bash
 # 终端一行安装（自动把 molio-kb 技能装进 ~/.codex/skills/）
@@ -103,9 +103,8 @@ claude mcp add molio -- npx -y @molio/cli mcp
 
 ## 前置条件
 
-- Node.js >= 20
-- Molio 桌面版或 daemon 正在运行（默认端口 3100）
-- `kb ask` 需要机器上已安装至少一个可用的 AI runtime（如 Claude Code）
+- Node.js >= 20（离线直读 `~/.molio/app.sqlite` 支持 Node.js >= 22.5，或由 Molio 生成 `~/.molio/vaults.json` 快照后兼容 Node.js 20+）
+- 至少在 Molio 中创建过一次知识库（日常使用无需保持 Molio 运行；`kb ask` 需 Molio daemon 在线）
 
 ## License
 
