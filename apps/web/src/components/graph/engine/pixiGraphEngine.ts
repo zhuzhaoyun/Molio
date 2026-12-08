@@ -595,6 +595,46 @@ export class PixiGraphEngine {
     else this.runExitTransition(swap, anchorClusterId);
   }
 
+  /** 换景交叉淡化覆盖层（换景前最后一帧快照；destroy 兜底清理用）。 */
+  private swapFadeOverlay: HTMLElement | null = null;
+
+  /** demo 同款交叉淡化的单 stage 实现：换景前截当前视口一帧 → DOM 覆盖层盖在画布上层，
+   *  换景后 240ms 渐隐，新场景在下层同时长出/缩出——旧画面「渐变消失」与新建构重叠，
+   *  两次切换并成一次（真机验收反馈：无淡化时读作「先消失再长出」两次切换）。
+   *  截帧失败退化为硬切（原观感），不阻塞换景。 */
+  private playSwapCrossfade(): void {
+    try {
+      const view = viewportWorldRect(this.getViewport(), { w: this.width, h: this.height });
+      const shot = this.app.renderer.extract.canvas({
+        target: this.stage,
+        frame: new Rectangle(view.x, view.y, view.w, view.h),
+        resolution: 1, // 1x 足够：240ms 就 dissolve 的过渡层，dpr 2 的 toDataURL 开销（~百 ms 卡顿）不值
+        antialias: true,
+        clearColor: this.theme.bg,
+      }) as unknown as HTMLCanvasElement;
+      const overlay = document.createElement('div');
+      overlay.setAttribute('data-graph-swap-fade', '');
+      overlay.style.cssText =
+        'position:absolute;inset:0;pointer-events:none;z-index:3;opacity:1;' +
+        'transition:opacity 240ms ease-out;background-size:100% 100%;' +
+        `background-image:url(${shot.toDataURL('image/png')});`;
+      this.swapFadeOverlay?.remove(); // 上一枚仍在飞（理论不可达——transitionActive 闸）也要让位
+      this.swapFadeOverlay = overlay;
+      this.container.appendChild(overlay);
+      requestAnimationFrame(() => {
+        overlay.style.opacity = '0';
+      });
+      const remove = (): void => {
+        if (this.swapFadeOverlay === overlay) this.swapFadeOverlay = null;
+        overlay.remove();
+      };
+      overlay.addEventListener('transitionend', remove, { once: true });
+      setTimeout(remove, 700); // 兜底：transitionend 被吞（标签页休眠等）
+    } catch {
+      // 截帧失败 = 退化为无淡化硬切（原观感）
+    }
+  }
+
   /** enter：被点圆（换景前场景）原地放大铺满 → swap → 新场景从画布中心深缩放位退回 fit。 */
   private runEnterTransition(swap: () => void, anchorClusterId: string): void {
     // 锚点取**换景前**场景（被点的那个 blob）；缺失/无坐标 → 无动画换景
@@ -612,6 +652,7 @@ export class PixiGraphEngine {
     if (this.viewportAnim) {
       this.viewportAnim.onDone = () => {
         this.pendingSwap = null; // 正常路径消费
+        this.playSwapCrossfade(); // 截**换景前**最后一帧做溶解层（旧巨圆渐隐 + 新场景长出重叠）
         swap(); // 换景（宿主内部已对新场景瞬时 fit，fit 取换景后的真值）
         const fit = this.getViewport();
         // 第二段 = demo 同语义：新场景以缩小尺寸从被点圆位置（屏幕中心）**长出**——
@@ -635,6 +676,7 @@ export class PixiGraphEngine {
   /** exit：先 swap（瞬时 fit）→ 从锚点圆（新场景坐标）深缩放位退回 fit。 */
   private runExitTransition(swap: () => void, anchorClusterId: string): void {
     this.transitionActive = true;
+    this.playSwapCrossfade(); // 截**换景前**最后一帧做溶解层（与 enter 同一份两段式观感）
     swap();
     const fit = this.getViewport();
     // 锚点在**新场景**里解析：被弹簇正是新场景里的一个 blob（完整 id 直查；
@@ -1134,6 +1176,8 @@ export class PixiGraphEngine {
       try {
         this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
         this.nodeRenderData = [];
+        this.swapFadeOverlay?.remove(); // 飞行中的换景溶解层随引擎销毁撤场（timeout 兜底双保险）
+        this.swapFadeOverlay = null;
       } catch (err) {
         console.warn('[graph] engine destroy: label cleanup failed', err);
       }
