@@ -1333,9 +1333,15 @@ export class PixiGraphEngine {
     gfx.circle(0, 0, n.radius).fill({ color });
     if (isCluster) gfx.stroke({ width: 2.5, color: this.theme.edge });
     if (!isCluster) return;
-    // 环的子簇数据源是 trunkSceneRef（setTrunkData 在 buildAndRender 前已赋值，顺序即正确）
+    // 环的子簇数据源是 trunkSceneRef（setTrunkData 在 buildAndRender 前已赋值，顺序即正确）。
+    // 环带语法（真机验收 round 5）：**在场 = 可进入的容器**，连续 vs 分段 = 有无内部结构——
+    // 同位置（r+3..r+10）同色（簇色 85%），叶子簇与普通节点（实心无环）一眼可分。
     const cluster = findClusterDeep(this.trunkSceneRef?.clusters ?? [], n.id);
-    if (!cluster?.children?.length) return;
+    if (!cluster?.children?.length) {
+      // 叶子簇：连续环带（stroke 中心 r+6.5、宽 7 = 精确覆盖 r+3..r+10）
+      gfx.circle(0, 0, n.radius + 6.5).stroke({ width: 7, color: trunkClusterColor(n.id), alpha: 0.85 });
+      return;
+    }
     const innerR = n.radius + 3;
     const outerR = n.radius + 10;
     const ringColor = trunkClusterColor(n.id);
