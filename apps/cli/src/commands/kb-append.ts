@@ -54,6 +54,12 @@ export async function kbAppendCmd(
         `目标文件过大，拒绝追加以免截断原文件：「${vault.name}」/${opts.relPath}`,
       );
     }
+    if (existing.kind === 'mindmap') {
+      throw new CliError(
+        EXIT_USAGE,
+        `目标是思维导图文件（.xmind 只读资产，请在 XMind 中编辑）：「${vault.name}」/${opts.relPath}`,
+      );
+    }
     if (isBinaryContent(existing.mimeType, existing.content, existing.size)) {
       throw new CliError(
         EXIT_USAGE,

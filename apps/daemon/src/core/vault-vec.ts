@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getVault, type SqliteDb } from './db.js';
-import { isIndexableExt, readIndexableContent, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, type VecSide } from './vault-search.js';
+import { isIndexableExt, readIndexableContent, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, sizeCapFor, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { isVecModelPresent, vecModelsRoot } from './vec-preload.js';
 
@@ -304,7 +304,7 @@ export async function vecBuildVault(
           seen.add(rel);
           const stat = await fs.promises.stat(abs).catch(() => undefined);
           // 消失/过大：与层 1 同款即时清行（过大留着旧向量是语义 stale）
-          if (!stat?.isFile() || stat.size > MAX_INDEX_FILE_BYTES) {
+          if (!stat?.isFile() || stat.size > sizeCapFor(rel)) {
             delRow.run(vaultId, rel);
             processed++;
             reportProgress(db, vaultId, true, processed, indexed, opts.onProgress, true);
@@ -318,7 +318,11 @@ export async function vecBuildVault(
           ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size);
           if (!row) {
             const content = readIndexableContent(abs);
-            if (content !== undefined) {
+            if (content === undefined) {
+              // 读不出/解析失败（如 .xmind 被加密）：与层 1 同款即时清行——
+              // 留着旧向量是语义 stale，FTS 侧此刻已删，两侧必须一致。
+              delRow.run(vaultId, rel);
+            } else {
               const chunks = chunkText(content);
               const vec = meanPool(chunks.length ? await embedder.embed(chunks) : []);
               if (vec) {

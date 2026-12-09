@@ -1,9 +1,78 @@
-import { unzipSync, strFromU8 } from 'fflate';
+import zlib from 'node:zlib';
+import { strFromU8 } from 'fflate';
 import { MindMapParseError, type MindMapDocument, type MindMapNode, type MindMapSheet } from './types.js';
 
 export const MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024;
 
 const TARGET_ENTRIES = new Set(['manifest.json', 'content.json', 'content.xml']);
+
+/**
+ * Walk the ZIP central directory and inflate only the target entries, with a
+ * hard cap on actual decompressed output. The cap keys on what zlib actually
+ * produced (maxOutputLength), NOT the central-directory's declared
+ * originalSize — a crafted archive can lie about sizes to slip a bomb past a
+ * declaration-based check. Bounded inflate also keeps worst-case CPU ~ms
+ * instead of blocking the daemon's single-threaded event loop.
+ */
+function readXmindEntries(buf: Buffer): Record<string, string> {
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new MindMapParseError('XMIND_INVALID', 'Corrupt or unsupported .xmind ZIP archive');
+  }
+
+  const cdEntries = buf.readUInt16LE(eocdOffset + 10);
+  let cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const out: Record<string, string> = {};
+
+  for (let i = 0; i < cdEntries; i++) {
+    if (cdOffset + 46 > buf.length || buf.readUInt32LE(cdOffset) !== 0x02014b50) {
+      throw new MindMapParseError('XMIND_INVALID', 'Invalid ZIP central directory header');
+    }
+    const method = buf.readUInt16LE(cdOffset + 10);
+    const compSize = buf.readUInt32LE(cdOffset + 20);
+    const nameLen = buf.readUInt16LE(cdOffset + 28);
+    const extraLen = buf.readUInt16LE(cdOffset + 30);
+    const commentLen = buf.readUInt16LE(cdOffset + 32);
+    const localHeaderOffset = buf.readUInt32LE(cdOffset + 42);
+    const name = buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf-8');
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (!TARGET_ENTRIES.has(name)) continue;
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new MindMapParseError('XMIND_INVALID', `Invalid local file header for ${name}`);
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const raw = buf.subarray(dataStart, dataStart + compSize);
+
+    let data: Buffer;
+    if (method === 0) {
+      if (raw.length > MAX_DECOMPRESSED_BYTES) {
+        throw new MindMapParseError('XMIND_TOO_LARGE', `Decompressed ${name} exceeds limit`);
+      }
+      data = raw;
+    } else if (method === 8) {
+      try {
+        data = zlib.inflateRawSync(raw, { maxOutputLength: MAX_DECOMPRESSED_BYTES });
+      } catch {
+        throw new MindMapParseError('XMIND_TOO_LARGE', `Decompressed ${name} exceeds ${MAX_DECOMPRESSED_BYTES} bytes`);
+      }
+    } else {
+      throw new MindMapParseError('XMIND_INVALID', `Unsupported ZIP compression method ${method} for ${name}`);
+    }
+    out[name] = strFromU8(data);
+  }
+  return out;
+}
 
 interface XmindJsonTopic {
   title?: unknown;
@@ -260,48 +329,20 @@ function hasEncryptionMarker(manifestText: string): boolean {
 }
 
 export function parseXmindBuffer(buf: Uint8Array): MindMapDocument {
-  let tooLarge = false;
-  let entries: Record<string, Uint8Array>;
-  try {
-    entries = unzipSync(buf, {
-      filter: (file) => {
-        if (!TARGET_ENTRIES.has(file.name)) return false;
-        if (file.originalSize > MAX_DECOMPRESSED_BYTES) {
-          tooLarge = true;
-          return false;
-        }
-        return true;
-      },
-    });
-  } catch {
-    throw new MindMapParseError('XMIND_INVALID', 'Corrupt or unsupported .xmind ZIP archive');
-  }
+  const entries = readXmindEntries(Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength));
 
-  if (tooLarge) {
-    throw new MindMapParseError(
-      'XMIND_TOO_LARGE',
-      `Decompressed .xmind content exceeds ${MAX_DECOMPRESSED_BYTES} bytes`,
-    );
-  }
-
-  if (entries['manifest.json'] && hasEncryptionMarker(strFromU8(entries['manifest.json']))) {
+  if (entries['manifest.json'] && hasEncryptionMarker(entries['manifest.json'])) {
     throw new MindMapParseError('XMIND_ENCRYPTED', 'Encrypted .xmind files are not supported');
   }
 
   const contentJson = entries['content.json'];
   if (contentJson) {
-    if (contentJson.byteLength > MAX_DECOMPRESSED_BYTES) {
-      throw new MindMapParseError('XMIND_TOO_LARGE', 'Decompressed content.json exceeds limit');
-    }
-    return parseContentJson(strFromU8(contentJson));
+    return parseContentJson(contentJson);
   }
 
   const contentXml = entries['content.xml'];
   if (contentXml) {
-    if (contentXml.byteLength > MAX_DECOMPRESSED_BYTES) {
-      throw new MindMapParseError('XMIND_TOO_LARGE', 'Decompressed content.xml exceeds limit');
-    }
-    return parseContentXml(strFromU8(contentXml));
+    return parseContentXml(contentXml);
   }
 
   throw new MindMapParseError('XMIND_INVALID', 'Missing content.json and content.xml in .xmind archive');

@@ -26,8 +26,9 @@ import {
   isMindMapFile,
   extractMindMapMarkdown,
   MindMapParseError,
+  MindMapProtectedError,
 } from './mindmap/index.js';
-export { MINDMAP_EXTS };
+export { MINDMAP_EXTS, MindMapProtectedError };
 
 // The "hit MAX_TOTAL … truncating" warning fires at most once per scan, but the
 // UI rescans the vault on every `tree-changed` event and on mount/vault-switch —
@@ -342,6 +343,7 @@ export function readFile(
   const stat = fs.statSync(real);
   const mimeType = getMimeType(path.basename(real));
   const isText = isTextFile(real);
+  const isMindMap = isMindMapFile(real);
 
   // Three-tier cap. Encoding is detected from a 64KB sample for text files so
   // even tooLarge text files report their encoding on the card.
@@ -353,27 +355,40 @@ export function readFile(
     throw new FileTooLargeError(stat.size);
   }
   if (strategy === 'tooLarge') {
-    return { path: reqPath, content: '', size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding, tooLarge: true };
+    return {
+      path: reqPath, content: '', size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding,
+      tooLarge: true, ...(isMindMap ? { kind: 'mindmap' as const } : {}),
+    };
   }
 
-  const isMindMap = isMindMapFile(real);
   let content = '';
+  let parseError: string | undefined;
   if (isText) {
     content = decodeAll(fs.readFileSync(real), encoding ?? 'utf-8');
   } else if (isMindMap) {
     try {
       content = extractMindMapMarkdown(real);
     } catch (err) {
+      parseError = err instanceof MindMapParseError ? err.code : 'XMIND_INVALID';
       const reason =
-        err instanceof MindMapParseError && err.code === 'XMIND_ENCRYPTED'
+        parseError === 'XMIND_ENCRYPTED'
           ? '该文件已加密'
-          : err instanceof MindMapParseError && err.code === 'XMIND_TOO_LARGE'
+          : parseError === 'XMIND_TOO_LARGE'
             ? '文件解压后超出大小上限'
             : '文件格式不受支持或已损坏';
       content = `> [!warning]\n> 无法解析该 XMind 文件（${reason}）。请点击顶部按钮在 XMind 中打开查看。\n`;
     }
   }
-  return { path: reqPath, content, size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding };
+  return {
+    path: reqPath,
+    content,
+    size: stat.size,
+    modifiedAt: stat.mtimeMs,
+    mimeType,
+    encoding,
+    ...(isMindMap ? { kind: 'mindmap' as const } : {}),
+    ...(parseError ? { parseError } : {}),
+  };
 }
 
 /** Read up to `n` bytes from the start of a file (for encoding detection). */
@@ -755,6 +770,13 @@ export function writeFile(vaultPath: string, relPath: string, content: string): 
   const resolved = path.resolve(absFile);
   assertWithinVault(vaultPath, resolved);
   assertWriteWithinVault(resolved, vaultPath);
+
+  // Mind-map source files are user assets owned by XMind: the read/index side
+  // parses them, but a text write (append/save/create, incl. case variants on
+  // case-insensitive filesystems) must never replace the binary.
+  if (isMindMapFile(resolved)) {
+    throw new MindMapProtectedError(relPath);
+  }
 
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, content, 'utf-8');

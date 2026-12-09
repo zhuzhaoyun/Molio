@@ -11,6 +11,7 @@ import path from 'node:path';
 import { openDatabase } from '../../src/core/db.js';
 import { chunkText, meanPool, vecBuildVault, vecSearch, createVecSide, type Embedder } from '../../src/core/vault-vec.js';
 import { getInflight } from '../../src/core/vault-search.js';
+import { zipSync, strToU8 } from 'fflate';
 
 let vaultDir: string;
 let db: ReturnType<typeof openDatabase>;
@@ -24,6 +25,22 @@ function write(rel: string, content: string): void {
   const abs = path.join(vaultDir, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, content, 'utf-8');
+}
+function writeXmind(rel: string, title: string, encrypted = false): void {
+  const abs = path.join(vaultDir, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const files: Record<string, Uint8Array> = {
+    'content.json': strToU8(JSON.stringify([
+      { id: 's1', title, rootTopic: { id: 'r1', title, children: { attached: [{ id: 't1', title: `${title}子节点` }] } } },
+    ])),
+  };
+  if (encrypted) {
+    files['manifest.json'] = strToU8(JSON.stringify({ 'file-entries': { 'content.json': { 'encryption-data': {} } } }));
+  }
+  fs.writeFileSync(abs, Buffer.from(zipSync(files)));
+}
+function vecRowCount(rel: string): { n: number } {
+  return db.prepare('SELECT COUNT(*) AS n FROM vault_files_vec WHERE vault_id = ? AND file_path = ?').get(V, rel) as { n: number };
 }
 function insertVaultRow(): void {
   db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES (?, 'v', ?, ?)")
@@ -116,6 +133,24 @@ describe('vecBuildVault 新鲜度', () => {
     assert.equal(fourth.removed, 1);
     const rows = db.prepare('SELECT COUNT(*) AS n FROM vault_files_vec WHERE vault_id = ?').get(V) as { n: number };
     assert.equal(rows.n, 1);
+  });
+
+  test('.xmind 变得不可解析（如加密）→ 向量行同步清除，不留 stale 语义', async () => {
+    insertVaultRow();
+    writeXmind('physics.xmind', '力学');
+    const embedder = stubEmbedder({ 力学: [1, 0, 0, 0] });
+
+    const first = await vecBuildVault(db, V, vaultDir, embedder, { yieldEvery: 0 });
+    assert.equal(first.indexed, 1);
+    assert.equal(vecRowCount('physics.xmind').n, 1);
+
+    // 用户在 XMind 里加了密码：mtime/size 变了，但解析失败
+    writeXmind('physics.xmind', '力学', true);
+    const future = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(vaultDir, 'physics.xmind'), future, future);
+
+    await vecBuildVault(db, V, vaultDir, embedder, { yieldEvery: 0 });
+    assert.equal(vecRowCount('physics.xmind').n, 0, 'unreadable .xmind must not keep a stale vector row');
   });
 
   test('换模型（model 列不一致）→ 该文件重算', async () => {

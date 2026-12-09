@@ -14,6 +14,20 @@ export class MindMapParseError extends Error {
   }
 }
 
+/**
+ * Thrown when a write path targets a mind-map file. Mind-map source files are
+ * user assets owned by XMind — Molio reads and indexes them but never writes,
+ * so a text write (append/save/create) must not silently replace the binary.
+ */
+export class MindMapProtectedError extends Error {
+  readonly code = 'MINDMAP_READONLY' as const;
+
+  constructor(relPath: string) {
+    super(`Mind map files are read-only in Molio (edit in XMind instead): ${relPath}`);
+    this.name = 'MindMapProtectedError';
+  }
+}
+
 export interface MindMapNode {
   title: string;
   notes?: string;

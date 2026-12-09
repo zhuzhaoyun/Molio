@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 import { openDatabase, closeDatabase, createVault, type SqliteDb } from '../../../src/core/db.js';
-import { scanTree, readFile, ALLOWED_EXTS } from '../../../src/core/knowledge.js';
+import { scanTree, readFile, writeFile, ALLOWED_EXTS } from '../../../src/core/knowledge.js';
 import { indexVaultFile, searchVaultFiles, isIndexableExt } from '../../../src/core/vault-search.js';
+import { MindMapProtectedError } from '../../../src/core/mindmap/index.js';
 
 function makeXmind(title: string, children: string[], encrypted = false): Buffer {
   const files: Record<string, Uint8Array> = {
@@ -114,5 +115,70 @@ describe('core/mindmap vault integration', () => {
     assert.doesNotThrow(() => indexVaultFile(db, vaultId, vaultDir, 'bad.xmind'));
     assert.doesNotThrow(() => indexVaultFile(db, vaultId, vaultDir, 'enc.xmind'));
     assert.equal((await searchVaultFiles(db, vaultId, vaultDir, 'not-zip')).results.length, 0);
+  });
+
+  it('writeFile refuses .xmind targets and leaves original bytes untouched', () => {
+    const filePath = path.join(vaultDir, 'protected.xmind');
+    const raw = makeXmind('受保护', ['节点']);
+    fs.writeFileSync(filePath, raw);
+
+    assert.throws(
+      () => writeFile(vaultDir, 'protected.xmind', '# 被覆盖的文本'),
+      (err: unknown) => err instanceof MindMapProtectedError,
+    );
+    assert.deepEqual(fs.readFileSync(filePath), raw);
+
+    // Overwrite via a case-variant path must be refused too (case-insensitive FS)
+    assert.throws(
+      () => writeFile(vaultDir, 'Protected.XMIND', '# 大小写变体覆盖'),
+      (err: unknown) => err instanceof MindMapProtectedError,
+    );
+    assert.deepEqual(fs.readFileSync(filePath), raw);
+
+    // Creating a brand-new .xmind via the text write path is also refused
+    assert.throws(
+      () => writeFile(vaultDir, 'new.xmind', '# 新建文本'),
+      (err: unknown) => err instanceof MindMapProtectedError,
+    );
+    assert.equal(fs.existsSync(path.join(vaultDir, 'new.xmind')), false);
+
+    // Ordinary text files remain writable
+    assert.doesNotThrow(() => writeFile(vaultDir, 'note.md', '# ok'));
+  });
+
+  it('readFile marks mindmap responses with kind and parseError metadata', () => {
+    const okPath = path.join(vaultDir, 'ok.xmind');
+    fs.writeFileSync(okPath, makeXmind('标记', ['节点']));
+    const ok = readFile(vaultDir, 'ok.xmind');
+    assert.equal(ok.kind, 'mindmap');
+    assert.equal(ok.parseError, undefined);
+
+    const badPath = path.join(vaultDir, 'broken.xmind');
+    fs.writeFileSync(badPath, makeXmind('损坏', ['节点'], true));
+    const bad = readFile(vaultDir, 'broken.xmind');
+    assert.equal(bad.kind, 'mindmap');
+    assert.equal(bad.parseError, 'XMIND_ENCRYPTED');
+    assert.match(bad.content, /无法解析/);
+  });
+
+  it('indexes .xmind whose ZIP container exceeds the 2MB text cap (embedded assets)', async () => {
+    // 2.5MB stored (uncompressed) junk entry — real maps carry embedded
+    // images/thumbnails; the parser ignores non-content entries entirely.
+    const bigJunk = Buffer.alloc(2.5 * 1024 * 1024, 0x61);
+    const zip = zipSync({
+      'content.json': strToU8(JSON.stringify([
+        { id: 's1', title: '大容器', rootTopic: { id: 'r1', title: '大容器导图', children: { attached: [{ id: 't1', title: '可检索节点' }] } } },
+      ])),
+      // level 0 = stored, so the junk stays ~2.5MB on disk
+      'assets/big.png': [bigJunk, { level: 0 }],
+    });
+    const filePath = path.join(vaultDir, 'big.xmind');
+    fs.writeFileSync(filePath, zip);
+    assert.ok(zip.length > 2 * 1024 * 1024, 'fixture container must exceed the 2MB text cap');
+
+    indexVaultFile(db, vaultId, vaultDir, 'big.xmind');
+    const hit = await searchVaultFiles(db, vaultId, vaultDir, '可检索节点');
+    assert.equal(hit.results.length, 1);
+    assert.equal(hit.results[0]?.filePath, 'big.xmind');
   });
 });

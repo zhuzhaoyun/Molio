@@ -25,6 +25,19 @@ import { VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './vau
 
 export const MAX_INDEX_FILE_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Mind-map containers get a much larger source cap: the text that actually
+ * reaches the index is bounded by the parser (4MB decompressed), and real
+ * maps routinely carry embedded images/thumbnails that inflate the ZIP far
+ * past the 2MB text cap. Container size here only gates whether we try to
+ * parse — actual content cost is bounded inside the parser.
+ */
+export const MAX_MINDMAP_SOURCE_BYTES = 64 * 1024 * 1024;
+
+export function sizeCapFor(relPath: string): number {
+  return isMindMapFile(relPath) ? MAX_MINDMAP_SOURCE_BYTES : MAX_INDEX_FILE_BYTES;
+}
+
 function isIndexableExt(relPath: string): boolean {
   const ext = path.extname(relPath).toLowerCase();
   return TEXT_EXTS.includes(ext) || (MINDMAP_EXTS as readonly string[]).includes(ext);
@@ -75,7 +88,7 @@ export function indexVaultFile(db: SqliteDb, vaultId: string, vaultPath: string,
       removeVaultFile(db, vaultId, norm);
       return;
     }
-    if (!stat.isFile() || !isIndexableExt(norm) || stat.size > MAX_INDEX_FILE_BYTES) {
+    if (!stat.isFile() || !isIndexableExt(norm) || stat.size > sizeCapFor(norm)) {
       removeVaultFile(db, vaultId, norm);
       return;
     }
@@ -291,7 +304,7 @@ export async function reindexVault(
           if (prev) removeByKnown(norm, prev.rid);
           continue;
         }
-        if (!stat.isFile() || stat.size > MAX_INDEX_FILE_BYTES) {
+        if (!stat.isFile() || stat.size > sizeCapFor(norm)) {
           if (prev) removeByKnown(norm, prev.rid);
           processed++;
           await maybeYield(yieldEvery > 0 && processed % (yieldEvery * 4) === 0);

@@ -4,7 +4,7 @@ import { MindMapParseError, type MindMapDocument } from './types.js';
 import { parseXmindBuffer } from './xmind.js';
 import { renderMindMapToMarkdown } from './render-md.js';
 
-export { MindMapParseError } from './types.js';
+export { MindMapParseError, MindMapProtectedError } from './types.js';
 export type { MindMapDocument, MindMapNode, MindMapSheet, MindMapErrorCode } from './types.js';
 export { renderMindMapToMarkdown } from './render-md.js';
 

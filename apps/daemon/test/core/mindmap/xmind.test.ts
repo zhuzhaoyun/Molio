@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 import { zipSync, strToU8 } from 'fflate';
 import {
   MINDMAP_EXTS,
@@ -164,5 +165,48 @@ describe('core/mindmap/xmind', () => {
       () => parseMindMapBuffer('.xmind', buf),
       (err: unknown) => err instanceof MindMapParseError && err.code === 'XMIND_TOO_LARGE',
     );
+  });
+
+  it('aborts when the ZIP header lies about the decompressed size (zip bomb)', () => {
+    // Hand-craft a ZIP whose central directory claims originalSize=100 but
+    // whose deflate stream inflates to >4MB — the guard must key on the
+    // actual inflate output, not the declared size.
+    const huge = Buffer.alloc(5 * 1024 * 1024, 0x78); // 'x' * 5MB
+    const deflated = zlib.deflateRawSync(huge);
+    const name = 'content.json';
+    const nameBuf = Buffer.from(name, 'utf-8');
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8); // method: deflate
+    local.writeUInt32LE(deflated.length, 18); // compSize
+    local.writeUInt32LE(100, 22); // LIE: uncompSize
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(8, 10); // method
+    central.writeUInt32LE(deflated.length, 20); // compSize
+    central.writeUInt32LE(100, 24); // LIE: uncompSize
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(0, 42); // local header offset
+    nameBuf.copy(central, 46);
+
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8); // entries on this disk
+    eocd.writeUInt16LE(1, 10); // total entries
+    eocd.writeUInt32LE(central.length, 12); // central dir size
+    eocd.writeUInt32LE(local.length + deflated.length, 16); // central dir offset
+
+    const zip = Buffer.concat([local, deflated, central, eocd]);
+    const start = process.hrtime.bigint();
+    assert.throws(
+      () => parseMindMapBuffer('.xmind', new Uint8Array(zip)),
+      (err: unknown) => err instanceof MindMapParseError && err.code === 'XMIND_TOO_LARGE',
+    );
+    const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+    assert.ok(elapsedMs < 1000, `zip-bomb inflate must abort fast, took ${elapsedMs.toFixed(0)}ms`);
   });
 });
