@@ -28,7 +28,7 @@ version: 2.6.0
 2. **读根索引 `wiki/INDEX.md`**：仅几十行，掌握全库目录概览（`sources / entities / concepts / comparisons / questions` 各有多少页、覆盖什么范围）及入口概述页。
 3. **读相关分类目录索引 `wiki/<dir>/INDEX.md`**：根据根索引挑 1–2 个相关目录读取其 `INDEX.md`，锁定最相关的具体页面（若为旧单索引库、根 `INDEX.md` 已逐页列出，则直接从根索引选页）。
 4. **精读目标 Wiki 页面**：按问题复杂度精读最相关的 1–5 个页面。
-5. **按需回溯源文件**：当 Wiki 页面细节不足以支撑回答时，顺着页面 frontmatter 的 `sources` 回溯读取原始文件。
+5. **按需回溯源文件**：当 Wiki 页面细节不足以支撑回答时，顺着页面 frontmatter 的 `sources` 回溯读取原始文件。`.xmind` 是二进制导图，不可直接 Read——先运行 `node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件路径>"` 提取 Markdown 大纲再读。
 6. **综合产出**：直接给出结构清晰的结论、要点解析、`[[相关页面]]` 延伸阅读与来源标注（不要以“我检索了…”之类的过程播报开场）。
 
 ### 若 Wiki 尚未构建（`wiki/INDEX.md` 不存在）

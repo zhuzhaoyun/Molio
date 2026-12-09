@@ -370,12 +370,7 @@ export function readFile(
       content = extractMindMapMarkdown(real);
     } catch (err) {
       parseError = err instanceof MindMapParseError ? err.code : 'XMIND_INVALID';
-      const reason =
-        parseError === 'XMIND_ENCRYPTED'
-          ? '该文件已加密'
-          : parseError === 'XMIND_TOO_LARGE'
-            ? '文件解压后超出大小上限'
-            : '文件格式不受支持或已损坏';
+      const reason = XMIND_PARSE_REASON[parseError] ?? '文件格式不受支持或已损坏';
       content = `> [!warning]\n> 无法解析该 XMind 文件（${reason}）。请点击顶部按钮在 XMind 中打开查看。\n`;
     }
   }
@@ -911,6 +906,13 @@ export function isInsideProtected(relPath: string): boolean {
 
 /** Molio 工作区目录——点目录里唯一参与发布的例外（内含 assets 等被正文引用的资源）。 */
 export const MOLIO_WORKSPACE_DIR = '.molio';
+
+/** Parse failure code → human-readable reason for the read-API warning card. */
+const XMIND_PARSE_REASON: Record<string, string> = {
+  XMIND_ENCRYPTED: '该文件已加密',
+  XMIND_TOO_LARGE: '文件解压后超出大小上限',
+  XMIND_INVALID: '文件格式不受支持或已损坏',
+};
 
 /**
  * Vault 一级「可发布目录」：非隐藏目录 + `.molio`，按名排序。

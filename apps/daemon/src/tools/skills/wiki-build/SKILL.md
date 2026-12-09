@@ -23,6 +23,11 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    读取 `<skill_dir>/references/pdf-and-media.md`（先跑跨平台 `probe-pdf.py` 区分扫描版、正常文字层、方正坏字体文字层，再走 `docling` + `media.mjs`）
 3. **存在超长源文件（单文件 >1.5MB / 约 50 万中文字 / 单次读不完）**（必读）：
    读取 `<skill_dir>/references/large-source.md`（走 `build-lock` → `prep` → L1 `digests` → 分块 `curate` → `verify-drafts` → `place` 确定性管线，严禁单轮通读）
+4. **源文件是 XMind 思维导图（`.xmind`）**：严禁直接 `Read` 二进制原文件。先用同级 `wiki-ingest` 技能同款脚本提取结构化 Markdown 大纲再阅读/编译：
+   ```bash
+   node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件绝对路径>"
+   ```
+   输出到 stdout；加密/损坏文件会以非 0 退出码在 stderr 报错。原 `.xmind` 只读，frontmatter `sources:` 记录原文件相对路径。
 
 ---
 
