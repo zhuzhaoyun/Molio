@@ -269,6 +269,7 @@ export function ImportModal({ show, vaultName, vaultId, onClose, onImportComplet
       '.md', '.pdf', '.txt', '.docx', '.doc', '.html', '.htm',
       '.pptx', '.ppt', '.xlsx', '.xls',
       '.json', '.yaml', '.yml',
+      '.xmind',
       '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico',
     ];
     const newFiles: ImportedFile[] = [];
@@ -385,7 +386,7 @@ export function ImportModal({ show, vaultName, vaultId, onClose, onImportComplet
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".md,.pdf,.txt,.docx,.doc,.html,.htm,.pptx,.ppt,.xlsx,.xls,.json,.yaml,.yml,.png,.jpg,.jpeg,.gif,.svg,.webp,.bmp,.ico"
+              accept=".md,.pdf,.txt,.docx,.doc,.html,.htm,.pptx,.ppt,.xlsx,.xls,.json,.yaml,.yml,.xmind,.png,.jpg,.jpeg,.gif,.svg,.webp,.bmp,.ico"
               style={{ display: 'none' }}
               onChange={(e) => handleFiles(e.target.files)}
             />

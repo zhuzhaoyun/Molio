@@ -1447,7 +1447,7 @@ export function KbMainContent({
         <div className="kb-content-area" ref={contentRef}>
           <div className="kb-mindmap-banner" data-testid="kb-mindmap-banner">
             <span className="kb-mindmap-banner-text">
-              XMind 思维导图（只读大纲视图）· 编辑请用 XMind 打开，保存后自动同步索引
+              {t('kb.mindmapBanner')}
             </span>
             {isElectron && (
               <button
@@ -1456,15 +1456,21 @@ export function KbMainContent({
                 onClick={handleOpenExternal}
                 data-testid="kb-mindmap-open-external"
               >
-                在 XMind 中打开
+                {t('kb.mindmapOpen')}
               </button>
             )}
           </div>
           {fileContent ? (
-            <MdRenderer
-              content={fileContent.content}
-              themeConfig={themeConfig}
-            />
+            fileContent.tooLarge ? (
+              <div className="kb-empty-state">
+                <p>{t('kb.mindmapTooLarge', { size: formatFileSize(fileContent.size) })}</p>
+              </div>
+            ) : (
+              <MdRenderer
+                content={fileContent.content}
+                themeConfig={themeConfig}
+              />
+            )
           ) : (
             <div className="kb-empty-state"><p>Loading...</p></div>
           )}

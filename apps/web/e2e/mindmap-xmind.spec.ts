@@ -1,5 +1,5 @@
 /**
- * @area knowledge
+ * @area kb
  * @priority P1
  */
 import { test, expect } from '@playwright/test';
@@ -50,6 +50,15 @@ test.afterAll(async () => {
 });
 
 test('.xmind shows in tree, renders read-only outline, hides typeset editing', async ({ page }) => {
+  // Stub the Electron bridge so the open-in-XMind button renders and we can
+  // assert it routes the correct absolute path through openPath.
+  await page.addInitScript(() => {
+    (window as unknown as { __electron__: { openPath: (p: string) => void } }).__electron__ = {
+      openPath: (p: string) => {
+        (window as unknown as { __openedPath?: string }).__openedPath = p;
+      },
+    };
+  });
   await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/近代史.xmind')}`);
   await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
   // kb header filename is the implicit readiness gate (see e2e-implicit-readiness-gates memory)
@@ -60,11 +69,13 @@ test('.xmind shows in tree, renders read-only outline, hides typeset editing', a
   // bar, so assert tree presence via the folder group, not the file row.
   await expect(page.locator('.kb-tree-group').filter({ hasText: '导图' })).toBeVisible();
 
-  // Mind map banner visible; open-external button only exists inside Electron
-  // (window.__electron__) — plain Chromium E2E runs without it.
+  // Mind map banner + Electron-gated open button with the right path
   const banner = page.getByTestId('kb-mindmap-banner');
   await expect(banner).toBeVisible();
   await expect(banner).toContainText('只读大纲视图');
+  await page.getByTestId('kb-mindmap-open-external').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __openedPath?: string }).__openedPath))
+    .toContain('近代史.xmind');
 
   // Parsed outline content rendered by MdRenderer
   const body = page.locator('.kb-content-area');
@@ -75,4 +86,23 @@ test('.xmind shows in tree, renders read-only outline, hides typeset editing', a
 
   // Read-only: no typeset/source editing entry for mindmap category
   await expect(page.getByTestId('kb-btn-typeset')).toHaveCount(0);
+});
+
+test('oversized .xmind shows a too-large hint instead of a blank outline', async ({ page }) => {
+  const bigVault = await createTempVault('e2e-xmind-big');
+  try {
+    // 51MB sparse-ish container > MAX_VIEW_SIZE (50MB): daemon returns
+    // tooLarge:true with empty content — the view must say so, not go blank.
+    const content = Buffer.alloc(51 * 1024 * 1024, 0x50);
+    content.write('PK', 0, 'utf-8');
+    fs.writeFileSync(path.join(bigVault.path, 'big.xmind'), content);
+
+    await page.goto(`/knowledge?vault=${bigVault.id}&file=${encodeURIComponent('big.xmind')}`);
+    await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+    const banner = page.getByTestId('kb-mindmap-banner');
+    await expect(banner).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.kb-content-area')).toContainText('无法预览', { timeout: 10_000 });
+  } finally {
+    await cleanupTempVault(bigVault);
+  }
 });

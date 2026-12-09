@@ -102,6 +102,8 @@
     "kb": {
       "paths": [
         "apps/web/src/components/kb/*",
+        "apps/daemon/src/core/mindmap/*",
+        "apps/daemon/src/core/vault-vec.ts",
         "apps/web/src/components/ConversationHistoryMenu*",
         "apps/web/src/utils/vaultSwitchWindow*",
         "apps/web/src/components/kb/docExport/*",
@@ -497,6 +499,10 @@
     "knowledge": {
       "priority": "P0",
       "file": "knowledge.spec.ts"
+    },
+    "mindmap-xmind": {
+      "priority": "P1",
+      "file": "mindmap-xmind.spec.ts"
     },
     "kb-tree-sort-locate": {
       "priority": "P1",
