@@ -171,7 +171,8 @@
         "diagnostics",
         "kb-vault-switch-perf",
         "harness-distribution",
-        "vault-path-missing"
+        "vault-path-missing",
+        "mindmap-xmind"
       ]
     },
     "publish": {
