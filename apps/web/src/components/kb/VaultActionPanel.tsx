@@ -246,6 +246,9 @@ function ExternalRootsSection({ vault, onChanged }: ExternalRootsSectionProps) {
           添加外部文件夹
         </button>
       </div>
+      <div className="vm-scope-path" data-testid="external-root-scope-path" title={vault.path}>
+        {vault.path}
+      </div>
 
       <p className="vm-roots-note">
         外部素材根 · 只读挂载本机文件夹，不复制、不可修改。

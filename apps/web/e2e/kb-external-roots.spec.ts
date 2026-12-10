@@ -484,6 +484,7 @@ test('Escape closes the manager, but not while the delete confirmation is up', a
 
   // 删除入口在行内 ⋯ 菜单里（836c3ca3 后不再是 hover 直出的删除按钮）。
   const row = page.locator('.vm-vault-item').filter({ hasText: vaultName }).first();
+  await row.hover();
   await row.locator('[data-testid="vault-more-btn"]').click();
   await page.locator('[data-testid="vault-menu-remove"]').click();
   await expect(page.locator('[data-testid="confirm-dialog"]')).toBeVisible({ timeout: 5_000 });

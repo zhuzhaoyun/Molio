@@ -9,13 +9,14 @@
  * control unreachable on touch devices.
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Vault } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { ConfirmDialog } from './KbModals';
 import { CopyIcon, FolderIcon, MoreIcon, TrashIcon } from '../icons';
 import { isRevealAvailable, revealInFolder } from '../../utils/reveal';
+import { sortVaultsByName, vaultFolderHint } from '../../utils/vaultList';
 
 interface VaultListProps {
   vaults: Vault[];
@@ -81,6 +82,8 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
     setDeleteTarget(null);
   }, []);
 
+  const sortedVaults = useMemo(() => sortVaultsByName(vaults), [vaults]);
+
   const menuItems = useCallback(
     (vault: Vault): MenuItem[] => [
       {
@@ -121,18 +124,20 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
             <p>{t('vault.listEmpty')}</p>
           </div>
         )}
-        {vaults.map((vault) => (
+        {sortedVaults.map((vault) => (
           <div
             key={vault.id}
-            className={`vm-vault-item ${vault.id === activeVaultId ? 'is-active' : ''}`}
+            className={`vm-vault-item${vault.id === activeVaultId ? ' is-active' : ''}`}
+            title={vault.path}
             onClick={() => onSelect(vault.id)}
           >
             <div className="vm-vault-name">{vault.name}</div>
-            <div className="vm-vault-path">{vault.path}</div>
-            {vault.pathMissing && (
+            {vault.pathMissing ? (
               <div className="vm-vault-missing-badge" data-testid="vault-path-missing-badge">
                 {t('vault.pathMissingBadge')}
               </div>
+            ) : (
+              <div className="vm-vault-folder">{vaultFolderHint(vault.path)}</div>
             )}
             <button
               type="button"
