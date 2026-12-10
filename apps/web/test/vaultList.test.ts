@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { VAULT_LIST_SEARCH_THRESHOLD, sortVaultsByName, searchVaults, vaultFolderHint } from '../src/utils/vaultList.ts';
+import { VAULT_LIST_SEARCH_THRESHOLD, sortVaultsByName, searchVaults, vaultFolderHint, pickRecentVaults } from '../src/utils/vaultList.ts';
 
 const eq = assert.deepStrictEqual;
 const v = (name: string, path = `/tmp/${name}`) => ({ id: name, name, path });
@@ -39,3 +39,15 @@ describe('vaultFolderHint', () => {
 });
 
 describe('VAULT_LIST_SEARCH_THRESHOLD', () => it('是 12', () => assert.strictEqual(VAULT_LIST_SEARCH_THRESHOLD, 12)));
+
+describe('pickRecentVaults', () => {
+  const w = (id: string) => ({ id });
+  it('按最近在前的顺序取交集，最多 5 个，跳过已不存在的库', () => {
+    const vaults = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(w);
+    eq(pickRecentVaults(vaults, ['gone', 'g', 'a', 'c', 'b', 'f', 'e', 'd']).map((x) => x.id), ['g', 'a', 'c', 'b', 'f']);
+  });
+  it('不足 2 个时返回空数组', () => {
+    eq(pickRecentVaults([w('a'), w('b')], ['a']), []);
+    eq(pickRecentVaults([w('a')], []), []);
+  });
+});

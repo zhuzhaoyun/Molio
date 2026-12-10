@@ -16,7 +16,8 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { ConfirmDialog } from './KbModals';
 import { CopyIcon, FolderIcon, MoreIcon, TrashIcon } from '../icons';
 import { isRevealAvailable, revealInFolder } from '../../utils/reveal';
-import { searchVaults, sortVaultsByName, VAULT_LIST_SEARCH_THRESHOLD, vaultFolderHint } from '../../utils/vaultList';
+import { searchVaults, sortVaultsByName, VAULT_LIST_SEARCH_THRESHOLD, vaultFolderHint, pickRecentVaults } from '../../utils/vaultList';
+import { useRecentVaultIds } from '../../stores/vaultRecency';
 
 interface VaultListProps {
   vaults: Vault[];
@@ -94,9 +95,17 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
 
   const many = vaults.length > VAULT_LIST_SEARCH_THRESHOLD;
   const searching = committed.trim() !== '';
+  // 「最近使用」一段：只在库多且没在搜索时出现（搜索状态下全部行都是结果，分段没意义）。
+  const recentIds = useRecentVaultIds();
+  const sorted = useMemo(() => sortVaultsByName(vaults), [vaults]);
+  const recent = useMemo(
+    () => (many && !searching ? pickRecentVaults(vaults, recentIds) : []),
+    [many, searching, vaults, recentIds],
+  );
+  // 下标空间 = 「最近使用」在前、「全部」在后；键盘 cursor 直接索引这个数组。
   const rows = useMemo(
-    () => (searching ? searchVaults(vaults, committed) : sortVaultsByName(vaults)),
-    [vaults, searching, committed],
+    () => (searching ? searchVaults(vaults, committed) : [...recent, ...sorted]),
+    [searching, vaults, committed, recent, sorted],
   );
 
   const handleKeyDown = useCallback(
@@ -139,16 +148,17 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
   useEffect(() => {
     setCursor((c) => (c === null || rows.length === 0 ? null : Math.min(c, rows.length - 1)));
   }, [rows]);
-  // 高亮移动：跟随滚入可视区（不翻页，只贴最近边）。
+  // 高亮移动：跟随滚入可视区（不翻页，只贴最近边）。两段行类名不同，都要认。
   useEffect(() => {
     if (cursor === null) return;
-    bodyRef.current?.querySelector('.vm-vault-item.is-cursor')?.scrollIntoView({ block: 'nearest' });
+    bodyRef.current?.querySelector('.vm-vault-item.is-cursor, .vm-vault-recent.is-cursor')?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
 
-  const renderItem = (vault: Vault, index: number) => (
+  const renderItem = (vault: Vault, index: number, recentRow: boolean) => (
     <div
       key={vault.id}
-      className={`vm-vault-item${vault.id === activeVaultId ? ' is-active' : ''}${cursor === index ? ' is-cursor' : ''}`}
+      className={`${recentRow ? 'vm-vault-recent' : 'vm-vault-item'}${vault.id === activeVaultId ? ' is-active' : ''}${cursor === index ? ' is-cursor' : ''}`}
+      data-testid={recentRow ? 'vault-recent-item' : undefined}
       title={vault.path}
       onClick={() => {
         onSelect(vault.id);
@@ -244,13 +254,20 @@ export function VaultList({ vaults, activeVaultId, onSelect, onDelete }: VaultLi
         ) : (
           <>
             {searching && <div className="vm-sec">{t('vault.searchCount', { n: rows.length })}</div>}
+            {!searching && many && recent.length > 0 && (
+              <div className="vm-sec">
+                {t('vault.recent')}
+                <span>{recent.length}</span>
+              </div>
+            )}
+            {recent.map((v, i) => renderItem(v, i, true))}
             {!searching && many && (
               <div className="vm-sec">
                 {t('vault.listHeader')}
                 <span>{vaults.length}</span>
               </div>
             )}
-            {rows.map(renderItem)}
+            {rows.slice(recent.length).map((v, i) => renderItem(v, recent.length + i, false))}
           </>
         )}
       </div>

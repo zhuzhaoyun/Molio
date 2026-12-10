@@ -2026,7 +2026,8 @@
 }
 
 /* 键盘高亮（is-cursor）：hover 同款底色 + 内描边区分；选中态让位给 is-active */
-.vm-vault-item.is-cursor:not(.is-active) {
+.vm-vault-item.is-cursor:not(.is-active),
+.vm-vault-recent.is-cursor:not(.is-active) {
   background: var(--bg-subtle);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
@@ -2073,8 +2074,9 @@
   font-size: 13px;
 }
 
-/* Vault item in list */
-.vm-vault-item {
+/* Vault item in list（含「最近使用」段的行 .vm-vault-recent，行规则两段共享） */
+.vm-vault-item,
+.vm-vault-recent {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2088,11 +2090,13 @@
   border: 1px solid transparent;
 }
 
-.vm-vault-item:hover {
+.vm-vault-item:hover,
+.vm-vault-recent:hover {
   background: var(--bg-subtle);
 }
 
-.vm-vault-item.is-active {
+.vm-vault-item.is-active,
+.vm-vault-recent.is-active {
   background: var(--accent-tint);
   border-color: var(--accent);
 }
@@ -2267,6 +2271,7 @@
 }
 
 .vm-vault-item:hover .vm-vault-more,
+.vm-vault-recent:hover .vm-vault-more,
 .vm-vault-more:focus-visible {
   opacity: 1;
   pointer-events: auto;

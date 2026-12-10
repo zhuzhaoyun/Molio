@@ -38,12 +38,16 @@ async function withManyVaults<T>(body: (made: TempVault[]) => Promise<T>): Promi
   return withVaults(names, async (made) => {
     // 路径里带「数学」、名字里不带的库，用来验证第三档
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-e2e-vls-'));
-    const target = path.join(dir, '数学');
-    fs.mkdirSync(target);
-    fs.writeFileSync(path.join(target, 'test.md'), '# Test\n');
-    const res = await fetch(`${DAEMON_API}/knowledge/vaults`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'path-hit-vls', path: target }) });
-    const pathHit = { id: (await res.json()).id, path: target, name: 'path-hit-vls' } as TempVault;
-    try { return await body([...made, pathHit]); } finally { await cleanupTempVault(pathHit); }
+    try {
+      const target = path.join(dir, '数学');
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, 'test.md'), '# Test\n');
+      const res = await fetch(`${DAEMON_API}/knowledge/vaults`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'path-hit-vls', path: target }) });
+      const pathHit = { id: (await res.json()).id, path: target, name: 'path-hit-vls' } as TempVault;
+      try { return await body([...made, pathHit]); } finally { await cleanupTempVault(pathHit); }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 }
 async function openMany(page: Page, made: TempVault[]) {
@@ -183,3 +187,26 @@ test('正好 12 个库时没有搜索框，13 个时有', async ({ page }) => wi
     await expect(page.getByTestId('vault-search-input')).toBeVisible();
   },
 ));
+
+test('最近使用：刚用过的排在最前，刷新后还在，同一个库两段各一行', async ({ page }) => withManyVaults(async (made) => {
+  await page.addInitScript(() => localStorage.setItem('molio.vaultSwitchWindow', 'reuse'));
+  await openMany(page, made);
+  await expect(page.locator('.vm-sec').filter({ hasText: '最近使用' })).toHaveCount(0);
+
+  await page.locator('.vm-vault-item').filter({ hasText: 'Alpha-vls' }).click();
+  await expect(page.locator('.kb-vault-bar__name')).toHaveText('Alpha-vls');
+  const recent = page.getByTestId('vault-recent-item');
+  await expect(recent).toHaveCount(2);
+  await expect(recent.first()).toContainText('Alpha-vls');
+  await expect(recent.nth(1)).toContainText('e2e-vls-00');
+
+  await page.locator('.vm-vault-item').filter({ hasText: 'beta-vls' }).click();
+  await expect(recent.first()).toContainText('beta-vls');
+  await expect(recent.nth(1)).toContainText('Alpha-vls');
+  await expect(page.locator('.vm-vault-item').filter({ hasText: 'beta-vls' })).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.locator('.kb-file-panel')).toBeVisible({ timeout: 10_000 });
+  await openManager(page);
+  await expect(page.getByTestId('vault-recent-item').first()).toContainText('beta-vls');
+}));
