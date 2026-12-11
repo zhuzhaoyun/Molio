@@ -1,8 +1,8 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { Hono } from 'hono';
 import { knowledgeRoutes } from '../../src/routes/knowledge.js';
 import { openDatabase, closeDatabase, createVault } from '../../src/core/db.js';
@@ -453,6 +453,81 @@ describe('Knowledge routes — file operations', () => {
     it('returns 404 for unknown vault', async () => {
       const res = await app.request('/api/knowledge/vaults/non-existent/resolve/foo');
       assert.equal(res.status, 404);
+    });
+  });
+
+  // ─── Export as .xmind (mind map output, phase 3) ───
+
+  describe('GET /vaults/:id/export-xmind', () => {
+    it('exports a markdown file as a downloadable .xmind with correct headers', async () => {
+      writeFileSync(
+        join(vaultDir, '测试 文档.md'),
+        '# 中国近代史\n\n## 列强侵略\n\n### 南京条约\n- 割让香港岛\n',
+      );
+
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('测试 文档.md')}`,
+      );
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('Content-Type'), 'application/vnd.xmind.workbook');
+
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      assert.ok(disposition.startsWith('attachment;'), `disposition: ${disposition}`);
+      assert.ok(
+        disposition.includes(`filename*=UTF-8''${encodeURIComponent('测试 文档')}.xmind`),
+        `disposition: ${disposition}`,
+      );
+
+      const body = Buffer.from(await res.arrayBuffer());
+      assert.equal(body[0], 0x50);
+      assert.equal(body[1], 0x4b);
+    });
+
+    it('rejects non-markdown sources with 400', async () => {
+      writeFileSync(join(vaultDir, 'map.xmind'), Buffer.from([0x50, 0x4b]));
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('map.xmind')}`,
+      );
+      assert.equal(res.status, 400);
+    });
+
+    it('returns 404 for a missing file', async () => {
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('nope.md')}`,
+      );
+      assert.equal(res.status, 404);
+    });
+
+    it('returns 413 when the source exceeds 10MB', async () => {
+      writeFileSync(join(vaultDir, 'huge.md'), Buffer.alloc(10 * 1024 * 1024 + 1, 'a'));
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('huge.md')}`,
+      );
+      assert.equal(res.status, 413);
+      rmSync(join(vaultDir, 'huge.md'), { force: true });
+    });
+
+    it('rejects a lexically escaping path with 404 (same convention as raw route)', async () => {
+      const outside = join(vaultDir, '..', `sneaky-${Date.now()}.md`);
+      writeFileSync(outside, '# 外部文件\n');
+      const rel = `../${basename(outside)}`;
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent(rel)}`,
+      );
+      assert.equal(res.status, 404);
+      rmSync(outside, { force: true });
+    });
+
+    it('rejects a realpath escape (symlink) with 403', async () => {
+      const outside = join(vaultDir, '..', `linked-${Date.now()}.md`);
+      writeFileSync(outside, '# 外部文件\n');
+      symlinkSync(outside, join(vaultDir, 'linked.md'));
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('linked.md')}`,
+      );
+      assert.equal(res.status, 403);
+      rmSync(join(vaultDir, 'linked.md'), { force: true });
+      rmSync(outside, { force: true });
     });
   });
 });

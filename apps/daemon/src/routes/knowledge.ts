@@ -4,7 +4,7 @@
 
 import { Hono } from 'hono';
 import { stream } from 'hono/streaming';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, RelocateVaultRequest, TreeNode } from '@molio/contracts';
@@ -56,6 +56,7 @@ import {
   type ImportResult,
 } from '../core/knowledge.js';
 import { searchVaultFiles, indexVaultFile, removeVaultFile, removeVaultDir, ensureVaultIndexed, hasInflightBuild, type VecSide } from '../core/vault-search.js';
+import { parseMarkdownOutline, buildXmindBuffer } from '../core/mindmap/index.js';
 import { buildTreeInWorker } from '../core/vault-worker.js';
 import { TreeCache } from '../core/tree-cache.js';
 import { VAULT_TREE_CHANGED_EVENT, type VaultWatcher } from '../core/vault-watcher.js';
@@ -618,6 +619,69 @@ export function knowledgeRoutes(
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to read file';
+      return c.json({ error: { code: 'INTERNAL', message } }, 500);
+    }
+  });
+
+  // GET /api/knowledge/vaults/:id/export-xmind?path=<rel> — mind map OUTPUT
+  // (phase 3): fold a Markdown document's outline into a standard `.xmind`
+  // and stream it as a download. Markdown sources only (re-exporting an
+  // existing `.xmind` is pointless); nothing is written into the vault, so
+  // the mind-map immutability constraint is untouched.
+  app.get('/vaults/:id/export-xmind', (c) => {
+    const vault = getVault(db, c.req.param('id'));
+    if (!vault) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Vault not found' } }, 404);
+    }
+
+    const relPath = c.req.query('path');
+    if (!relPath) {
+      return c.json({ error: { code: 'BAD_REQUEST', message: 'path query parameter is required' } }, 400);
+    }
+    if (path.extname(relPath).toLowerCase() !== '.md') {
+      return c.json({ error: { code: 'EXPORT_NOT_MARKDOWN', message: 'Only Markdown files can be exported as .xmind' } }, 400);
+    }
+
+    let absPath: string;
+    try {
+      absPath = resolveFilePath(vault.path, relPath);
+    } catch {
+      return c.json({ error: { code: 'NOT_FOUND', message: `File not found: ${relPath}` } }, 404);
+    }
+    if (!existsSync(absPath)) {
+      return c.json({ error: { code: 'NOT_FOUND', message: `File not found: ${relPath}` } }, 404);
+    }
+
+    try {
+      // Same readable boundary as the raw route: prove it on the realpath,
+      // then read THAT path (no TOCTOU window between check and open).
+      const real = realpathSync(absPath);
+      if (!withinBoundary(real, vault.path, externalRefs(db, vault.id))) {
+        return c.json({ error: { code: 'FORBIDDEN', message: 'Path traversal not allowed' } }, 403);
+      }
+
+      const MAX_EXPORT_SOURCE_BYTES = 10 * 1024 * 1024;
+      if (statSync(real).size > MAX_EXPORT_SOURCE_BYTES) {
+        return c.json({ error: { code: 'EXPORT_TOO_LARGE', message: 'Source file exceeds the 10MB export limit' } }, 413);
+      }
+
+      const md = readFileSync(real, 'utf8');
+      const fallbackTitle = path.basename(relPath, path.extname(relPath));
+      const buffer = buildXmindBuffer(parseMarkdownOutline(md, { fallbackTitle }));
+
+      // RFC 5987: ASCII fallback for legacy clients + filename* so CJK and
+      // spaces survive (a plain filename="测试 文档.xmind" garbles on download).
+      const outName = `${fallbackTitle || 'export'}.xmind`;
+      const asciiFallback = outName.replace(/[^\x20-\x7e]/g, '').replace(/"/g, '') || 'export.xmind';
+      return new Response(Buffer.from(buffer), {
+        headers: {
+          'Content-Type': 'application/vnd.xmind.workbook',
+          'Content-Disposition':
+          `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(outName)}`,
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to export file';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);
     }
   });
