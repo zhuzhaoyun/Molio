@@ -11,6 +11,7 @@ import { useKnowledge } from '../../hooks/useKnowledge';
 import type { ScrollIntent } from '../../hooks/useScrollMemory';
 import { useKbTabs, MAX_TABS, type WorkspaceTab } from '../../hooks/useKbTabs';
 import { vaultStore, useActiveVaultId, useVaultsLoaded, useVaults } from '../../stores/vaultStore';
+import { installVaultRecency } from '../../stores/vaultRecency';
 import { onboardingStore } from '../../stores/onboardingStore';
 import { harnessMode } from '../../harnessMode';
 import { useAgents } from '../../hooks/useAgents';
@@ -185,6 +186,9 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     const urlVault = searchParams.get('vault');
     if (urlVault) vaultStore.setActiveVaultId(urlVault);
   }, [searchParams, setSearchParams]);
+
+  // 最近使用：知识库页一挂载就开始记活动库的变化（切库的入口都在这一页）。
+  useEffect(() => { installVaultRecency(); }, []);
 
   // External file navigation (?vault=A&file=B): open the file, keep ?vault=,
   // drop the transient ?file= (it is held in pendingUrlNav state).

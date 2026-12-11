@@ -199,7 +199,8 @@ test('paid ZIP opens as a local vault and can be submitted by its publisher', as
   } }));
   await page.getByTestId('resources-open-kb').click();
   await page.getByTestId('vault-open-action').click();
-  const row = page.locator('.vm-vault-item').filter({ hasText: folder });
+  const row = page.locator('.vm-vault-item').filter({ hasText: '研究资料' });
+  await row.hover();
   await row.getByTestId('vault-more-btn').click();
   await page.getByTestId('vault-menu-reveal').click();
   await expect(page.locator('body')).toHaveAttribute('data-revealed', folder.replaceAll('\\', '/'));
