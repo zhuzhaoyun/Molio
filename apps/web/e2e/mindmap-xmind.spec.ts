@@ -143,3 +143,19 @@ test('.xmind toggles to the same mind map canvas from its banner', async ({ page
   await expect(canvas.locator('svg')).toBeVisible();
   await expect(canvas).toContainText('安庆内军械所');
 });
+
+test('.md exports as .xmind from the export menu', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/复习大纲.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('复习大纲.md', { timeout: 20_000 });
+
+  await page.getByTestId('kb-btn-export-image').click();
+  const item = page.getByTestId('kb-export-xmind');
+  await expect(item).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    item.click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('复习大纲.xmind');
+});

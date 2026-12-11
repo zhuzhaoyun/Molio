@@ -793,6 +793,8 @@ const en: Record<string, string> = {
   'kb.mindmapOpen': 'Open in XMind',
   'kb.mindmapTooLarge': 'File too large ({{size}}) to preview the outline; it still opens fine in XMind',
   'kb.mindmapView': 'Mind map',
+  'kb.exportXmind': 'Export as .xmind',
+  'kb.exportXmindDone': 'Exported {{name}}',
   'kb.mindmapOutline': 'Outline',
   'kb.askButton': 'Ask',
   'kb.newTab': 'New tab',

@@ -510,6 +510,40 @@ export function KbMainContent({
     [activeVault?.name, frontmatterData.tags, locale, t],
   );
 
+  // 导出 .xmind（阶段 3 导图输出）：daemon 把当前文档的大纲折叠成标准
+  // .xmind 回下载流。只对 .md 文档渲染入口；导出的是磁盘上的文件内容
+  // （未保存的编辑需先保存再导出）。
+  const handleExportXmind = useCallback(async () => {
+    if (!vaultId || !selectedFile) return;
+    setExporting(true);
+    setExportMenuOpen(false);
+    setExportNotice(t('kb.exporting'));
+    try {
+      const res = await fetch(api.exportXmindUrl(vaultId, selectedFile));
+      if (!res.ok) throw new Error(`export-xmind failed: ${res.status}`);
+      const blob = await res.blob();
+      // RFC 5987 filename* 携带原始（含 CJK）文件名；解析失败退回文件 stem。
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+      const filename = match
+        ? decodeURIComponent(match[1] as string)
+        : `${fileName.replace(/\.[^.]+$/, '')}.xmind`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setExportNotice(t('kb.exportXmindDone', { name: filename }));
+    } catch (error) {
+      console.warn('xmind export failed:', error);
+      setExportNotice(t('kb.exportFailed'));
+    } finally {
+      setExporting(false);
+      window.setTimeout(() => setExportNotice(null), 4_000);
+    }
+  }, [vaultId, selectedFile, fileName, t]);
+
   const handleExportImage = useCallback(async () => {
     // 文档出图：把当前渲染出来的 #output 导出成 1080px 宽的长图。
     // 排版模式的目标在 MdTypesetEditor 的预览里（两条路径互斥，同屏只有一个 #output）。
@@ -923,6 +957,17 @@ export function KbMainContent({
                       >
                         {t('kb.exportImage')}
                       </button>
+                      {isMarkdown && (
+                        <button
+                          type="button"
+                          className="kb-export-item"
+                          data-testid="kb-export-xmind"
+                          onClick={handleExportXmind}
+                          disabled={exporting}
+                        >
+                          {t('kb.exportXmind')}
+                        </button>
+                      )}
                     </div>
                   )}
                   <button

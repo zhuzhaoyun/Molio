@@ -796,6 +796,8 @@ const zh: Record<string, string> = {
   'kb.mindmapOpen': '在 XMind 中打开',
   'kb.mindmapTooLarge': '文件过大（{{size}}），无法预览大纲；XMind 中仍可正常打开编辑',
   'kb.mindmapView': '导图',
+  'kb.exportXmind': '导出为 .xmind',
+  'kb.exportXmindDone': '已导出 {{name}}',
   'kb.mindmapOutline': '大纲',
   'kb.askButton': '问答',
   'kb.newTab': '新标签页',
