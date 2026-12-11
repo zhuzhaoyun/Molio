@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getVault, type SqliteDb } from './db.js';
-import { isIndexableExt, readIndexableContent, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, sizeCapFor, type VecSide } from './vault-search.js';
+import { isIndexableExt, readIndexableContent, registerBuild, getInflight, MAX_INDEX_FILE_BYTES, sizeCapFor, parserRevFor, type VecSide } from './vault-search.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { isVecModelPresent, vecModelsRoot } from './vec-preload.js';
 
@@ -277,11 +277,11 @@ export async function vecBuildVault(
   try {
 
     const upsert = db.prepare(
-      `INSERT INTO vault_files_vec(vault_id, file_path, model, mtime, size, chunks, vector)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO vault_files_vec(vault_id, file_path, model, mtime, size, chunks, vector, parser_rev)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(vault_id, file_path) DO UPDATE SET
          model = excluded.model, mtime = excluded.mtime, size = excluded.size,
-         chunks = excluded.chunks, vector = excluded.vector`,
+         chunks = excluded.chunks, vector = excluded.vector, parser_rev = excluded.parser_rev`,
     );
     const delRow = db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ? AND file_path = ?');
     const walk = async (absDir: string, relBase: string): Promise<void> => {
@@ -314,8 +314,8 @@ export async function vecBuildVault(
             continue;
           }
           const row = db.prepare(
-            'SELECT 1 FROM vault_files_vec WHERE vault_id = ? AND file_path = ? AND model = ? AND mtime = ? AND size = ?',
-          ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size);
+            'SELECT 1 FROM vault_files_vec WHERE vault_id = ? AND file_path = ? AND model = ? AND mtime = ? AND size = ? AND parser_rev = ?',
+          ).get(vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size, parserRevFor(rel));
           if (!row) {
             const content = readIndexableContent(abs);
             if (content === undefined) {
@@ -328,7 +328,7 @@ export async function vecBuildVault(
               if (vec) {
                 upsert.run(
                   vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size,
-                  chunks.length, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength),
+                  chunks.length, Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength), parserRevFor(rel),
                 );
                 indexed++;
               }

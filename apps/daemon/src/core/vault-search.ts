@@ -18,7 +18,7 @@ import type { SearchResult } from '@molio/contracts';
 import type { VecSearchResult } from './vault-vec.js';
 import { getActiveVaultId, getVault, listExternalRoots, type SqliteDb } from './db.js';
 import { resolveEntry, TEXT_EXTS, MINDMAP_EXTS, assertWithinVault } from './knowledge.js';
-import { isMindMapFile, extractMindMapMarkdown } from './mindmap/index.js';
+import { isMindMapFile, extractMindMapMarkdown, MINDMAP_PARSER_REVISION } from './mindmap/index.js';
 import { isWithinRoot, safeRealpath } from './external-roots.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './vault-watcher.js';
@@ -36,6 +36,11 @@ export const MAX_MINDMAP_SOURCE_BYTES = 64 * 1024 * 1024;
 
 export function sizeCapFor(relPath: string): number {
   return isMindMapFile(relPath) ? MAX_MINDMAP_SOURCE_BYTES : MAX_INDEX_FILE_BYTES;
+}
+
+/** Parser revision recorded in index shadow state — 0 for plain text files. */
+export function parserRevFor(relPath: string): number {
+  return isMindMapFile(relPath) ? MINDMAP_PARSER_REVISION : 0;
 }
 
 function isIndexableExt(relPath: string): boolean {
@@ -93,10 +98,11 @@ export function indexVaultFile(db: SqliteDb, vaultId: string, vaultPath: string,
       return;
     }
     const mtime = Math.floor(stat.mtimeMs);
+    const rev = parserRevFor(norm);
     const shadow = db.prepare(
-      'SELECT rowid AS rid, mtime, size FROM vault_files_state WHERE vault_id = ? AND file_path = ?',
-    ).get(vaultId, norm) as { rid: number; mtime: number; size: number } | undefined;
-    if (shadow && shadow.mtime === mtime && shadow.size === stat.size) return; // 未变，跳过重读
+      'SELECT rowid AS rid, mtime, size, parser_rev FROM vault_files_state WHERE vault_id = ? AND file_path = ?',
+    ).get(vaultId, norm) as { rid: number; mtime: number; size: number; parser_rev: number } | undefined;
+    if (shadow && shadow.mtime === mtime && shadow.size === stat.size && shadow.parser_rev === rev) return; // 未变，跳过重读
 
     const content = readIndexableContent(resolved);
     if (content === undefined) {
@@ -105,9 +111,9 @@ export function indexVaultFile(db: SqliteDb, vaultId: string, vaultPath: string,
     }
     // 先写 state（新文件 INSERT 得到新 rowid，已存在则 upsert 保 rowid 不变），
     // 再以 state 行的 rowid 作为 fts 行的 rowid 插入——见函数组头注释的配对约定。
-    db.prepare(`INSERT INTO vault_files_state(vault_id, file_path, mtime, size) VALUES (?, ?, ?, ?)
-                ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size`)
-      .run(vaultId, norm, mtime, stat.size);
+    db.prepare(`INSERT INTO vault_files_state(vault_id, file_path, mtime, size, parser_rev) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size, parser_rev = excluded.parser_rev`)
+      .run(vaultId, norm, mtime, stat.size, rev);
     if (shadow) {
       db.prepare('DELETE FROM vault_files_fts WHERE rowid = ?').run(shadow.rid);
     }
@@ -203,18 +209,18 @@ export async function reindexVault(
   // Pre-load the vault's shadow state in a SINGLE SQLite query instead of 3×
   // per-file SELECTs + no-op transactions across thousands of unchanged/binary files.
   const existingRows = db.prepare(
-    'SELECT rowid AS rid, file_path, mtime, size FROM vault_files_state WHERE vault_id = ?',
-  ).all(vaultId) as Array<{ rid: number; file_path: string; mtime: number; size: number }>;
-  const known = new Map<string, { rid: number; mtime: number; size: number }>();
+    'SELECT rowid AS rid, file_path, mtime, size, parser_rev FROM vault_files_state WHERE vault_id = ?',
+  ).all(vaultId) as Array<{ rid: number; file_path: string; mtime: number; size: number; parser_rev: number }>;
+  const known = new Map<string, { rid: number; mtime: number; size: number; parser_rev: number }>();
   for (const r of existingRows) {
-    known.set(r.file_path, { rid: r.rid, mtime: r.mtime, size: r.size });
+    known.set(r.file_path, { rid: r.rid, mtime: r.mtime, size: r.size, parser_rev: r.parser_rev });
   }
 
   // Hoist prepared statements once per reindex pass (especially critical when
   // running against node:sqlite shims without built-in statement caching).
   const upsertStateStmt = db.prepare(
-    `INSERT INTO vault_files_state(vault_id, file_path, mtime, size) VALUES (?, ?, ?, ?)
-     ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size`,
+    `INSERT INTO vault_files_state(vault_id, file_path, mtime, size, parser_rev) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size, parser_rev = excluded.parser_rev`,
   );
   const selectRidStmt = db.prepare(
     'SELECT rowid AS rid FROM vault_files_state WHERE vault_id = ? AND file_path = ?',
@@ -233,14 +239,14 @@ export async function reindexVault(
 
   const upsertFileTx = db.transaction(
     (normPath: string, mtime: number, size: number, content: string, prevRid?: number) => {
-      upsertStateStmt.run(vaultId, normPath, mtime, size);
+      upsertStateStmt.run(vaultId, normPath, mtime, size, parserRevFor(normPath));
       if (prevRid !== undefined) {
         delFtsStmt.run(prevRid);
       }
       const rid = prevRid ?? (selectRidStmt.get(vaultId, normPath) as { rid: number } | undefined)?.rid;
       if (rid !== undefined) {
         insFtsStmt.run(rid, content, vaultId, normPath);
-        known.set(normPath, { rid, mtime, size });
+        known.set(normPath, { rid, mtime, size, parser_rev: parserRevFor(normPath) });
       }
     },
   );
@@ -312,7 +318,7 @@ export async function reindexVault(
         }
 
         const mtime = Math.floor(stat.mtimeMs);
-        if (prev && prev.mtime === mtime && prev.size === stat.size) {
+        if (prev && prev.mtime === mtime && prev.size === stat.size && prev.parser_rev === parserRevFor(norm)) {
           // Unchanged text file: 0 SQLite queries, 0 file reads!
           processed++;
           await maybeYield(yieldEvery > 0 && processed % (yieldEvery * 4) === 0);

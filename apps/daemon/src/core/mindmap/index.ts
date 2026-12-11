@@ -11,6 +11,14 @@ export { renderMindMapToMarkdown } from './render-md.js';
 /** Mind map extensions — phase 1 supports .xmind; .mm/.opml adapters plug in here later. */
 export const MINDMAP_EXTS = ['.xmind'] as const;
 
+/**
+ * Parser/renderer revision, folded into the index shadow state: bump it when
+ * xmind.ts / render-md.ts change output for unchanged inputs, and every
+ * indexed .xmind re-indexes on the next pass (mtime/size alone would skip).
+ * Text files pin 0 forever (see parserRevFor in vault-search).
+ */
+export const MINDMAP_PARSER_REVISION = 1;
+
 export function isMindMapFile(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
   return (MINDMAP_EXTS as readonly string[]).includes(ext);
