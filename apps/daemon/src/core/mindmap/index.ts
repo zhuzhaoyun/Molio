@@ -9,6 +9,7 @@ export { MindMapParseError, MindMapProtectedError } from './types.js';
 export type { MindMapDocument, MindMapNode, MindMapSheet, MindMapErrorCode } from './types.js';
 export { renderMindMapToMarkdown } from './render-md.js';
 export { parseMarkdownOutline } from './parse-outline.js';
+export { buildXmindBuffer } from './write-xmind.js';
 
 /** Mind map extensions — phase 1 supports .xmind; .mm/.opml adapters plug in here later. */
 export const MINDMAP_EXTS = ['.xmind'] as const;
