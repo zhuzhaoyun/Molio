@@ -1075,6 +1075,11 @@ const en: Record<string, string> = {
   'vault.publish': 'Publish to market',
   // ── Vault list: inline ⋯ menu (copy ID / reveal / remove) ──
   'vault.listHeader': 'Vaults',
+  'vault.searchPlaceholder': 'Search vaults',
+  'vault.recent': 'Recent',
+  'vault.searchCount': '{n} found',
+  'vault.searchEmpty': 'No vaults match “{q}”',
+  'vault.searchEmptyHint': 'Try another keyword, or use “Open vault” on the right to add a local folder.',
   'vault.listEmpty': 'No vaults yet',
   'vault.more': 'More actions',
   'vault.copyId': 'Copy vault ID',

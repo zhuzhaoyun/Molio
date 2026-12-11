@@ -1080,6 +1080,11 @@ const zh: Record<string, string> = {
   'vault.publish': '发布到资源库',
   // ── 知识库列表：行内 ⋯ 菜单（复制 ID / 定位文件 / 移除） ──
   'vault.listHeader': '全部知识库',
+  'vault.searchPlaceholder': '搜索知识库',
+  'vault.recent': '最近使用',
+  'vault.searchCount': '找到 {n} 个',
+  'vault.searchEmpty': '没有找到匹配「{q}」的知识库',
+  'vault.searchEmptyHint': '换个关键词，或用右边的「打开知识库」添加本地文件夹',
   'vault.listEmpty': '还没有知识库',
   'vault.more': '更多操作',
   'vault.copyId': '复制知识库 ID',

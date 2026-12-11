@@ -106,6 +106,8 @@
         "apps/daemon/src/core/vault-vec.ts",
         "apps/web/src/components/ConversationHistoryMenu*",
         "apps/web/src/utils/vaultSwitchWindow*",
+        "apps/web/src/utils/vaultList*",
+        "apps/web/src/stores/vaultRecency*",
         "apps/web/src/components/kb/docExport/*",
         "apps/web/src/utils/exportFileName*",
         "apps/web/src/hooks/useKnowledge*",
@@ -132,6 +134,7 @@
       "specs": [
         "create-vault-form",
         "kb-vault-list-menu",
+        "kb-vault-list-search",
         "kb-open-vault-error",
         "knowledge",
         "markdown-render",
@@ -711,6 +714,10 @@
     "kb-vault-list-menu": {
       "priority": "P1",
       "file": "kb-vault-list-menu.spec.ts"
+    },
+    "kb-vault-list-search": {
+      "priority": "P1",
+      "file": "kb-vault-list-search.spec.ts"
     },
     "sandbox": {
       "priority": "P0",
