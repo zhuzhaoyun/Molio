@@ -9,9 +9,10 @@
  * Same feed for both file kinds: `.md` documents and `.xmind` files (whose
  * markdown comes from the phase-1 parser via readFile) — zero divergence.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Transformer } from 'markmap-lib';
 import { Markmap } from 'markmap-view';
+import { sanitizeMindmapTree } from './mindmapSanitize';
 
 export interface MindmapViewProps {
   content: string;
@@ -21,20 +22,24 @@ export interface MindmapViewProps {
 export default function MindmapView({ content, testId = 'kb-mindmap-canvas' }: MindmapViewProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const mmRef = useRef<Markmap | null>(null);
+  // One transformer for the component's lifetime (stateless; hoisted per M3).
+  const transformer = useMemo(() => new Transformer(), []);
 
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
 
-    const transformer = new Transformer();
+    // Sanitize BEFORE anything reaches markmap: markmap-lib runs markdown-it
+    // with html:true and markmap-view injects node content as raw HTML —
+    // hostile documents must not run script in the renderer (review C2).
     const { root } = transformer.transform(content);
+    sanitizeMindmapTree(root);
     if (!mmRef.current) {
       mmRef.current = Markmap.create(svg, { autoFit: true }, root);
     } else {
       mmRef.current.setData(root);
-      mmRef.current.fit();
     }
-  }, [content]);
+  }, [content, transformer]);
 
   useEffect(() => {
     return () => {

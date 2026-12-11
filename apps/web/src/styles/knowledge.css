@@ -4922,6 +4922,16 @@
   overflow: hidden;
 }
 
+/* markmap injects its own CSS with fixed light-theme colors (#333 text);
+   re-map them onto Molio tokens or the view is unreadable in dark theme
+   (~1.2:1 contrast on --bg-subtle). */
+.kb-mindmap-canvas .markmap {
+  --markmap-text-color: var(--text);
+  --markmap-circle-open-bg: var(--bg-elevated);
+  --markmap-code-bg: var(--bg-muted);
+  --markmap-code-color: var(--text);
+}
+
 .kb-mindmap-banner-actions {
   display: inline-flex;
   align-items: center;
