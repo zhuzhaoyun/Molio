@@ -18,8 +18,8 @@ export const residueRe = () => /\[\[[^\]|]+\|([^\]]+)\]\]\1\]\]/g;
 /** 图片扩展名。这些是媒体，不是页面。 */
 export const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|avif|tiff?)$/i;
 
-/** 非页面附件（图片 + 文档 + 压缩包）。deadcheck 用它跳过「不是死链」的目标。 */
-export const ATTACHMENT_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|avif|tiff?|pdf|docx?|xlsx?|pptx?|zip)$/i;
+/** 非页面附件（图片 + 文档 + 压缩包 + 思维导图）。deadcheck 用它跳过「不是死链」的目标。 */
+export const ATTACHMENT_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|avif|tiff?|pdf|docx?|xlsx?|pptx?|zip|xmind)$/i;
 
 /**
  * `![[目标]]` 嵌入。捕获组 1 = 目标路径（去掉 `|尺寸/别名` 之后的部分）。
