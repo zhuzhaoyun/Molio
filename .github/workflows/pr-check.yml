@@ -149,3 +149,19 @@ jobs:
           name: test-results-${{ github.run_id }}
           path: apps/web/test-results/
           retention-days: 7
+
+  # npm 发布脚本（scripts/npm-publish/）的测试：只依赖 Node，不用装依赖。发布工作流在
+  # ubuntu 上跑，这里也只用 ubuntu——端到端用例靠 PATH 上的 shell 脚本冒充 pnpm。
+  npm-publish-tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test npm publish scripts
+        run: node --test "scripts/npm-publish/*.test.mjs"
