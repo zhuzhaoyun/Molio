@@ -153,6 +153,34 @@ describe('vecBuildVault 新鲜度', () => {
     assert.equal(vecRowCount('physics.xmind').n, 0, 'unreadable .xmind must not keep a stale vector row');
   });
 
+  test('parser revision bump re-embeds .xmind with identical mtime/size', async () => {
+    insertVaultRow();
+    const storedXmind = (keyword: string) => Buffer.from(zipSync({
+      'content.json': [strToU8(JSON.stringify([
+        { id: 's1', title: keyword, rootTopic: { id: 'r1', title: keyword } },
+      ])), { level: 0 }],
+    }));
+    const abs = path.join(vaultDir, 'rev.xmind');
+    fs.writeFileSync(abs, storedXmind('旧向量关键词'));
+    const mtime = new Date();
+    fs.utimesSync(abs, mtime, mtime);
+
+    const embedder = stubEmbedder({ 旧向量关键词: [1, 0, 0, 0], 新向量关键词: [0, 1, 0, 0] });
+    await vecBuildVault(db, V, vaultDir, embedder, { yieldEvery: 0 });
+    const callsAfterFirst = embedder.embedCalls;
+    assert.ok(callsAfterFirst > 0);
+
+    // 行记成旧解析器版本 + 换同尺寸内容 + 还原 mtime → 必须重嵌
+    db.prepare('UPDATE vault_files_vec SET parser_rev = 0 WHERE vault_id = ? AND file_path = ?')
+      .run(V, 'rev.xmind');
+    fs.writeFileSync(abs, storedXmind('新向量关键词'));
+    fs.utimesSync(abs, mtime, mtime);
+
+    const second = await vecBuildVault(db, V, vaultDir, embedder, { yieldEvery: 0 });
+    assert.equal(second.indexed, 1, 'revision mismatch must force re-embed despite identical mtime/size');
+    assert.ok(embedder.embedCalls > callsAfterFirst);
+  });
+
   test('换模型（model 列不一致）→ 该文件重算', async () => {
     insertVaultRow();
     write('a.md', '内容无所谓');

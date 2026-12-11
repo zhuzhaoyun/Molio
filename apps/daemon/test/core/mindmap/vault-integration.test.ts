@@ -181,4 +181,42 @@ describe('core/mindmap vault integration', () => {
     assert.equal(hit.results.length, 1);
     assert.equal(hit.results[0]?.filePath, 'big.xmind');
   });
+
+  it('re-indexes .xmind when the parser revision bumps, even with identical mtime/size', async () => {
+    // Stored (level-0) zips with same-length payloads → identical size; mtime
+    // restored manually. The ONLY trigger for re-indexing is parser_rev.
+    const storedXmind = (keyword: string) => Buffer.from(zipSync({
+      'content.json': [strToU8(JSON.stringify([
+        { id: 's1', title: keyword, rootTopic: { id: 'r1', title: keyword } },
+      ])), { level: 0 }],
+    }));
+    const a = storedXmind('旧解析关键词');
+    const b = storedXmind('新解析关键词');
+    assert.equal(a.length, b.length, 'fixtures must be byte-size identical');
+
+    const filePath = path.join(vaultDir, 'rev.xmind');
+    fs.writeFileSync(filePath, a);
+    const mtime = new Date();
+    fs.utimesSync(filePath, mtime, mtime);
+    indexVaultFile(db, vaultId, vaultDir, 'rev.xmind');
+    assert.equal((await searchVaultFiles(db, vaultId, vaultDir, '旧解析关键词')).results.length, 1);
+
+    // Simulate a row written by an OLDER parser revision, then swap content
+    // keeping size + mtime identical — skip logic must still re-read it.
+    db.prepare('UPDATE vault_files_state SET parser_rev = 0 WHERE vault_id = ? AND file_path = ?')
+      .run(vaultId, 'rev.xmind');
+    fs.writeFileSync(filePath, b);
+    fs.utimesSync(filePath, mtime, mtime);
+
+    indexVaultFile(db, vaultId, vaultDir, 'rev.xmind');
+    assert.equal((await searchVaultFiles(db, vaultId, vaultDir, '旧解析关键词')).results.length, 0);
+    const hit = await searchVaultFiles(db, vaultId, vaultDir, '新解析关键词');
+    assert.equal(hit.results.length, 1);
+    assert.equal(hit.results[0]?.filePath, 'rev.xmind');
+
+    // And the row now carries the current revision (subsequent runs skip)
+    const row = db.prepare('SELECT parser_rev FROM vault_files_state WHERE vault_id = ? AND file_path = ?')
+      .get(vaultId, 'rev.xmind') as { parser_rev: number };
+    assert.ok(row.parser_rev >= 1);
+  });
 });

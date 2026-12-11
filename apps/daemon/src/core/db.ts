@@ -397,6 +397,12 @@ function migrate(db: SqliteDb): void {
     );
   `);
 
+  // 思维导图解析器版本（core/mindmap 的 MINDMAP_PARSER_REVISION）：同 mtime/size
+  // 但解析器变了的 .xmind 也要重索引。旧行 DEFAULT 0 ≠ 当前版本 → 升级后首个
+  // 索引周期自动重读全部 .xmind；文本文件恒为 0，不触发无谓重索引。
+  addColumnIfMissing(db, 'vault_files_state', 'parser_rev', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'vault_files_vec', 'parser_rev', 'INTEGER NOT NULL DEFAULT 0');
+
   // 答题记录：一期只写不读（错题本/统计留到二期）。按 vault + 内容指纹索引，
   // 即使题目还没存成题库文件也能把同一份题关联起来。
   db.exec(`
