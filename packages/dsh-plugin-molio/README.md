@@ -43,6 +43,8 @@ dsh plugin add dsh-plugin-molio
 dsh plugin --profile web add dsh-plugin-molio
 ```
 
+> 升级到刚发布的新版本时，请在命令里带上版本号，例如 `dsh plugin add dsh-plugin-molio@<版本号>`（版本号见本页顶部的 npm 版本徽章或更新公告）。pnpm 12 默认不采用发布未满 24 小时的版本：新版本发布后的 24 小时内，不带版本号的命令不会报错，但装到的是上一版。
+
 ### 方式二：DSH 桌面版安装
 
 打开官方 DSH 桌面版的 **插件管理**，添加 `dsh-plugin-molio`（或从 [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases) 下载对应版本的 `dsh-plugin-molio-*.tgz` 离线包导入），重启对应 profile 即可生效。
