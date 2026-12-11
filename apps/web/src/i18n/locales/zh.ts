@@ -798,6 +798,7 @@ const zh: Record<string, string> = {
   'kb.mindmapView': '导图',
   'kb.exportXmind': '导出为 .xmind',
   'kb.exportXmindDone': '已导出 {{name}}',
+  'kb.exportXmindUnsaved': '有未保存的修改，请先保存再导出',
   'kb.mindmapOutline': '大纲',
   'kb.askButton': '问答',
   'kb.newTab': '新标签页',

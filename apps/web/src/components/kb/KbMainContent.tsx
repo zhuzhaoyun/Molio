@@ -18,7 +18,7 @@ import { TooLargeCard } from './TooLargeCard';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { KbCodeMirrorViewerHandle } from './KbCodeMirrorViewer';
 import { KbFrontmatterCard } from './KbFrontmatterCard';
-import { exportDocument, ExportError } from './docExport';
+import { exportDocument, ExportError, triggerDownload } from './docExport';
 import {
   countDocWords,
   formatHeaderDate,
@@ -279,6 +279,19 @@ export function KbMainContent({
   useEffect(() => {
     setMindmapMode(false);
   }, [selectedFile]);
+  // 进入导图态前记下阅读位置，回到大纲、MdRenderer 重新上屏后落回（review I3：
+  // canvas 换掉 MdRenderer 会把 scrollTop 钳到 0；useScrollMemory 的 pending 已被
+  // 真实滚动消费、key 不变不会重挂，组件层自愈，不动共享 hook 的落位契约）。
+  const mindmapScrollRef = useRef(0);
+  const toggleMindmap = useCallback(() => {
+    if (!mindmapMode) {
+      mindmapScrollRef.current = contentRef.current?.scrollTop ?? 0;
+      // 作废上屏标记：否则切回大纲的第一帧（容器还空着）stale 相等就会放行落位，
+      // scrollTop 被钳回 0 —— useScrollMemory 约束 5 的同款陷阱。
+      setMdRenderedSource(null);
+    }
+    setMindmapMode((on) => !on);
+  }, [mindmapMode]);
   const activeVault = useActiveVault();
 
   // Routing flags — computed from extension + size + tooLarge.
@@ -361,7 +374,8 @@ export function KbMainContent({
   // 源码视图同理，判据换成「CM 量过的那份内容 === 当前内容」（CM 侧不变量见 onMeasured）。
   const scrollMemoryReady = isCmMemoryPath
     ? cmScrollHost != null && cmScrollHost.source === rawContent
-    : fileContent != null &&
+    : !mindmapMode && // 导图态挂起记录：canvas 换掉 MdRenderer 会钳位 scrollTop，照记会把记忆污染成顶部（review I3）
+      fileContent != null &&
       fileContent.path === selectedFile &&
       mdRenderedSource != null &&
       mdRenderedSource === renderedContent;
@@ -372,6 +386,22 @@ export function KbMainContent({
     ready: scrollMemoryReady,
     intentRef: scrollIntentRef,
   });
+
+  // 导图 → 大纲：内容重新上屏（就绪判据与 scrollMemoryReady 同源；toggleMindmap
+  // 已作废旧上屏标记，此条件只在 MdRenderer 真的画完那一帧为真）后落回进入导图
+  // 前的位置。rAF 等一帧让容器高度落地，避免空容器钳位。
+  useEffect(() => {
+    if (mindmapMode) return;
+    const saved = mindmapScrollRef.current;
+    if (!saved) return;
+    if (!(fileContent?.path === selectedFile && mdRenderedSource === renderedContent)) return;
+    const raf = requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (el) el.scrollTop = saved;
+      mindmapScrollRef.current = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [mindmapMode, fileContent, selectedFile, mdRenderedSource, renderedContent]);
 
   // Parse YAML frontmatter from the raw source for the property card.
   // Only meaningful for small .md files (doocs path).
@@ -528,12 +558,9 @@ export function KbMainContent({
       const filename = match
         ? decodeURIComponent(match[1] as string)
         : `${fileName.replace(/\.[^.]+$/, '')}.xmind`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      // 与 docExport/graph 出图同款触发器：延迟 revoke（同步 revoke 在部分
+      // 浏览器会落地 0 字节文件）。
+      triggerDownload(blob, filename);
       setExportNotice(t('kb.exportXmindDone', { name: filename }));
     } catch (error) {
       console.warn('xmind export failed:', error);
@@ -892,7 +919,7 @@ export function KbMainContent({
                 <button
                   type="button"
                   className={`kb-btn${mindmapMode ? ' is-active' : ''}`}
-                  onClick={() => setMindmapMode((on) => !on)}
+                  onClick={toggleMindmap}
                   title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
                   aria-pressed={mindmapMode}
                   data-testid="kb-btn-mindmap-toggle"
@@ -963,7 +990,8 @@ export function KbMainContent({
                           className="kb-export-item"
                           data-testid="kb-export-xmind"
                           onClick={handleExportXmind}
-                          disabled={exporting}
+                          disabled={exporting || hasUnsavedChanges}
+                          title={hasUnsavedChanges ? t('kb.exportXmindUnsaved') : undefined}
                         >
                           {t('kb.exportXmind')}
                         </button>
@@ -1536,7 +1564,7 @@ export function KbMainContent({
               <button
                 type="button"
                 className={`kb-btn kb-btn-ghost${mindmapMode ? ' is-active' : ''}`}
-                onClick={() => setMindmapMode((on) => !on)}
+                onClick={toggleMindmap}
                 title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
                 aria-pressed={mindmapMode}
                 data-testid="kb-btn-mindmap-toggle"

@@ -795,6 +795,7 @@ const en: Record<string, string> = {
   'kb.mindmapView': 'Mind map',
   'kb.exportXmind': 'Export as .xmind',
   'kb.exportXmindDone': 'Exported {{name}}',
+  'kb.exportXmindUnsaved': 'Unsaved changes — save before exporting',
   'kb.mindmapOutline': 'Outline',
   'kb.askButton': 'Ask',
   'kb.newTab': 'New tab',
