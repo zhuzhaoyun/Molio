@@ -792,6 +792,8 @@ const en: Record<string, string> = {
   'kb.mindmapBanner': 'XMind mind map (read-only outline) · Edit in XMind; Molio re-indexes on save',
   'kb.mindmapOpen': 'Open in XMind',
   'kb.mindmapTooLarge': 'File too large ({{size}}) to preview the outline; it still opens fine in XMind',
+  'kb.mindmapView': 'Mind map',
+  'kb.mindmapOutline': 'Outline',
   'kb.askButton': 'Ask',
   'kb.newTab': 'New tab',
   'kb.pinTab': 'Pin tab',

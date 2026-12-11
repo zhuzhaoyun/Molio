@@ -4903,3 +4903,28 @@
 .kb-mindmap-banner-text {
   line-height: 1.5;
 }
+
+/* ── Mind map view (phase 3 output) ──
+   Full-bleed canvas: drop the reading padding and let the markmap svg fill
+   the remaining space below the toolbar / banner. */
+.kb-mindmap-area {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 24px 32px;
+}
+
+.kb-mindmap-canvas {
+  flex: 1;
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.16));
+  background-color: var(--bg-subtle, rgba(128, 128, 128, 0.04));
+  overflow: hidden;
+}
+
+.kb-mindmap-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}

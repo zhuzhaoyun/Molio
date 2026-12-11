@@ -53,6 +53,9 @@ const KbCodeMirrorViewer = lazy(() =>
 import type { PdfViewerHandle } from './PdfViewer';
 
 const PdfViewer = lazy(() => import('./PdfViewer').then((m) => ({ default: m.PdfViewer })));
+// Mind map view (phase 3 output): lazy so markmap-view's full d3 dependency
+// never lands in the main bundle — the chunk loads on first toggle.
+const MindmapView = lazy(() => import('./MindmapView'));
 
 /** .md files at or below this size still render via doocs/md. Above → source mode. */
 const MD_RENDER_THRESHOLD = 1 * 1024 * 1024;
@@ -270,6 +273,12 @@ export function KbMainContent({
   const [exportPreset, setExportPreset] = useState<ExportPreset>(readStoredPreset);
   const [exportHeaderOn, setExportHeaderOn] = useState(readStoredHeaderOn);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  // Mind map view toggle (read-only markmap, phase 3): per-file, resets when
+  // the selected file changes — opening a doc always starts in outline view.
+  const [mindmapMode, setMindmapMode] = useState(false);
+  useEffect(() => {
+    setMindmapMode(false);
+  }, [selectedFile]);
   const activeVault = useActiveVault();
 
   // Routing flags — computed from extension + size + tooLarge.
@@ -843,6 +852,29 @@ export function KbMainContent({
                 </>
               )}
 
+              {/* 思维导图视图切换（阶段 3 输出）——只读 markmap，阅读路径专属
+                  （排版/编辑/源码模式不参与）。 */}
+              {isReadingPath && (
+                <button
+                  type="button"
+                  className={`kb-btn${mindmapMode ? ' is-active' : ''}`}
+                  onClick={() => setMindmapMode((on) => !on)}
+                  title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+                  aria-pressed={mindmapMode}
+                  data-testid="kb-btn-mindmap-toggle"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
+                    <circle cx="5" cy="6" r="2" />
+                    <circle cx="5" cy="18" r="2" />
+                    <circle cx="19" cy="12" r="2" />
+                    <path d="M7 6h4a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2h2" />
+                    <path d="M7 18h4" />
+                    <path d="M13 12h4" />
+                  </svg>
+                  {!mindmapMode && <span>{t('kb.mindmapView')}</span>}
+                </button>
+              )}
+
               {/* 导出图片 —— 阅读与排版模式都可用；排版模式导出的就是右侧预览。
                   一个按钮开气泡（对齐图谱出图）：版式二选一是分段控件并排可比，
                   头卡开关一行，底部是导出动作。 */}
@@ -1355,14 +1387,20 @@ export function KbMainContent({
               onCollapse={handleFmCollapse}
             />
           )}
-          <div className="kb-content-area" ref={contentRef} onContextMenu={handleContextMenu}>
+          <div className={`kb-content-area${mindmapMode ? ' kb-mindmap-area' : ''}`} ref={contentRef} onContextMenu={handleContextMenu}>
             {fileContent ? (
-              // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
-              <MdRenderer
-                content={renderedContent}
-                themeConfig={themeConfig}
-                onRendered={setMdRenderedSource}
-              />
+              mindmapMode ? (
+                <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                  <MindmapView content={renderedContent} />
+                </Suspense>
+              ) : (
+                // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
+                <MdRenderer
+                  content={renderedContent}
+                  themeConfig={themeConfig}
+                  onRendered={setMdRenderedSource}
+                />
+              )
             ) : (
               <div className="kb-empty-state"><p>Loading...</p></div>
             )}
@@ -1444,27 +1482,43 @@ export function KbMainContent({
           </ViewerErrorBoundary>
         </div>
       ) : category === 'mindmap' ? (
-        <div className="kb-content-area" ref={contentRef}>
+        <div className={`kb-content-area${mindmapMode ? ' kb-mindmap-area' : ''}`} ref={contentRef}>
           <div className="kb-mindmap-banner" data-testid="kb-mindmap-banner">
             <span className="kb-mindmap-banner-text">
               {t('kb.mindmapBanner')}
             </span>
-            {isElectron && (
+            <span className="kb-mindmap-banner-actions">
               <button
                 type="button"
-                className="kb-btn kb-btn-ghost"
-                onClick={handleOpenExternal}
-                data-testid="kb-mindmap-open-external"
+                className={`kb-btn kb-btn-ghost${mindmapMode ? ' is-active' : ''}`}
+                onClick={() => setMindmapMode((on) => !on)}
+                title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+                aria-pressed={mindmapMode}
+                data-testid="kb-btn-mindmap-toggle"
               >
-                {t('kb.mindmapOpen')}
+                {mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
               </button>
-            )}
+              {isElectron && (
+                <button
+                  type="button"
+                  className="kb-btn kb-btn-ghost"
+                  onClick={handleOpenExternal}
+                  data-testid="kb-mindmap-open-external"
+                >
+                  {t('kb.mindmapOpen')}
+                </button>
+              )}
+            </span>
           </div>
           {fileContent ? (
             fileContent.tooLarge ? (
               <div className="kb-empty-state">
                 <p>{t('kb.mindmapTooLarge', { size: formatFileSize(fileContent.size) })}</p>
               </div>
+            ) : mindmapMode ? (
+              <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                <MindmapView content={fileContent.content} />
+              </Suspense>
             ) : (
               <MdRenderer
                 content={fileContent.content}

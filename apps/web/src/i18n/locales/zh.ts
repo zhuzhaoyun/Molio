@@ -795,6 +795,8 @@ const zh: Record<string, string> = {
   'kb.mindmapBanner': 'XMind 思维导图（只读大纲视图）· 编辑请用 XMind 打开，保存后自动同步索引',
   'kb.mindmapOpen': '在 XMind 中打开',
   'kb.mindmapTooLarge': '文件过大（{{size}}），无法预览大纲；XMind 中仍可正常打开编辑',
+  'kb.mindmapView': '导图',
+  'kb.mindmapOutline': '大纲',
   'kb.askButton': '问答',
   'kb.newTab': '新标签页',
   'kb.pinTab': '固定标签页',

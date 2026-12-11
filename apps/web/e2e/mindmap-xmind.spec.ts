@@ -43,6 +43,10 @@ test.beforeAll(async () => {
     ])),
   });
   fs.writeFileSync(path.join(dir, '近代史.xmind'), xmind);
+  fs.writeFileSync(
+    path.join(dir, '复习大纲.md'),
+    '# 中国近代史\n\n## 洋务运动\n\n### 安庆内军械所\n\n## 戊戌变法\n',
+  );
 });
 
 test.afterAll(async () => {
@@ -105,4 +109,37 @@ test('oversized .xmind shows a too-large hint instead of a blank outline', async
   } finally {
     await cleanupTempVault(bigVault);
   }
+});
+
+test('.md toggles between outline and read-only mind map view', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/复习大纲.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('复习大纲.md', { timeout: 20_000 });
+
+  // Outline first: MdRenderer text visible, no canvas
+  await expect(page.locator('.kb-content-area')).toContainText('安庆内军械所');
+
+  // Toggle to mind map view: canvas mounts an svg (markmap)
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  const canvas = page.getByTestId('kb-mindmap-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  await expect(canvas.locator('svg')).toBeVisible();
+  await expect(canvas).toContainText('安庆内军械所');
+
+  // Toggle back: outline returns, canvas gone
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  await expect(page.getByTestId('kb-mindmap-canvas')).toHaveCount(0);
+  await expect(page.locator('.kb-content-area')).toContainText('安庆内军械所');
+});
+
+test('.xmind toggles to the same mind map canvas from its banner', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/近代史.xmind')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('近代史.xmind', { timeout: 20_000 });
+
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  const canvas = page.getByTestId('kb-mindmap-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  await expect(canvas.locator('svg')).toBeVisible();
+  await expect(canvas).toContainText('安庆内军械所');
 });
