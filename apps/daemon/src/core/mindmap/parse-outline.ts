@@ -22,7 +22,9 @@ interface ListFrame {
  * single root titled `opts.fallbackTitle` (the caller passes the file name).
  */
 export function parseMarkdownOutline(md: string, opts: { fallbackTitle: string }): MindMapDocument {
-  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  // Strip a leading BOM so "﻿# 标题" still parses as a heading (decoders
+  // usually remove it; this guards direct callers).
+  const lines = md.replace(/^﻿/, '').replace(/\r\n/g, '\n').split('\n');
 
   const roots: MindMapNode[] = [];
   const headingStack: HeadingFrame[] = [];

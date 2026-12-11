@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
+import { parseMindMapBuffer } from '../../src/core/mindmap/index.js';
 import { Hono } from 'hono';
 import { knowledgeRoutes } from '../../src/routes/knowledge.js';
 import { openDatabase, closeDatabase, createVault } from '../../src/core/db.js';
@@ -528,6 +529,36 @@ describe('Knowledge routes — file operations', () => {
       assert.equal(res.status, 403);
       rmSync(join(vaultDir, 'linked.md'), { force: true });
       rmSync(outside, { force: true });
+    });
+
+    it('exports a GB18030-encoded source with intact Chinese headings', async () => {
+      // '# 中文标题\n\n## 小节\n' hand-encoded to GB18030/GB2312 (Node cannot
+      // encode gbk natively): 中=D6D0 文=CEC4 标=B1EA 题=CCE2 小=D0A1 节=BDDA
+      const gb = Buffer.from([
+        0x23, 0x20, 0xd6, 0xd0, 0xce, 0xc4, 0xb1, 0xea, 0xcc, 0xe2, 0x0a, 0x0a,
+        0x23, 0x23, 0x20, 0xd0, 0xa1, 0xbd, 0xda, 0x0a,
+      ]);
+      writeFileSync(join(vaultDir, 'gb旧编码.md'), gb);
+
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('gb旧编码.md')}`,
+      );
+      assert.equal(res.status, 200);
+      const doc = parseMindMapBuffer('.xmind', new Uint8Array(await res.arrayBuffer()));
+      assert.equal(doc.sheets[0]?.root.title, '中文标题');
+      assert.equal(doc.sheets[0]?.root.children[0]?.title, '小节');
+    });
+
+    it('exports a UTF-8 BOM source keeping its H1 root', async () => {
+      writeFileSync(join(vaultDir, 'bom.md'), '﻿# 文档标题\n\n## 第一节\n');
+
+      const res = await app.request(
+        `/api/knowledge/vaults/${vaultId}/export-xmind?path=${encodeURIComponent('bom.md')}`,
+      );
+      assert.equal(res.status, 200);
+      const doc = parseMindMapBuffer('.xmind', new Uint8Array(await res.arrayBuffer()));
+      assert.equal(doc.sheets[0]?.root.title, '文档标题');
+      assert.equal(doc.sheets[0]?.root.children[0]?.title, '第一节');
     });
   });
 });

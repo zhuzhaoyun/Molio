@@ -56,6 +56,7 @@ import {
   type ImportResult,
 } from '../core/knowledge.js';
 import { searchVaultFiles, indexVaultFile, removeVaultFile, removeVaultDir, ensureVaultIndexed, hasInflightBuild, type VecSide } from '../core/vault-search.js';
+import { detectEncoding, decodeAll, ENCODING_SAMPLE_BYTES } from '../core/encoding.js';
 import { parseMarkdownOutline, buildXmindBuffer } from '../core/mindmap/index.js';
 import { buildTreeInWorker } from '../core/vault-worker.js';
 import { TreeCache } from '../core/tree-cache.js';
@@ -665,7 +666,11 @@ export function knowledgeRoutes(
         return c.json({ error: { code: 'EXPORT_TOO_LARGE', message: 'Source file exceeds the 10MB export limit' } }, 413);
       }
 
-      const md = readFileSync(real, 'utf8');
+      // Same decode path as readFile: detect from a 64KB sample (GBK family,
+      // BOM, …) so what the reading view shows is what gets exported.
+      const raw = readFileSync(real);
+      const sample = raw.subarray(0, Math.min(raw.length, ENCODING_SAMPLE_BYTES));
+      const md = decodeAll(raw, detectEncoding(sample));
       const fallbackTitle = path.basename(relPath, path.extname(relPath));
       const buffer = buildXmindBuffer(parseMarkdownOutline(md, { fallbackTitle }));
 
