@@ -353,4 +353,18 @@ CI 中通过 `grep -qiE '(test|beta|alpha|rc|dirty)'` 判断是否为预发布�
 **@molio/cli 独立发布**：tag `cli-v*`（如 `cli-v0.1.0`）触发 `cli-publish.yml` 发布 npm 包，与桌面端 `v*` tag 互不干扰。详见 `apps/cli/CLAUDE.md` 的「npm 发布」节。
 
 **dsh-plugin-molio 独立发布**：tag `dsh-plugin-v*`（如 `dsh-plugin-v0.1.0`）触发 `dsh-plugin-publish.yml` 发布 npm 包（非 scoped 包名 `dsh-plugin-molio`，供 `dsh plugin add` 安装）。插件是 DeepSeek Harness (dsh) 生态的独立知识库插件，改动后发版前建议用本机 dsh 真机回归一次（装 tgz 进测试 profile 实调工具）。
+
+**dsh 插件发版后三项核对（必做）**：publish 工作流「全绿」不代表用户能装上新版。
+
+1. **npmjs 是否落库**：publish 步骤打印 `✅ Published` 后包仍可能不在 registry（v0.2.5、v0.2.6 连续两版遇到，重跑即成功），而 Verify 步骤会慢性误报。终态只看 `curl -s -o /dev/null -w '%{http_code}' https://registry.npmjs.org/dsh-plugin-molio/<版本>`，非 200 就 `gh run rerun <run-id> --failed`。
+2. **npmmirror 是否同步**：国内用户默认走 npmmirror，它靠变更流自动同步，个别发布会被漏掉（v0.2.6 落库后 1.5 小时仍停在 0.2.5，同期其他包秒级同步）。把上面的域名换成 `registry.npmmirror.com` 再查一次，非 200 就手动触发：
+
+   ```bash
+   curl -X PUT 'https://registry.npmmirror.com/dsh-plugin-molio/sync?sync_upstream=true&nodeps=true'
+   # → 201 {"ok":true,"logId":"…"}，约 1 分钟后复查
+   ```
+
+   包名在 `/sync` 之前、方法必须是 PUT——写反或用 GET 都是 404，容易误判成「没有这个接口」。镜像迟迟不同步时，可让用户临时加 `--registry https://mirrors.cloud.tencent.com/npm/`。
+3. **公告里的升级命令带版本号**：写 `dsh plugin add dsh-plugin-molio@<版本>`。pnpm 12 默认启用 24 小时「最短发布时长」策略，发布后 24 小时内不带版本号的命令会**静默**装到旧版——老用户不升级、新用户装到上一版，都不报错。
+
 DSH 独立插件位于 `packages/dsh-plugin-molio`，构建、安装和测试见 [插件说明](packages/dsh-plugin-molio/README.md)。原生桌面端位于 `apps/desktop`。
