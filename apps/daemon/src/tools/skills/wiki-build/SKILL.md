@@ -1,7 +1,7 @@
 ---
 name: wiki-build
 description: "构建/重建本地知识库的 Wiki。扫描 vault 中所有源文件，从中构建一个结构化的 wiki（源文件摘要、实体、概念、对比、概述页），创建分层 INDEX（根索引 + 各目录索引）/log/hot，密集交叉链接。支持超长源文件（百万字级小说等）：prep.mjs 确定性预处理 + 分层 digest 构建 + 断点续传。开工前先侦察源文件：扫描版走 OCR、电子版直接抽文字，电子版文字层被坏字体污染则先用 fontmap.py 清洗。支持含图源文件（扫描版教材、PPT、带插图的 PDF/论文）：docling 抽图 → media.mjs 归置与规范化 → 页面内 ![[ ]] 嵌入 → 图版对账。也能把旧单索引库的索引重构为分层布局。Triggers on: 构建 wiki, 重建 wiki, build wiki, 扫描源文件构建, 初始构建, 重新构建知识库, start wiki build, 重构索引, 索引分层, 索引迁移, restructure index, 图片入库, 图版, 插图, 带图的源文件, 扫描版教材, 教材入库, figure, image ingest."
-version: 2.5.0
+version: 2.6.0
 ---
 
 # wiki-build: 构建 Wiki
@@ -23,6 +23,11 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    读取 `<skill_dir>/references/pdf-and-media.md`（先跑跨平台 `probe-pdf.py` 区分扫描版、正常文字层、方正坏字体文字层，再走 `docling` + `media.mjs`）
 3. **存在超长源文件（单文件 >1.5MB / 约 50 万中文字 / 单次读不完）**（必读）：
    读取 `<skill_dir>/references/large-source.md`（走 `build-lock` → `prep` → L1 `digests` → 分块 `curate` → `verify-drafts` → `place` 确定性管线，严禁单轮通读）
+4. **源文件是 XMind 思维导图（`.xmind`）**：严禁直接 `Read` 二进制原文件。先用同级 `wiki-ingest` 技能同款脚本提取结构化 Markdown 大纲再阅读/编译：
+   ```bash
+   node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件绝对路径>"
+   ```
+   输出到 stdout；加密/损坏文件会以非 0 退出码在 stderr 报错。原 `.xmind` 只读，frontmatter `sources:` 记录原文件相对路径。
 
 ---
 

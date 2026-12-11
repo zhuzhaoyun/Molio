@@ -21,6 +21,14 @@ import {
   resolveVirtualToReal,
   type ExternalRootRef,
 } from './external-roots.js';
+import {
+  MINDMAP_EXTS,
+  isMindMapFile,
+  extractMindMapMarkdown,
+  MindMapParseError,
+  MindMapProtectedError,
+} from './mindmap/index.js';
+export { MINDMAP_EXTS, MindMapProtectedError };
 
 // The "hit MAX_TOTAL … truncating" warning fires at most once per scan, but the
 // UI rescans the vault on every `tree-changed` event and on mount/vault-switch —
@@ -335,6 +343,7 @@ export function readFile(
   const stat = fs.statSync(real);
   const mimeType = getMimeType(path.basename(real));
   const isText = isTextFile(real);
+  const isMindMap = isMindMapFile(real);
 
   // Three-tier cap. Encoding is detected from a 64KB sample for text files so
   // even tooLarge text files report their encoding on the card.
@@ -346,11 +355,35 @@ export function readFile(
     throw new FileTooLargeError(stat.size);
   }
   if (strategy === 'tooLarge') {
-    return { path: reqPath, content: '', size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding, tooLarge: true };
+    return {
+      path: reqPath, content: '', size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding,
+      tooLarge: true, ...(isMindMap ? { kind: 'mindmap' as const } : {}),
+    };
   }
 
-  const content = isText ? decodeAll(fs.readFileSync(real), encoding ?? 'utf-8') : '';
-  return { path: reqPath, content, size: stat.size, modifiedAt: stat.mtimeMs, mimeType, encoding };
+  let content = '';
+  let parseError: string | undefined;
+  if (isText) {
+    content = decodeAll(fs.readFileSync(real), encoding ?? 'utf-8');
+  } else if (isMindMap) {
+    try {
+      content = extractMindMapMarkdown(real);
+    } catch (err) {
+      parseError = err instanceof MindMapParseError ? err.code : 'XMIND_INVALID';
+      const reason = XMIND_PARSE_REASON[parseError] ?? '文件格式不受支持或已损坏';
+      content = `> [!warning]\n> 无法解析该 XMind 文件（${reason}）。请点击顶部按钮在 XMind 中打开查看。\n`;
+    }
+  }
+  return {
+    path: reqPath,
+    content,
+    size: stat.size,
+    modifiedAt: stat.mtimeMs,
+    mimeType,
+    encoding,
+    ...(isMindMap ? { kind: 'mindmap' as const } : {}),
+    ...(parseError ? { parseError } : {}),
+  };
 }
 
 /** Read up to `n` bytes from the start of a file (for encoding detection). */
@@ -733,6 +766,13 @@ export function writeFile(vaultPath: string, relPath: string, content: string): 
   assertWithinVault(vaultPath, resolved);
   assertWriteWithinVault(resolved, vaultPath);
 
+  // Mind-map source files are user assets owned by XMind: the read/index side
+  // parses them, but a text write (append/save/create, incl. case variants on
+  // case-insensitive filesystems) must never replace the binary.
+  if (isMindMapFile(resolved)) {
+    throw new MindMapProtectedError(relPath);
+  }
+
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, content, 'utf-8');
 }
@@ -855,7 +895,7 @@ export const BINARY_EXTS = ['.pdf', '.docx', '.doc', '.pptx', '.ppt', '.xlsx', '
 export const PROTECTED_DIRS = ['wiki', 'docling_output'];
 
 /** Union of all supported extensions — what scanTree displays == what imports accept. */
-export const ALLOWED_EXTS = [...TEXT_EXTS, ...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS, ...BINARY_EXTS];
+export const ALLOWED_EXTS = [...TEXT_EXTS, ...IMAGE_EXTS, ...VIDEO_EXTS, ...AUDIO_EXTS, ...BINARY_EXTS, ...MINDMAP_EXTS];
 
 /** Check whether a relative path lies inside a protected directory or is one. */
 export function isInsideProtected(relPath: string): boolean {
@@ -866,6 +906,13 @@ export function isInsideProtected(relPath: string): boolean {
 
 /** Molio 工作区目录——点目录里唯一参与发布的例外（内含 assets 等被正文引用的资源）。 */
 export const MOLIO_WORKSPACE_DIR = '.molio';
+
+/** Parse failure code → human-readable reason for the read-API warning card. */
+const XMIND_PARSE_REASON: Record<string, string> = {
+  XMIND_ENCRYPTED: '该文件已加密',
+  XMIND_TOO_LARGE: '文件解压后超出大小上限',
+  XMIND_INVALID: '文件格式不受支持或已损坏',
+};
 
 /**
  * Vault 一级「可发布目录」：非隐藏目录 + `.molio`，按名排序。
@@ -1146,6 +1193,7 @@ const MIME_TYPES: Record<string, string> = {
   '.toml': 'text/plain',
   '.ini': 'text/plain',
   '.sql': 'application/sql',
+  '.xmind': 'application/vnd.xmind.workbook',
   '.log': 'text/plain',
   // Images
   '.png': 'image/png',

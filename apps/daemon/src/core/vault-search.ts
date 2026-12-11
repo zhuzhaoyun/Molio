@@ -17,15 +17,42 @@ import type { SearchResult } from '@molio/contracts';
 // 见 VecSide），只有形状引用，避免 vault-search ↔ vault-vec 循环。
 import type { VecSearchResult } from './vault-vec.js';
 import { getActiveVaultId, getVault, listExternalRoots, type SqliteDb } from './db.js';
-import { resolveEntry, TEXT_EXTS, assertWithinVault } from './knowledge.js';
+import { resolveEntry, TEXT_EXTS, MINDMAP_EXTS, assertWithinVault } from './knowledge.js';
+import { isMindMapFile, extractMindMapMarkdown } from './mindmap/index.js';
 import { isWithinRoot, safeRealpath } from './external-roots.js';
 import { isPrunedDirName, MAX_DIR_ENTRIES, MAX_TOTAL } from './vault-prune.js';
 import { VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './vault-watcher.js';
 
 export const MAX_INDEX_FILE_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Mind-map containers get a much larger source cap: the text that actually
+ * reaches the index is bounded by the parser (4MB decompressed), and real
+ * maps routinely carry embedded images/thumbnails that inflate the ZIP far
+ * past the 2MB text cap. Container size here only gates whether we try to
+ * parse — actual content cost is bounded inside the parser.
+ */
+export const MAX_MINDMAP_SOURCE_BYTES = 64 * 1024 * 1024;
+
+export function sizeCapFor(relPath: string): number {
+  return isMindMapFile(relPath) ? MAX_MINDMAP_SOURCE_BYTES : MAX_INDEX_FILE_BYTES;
+}
+
 function isIndexableExt(relPath: string): boolean {
-  return TEXT_EXTS.includes(path.extname(relPath).toLowerCase());
+  const ext = path.extname(relPath).toLowerCase();
+  return TEXT_EXTS.includes(ext) || (MINDMAP_EXTS as readonly string[]).includes(ext);
+}
+
+/** Read indexable UTF-8 text for FTS and vector indexing; returns undefined on read/parse error. */
+export function readIndexableContent(absPath: string): string | undefined {
+  try {
+    if (isMindMapFile(absPath)) {
+      return extractMindMapMarkdown(absPath);
+    }
+    return fs.readFileSync(absPath, 'utf-8');
+  } catch {
+    return undefined;
+  }
 }
 
 export { isIndexableExt };
@@ -61,7 +88,7 @@ export function indexVaultFile(db: SqliteDb, vaultId: string, vaultPath: string,
       removeVaultFile(db, vaultId, norm);
       return;
     }
-    if (!stat.isFile() || !isIndexableExt(norm) || stat.size > MAX_INDEX_FILE_BYTES) {
+    if (!stat.isFile() || !isIndexableExt(norm) || stat.size > sizeCapFor(norm)) {
       removeVaultFile(db, vaultId, norm);
       return;
     }
@@ -71,10 +98,8 @@ export function indexVaultFile(db: SqliteDb, vaultId: string, vaultPath: string,
     ).get(vaultId, norm) as { rid: number; mtime: number; size: number } | undefined;
     if (shadow && shadow.mtime === mtime && shadow.size === stat.size) return; // 未变，跳过重读
 
-    let content: string;
-    try {
-      content = fs.readFileSync(resolved, 'utf-8');
-    } catch {
+    const content = readIndexableContent(resolved);
+    if (content === undefined) {
       removeVaultFile(db, vaultId, norm);
       return;
     }
@@ -279,7 +304,7 @@ export async function reindexVault(
           if (prev) removeByKnown(norm, prev.rid);
           continue;
         }
-        if (!stat.isFile() || stat.size > MAX_INDEX_FILE_BYTES) {
+        if (!stat.isFile() || stat.size > sizeCapFor(norm)) {
           if (prev) removeByKnown(norm, prev.rid);
           processed++;
           await maybeYield(yieldEvery > 0 && processed % (yieldEvery * 4) === 0);
@@ -296,10 +321,8 @@ export async function reindexVault(
 
         const resolved = path.resolve(path.join(vaultPath, norm));
         assertWithinVault(vaultPath, resolved);
-        let content: string;
-        try {
-          content = fs.readFileSync(resolved, 'utf-8');
-        } catch {
+        const content = readIndexableContent(resolved);
+        if (content === undefined) {
           if (prev) removeByKnown(norm, prev.rid);
           continue;
         }

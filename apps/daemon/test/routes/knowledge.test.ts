@@ -121,6 +121,23 @@ describe('Knowledge routes — file operations', () => {
       assert.ok(existsSync(join(vaultDir, 'notes', 'idea.md')));
     });
 
+    it('refuses to write a .xmind with 400 MINDMAP_READONLY and leaves bytes untouched', async () => {
+      // A real xmind container (any bytes — the route never parses for writes)
+      const target = join(vaultDir, 'protected.xmind');
+      writeFileSync(target, Buffer.from('PK-original-binary-bytes'));
+
+      const res = await app.request(`/api/knowledge/vaults/${vaultId}/files/protected.xmind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: '# 被覆盖的文本' }),
+      });
+      assert.equal(res.status, 400);
+      const body = await json(res);
+      const err = body['error'] as { code?: string };
+      assert.equal(err?.code, 'MINDMAP_READONLY');
+      assert.equal(readFileSync(target, 'utf-8'), 'PK-original-binary-bytes');
+    });
+
     it('should create parent directories when writing to a deep path', async () => {
       const res = await app.request(`/api/knowledge/vaults/${vaultId}/files/deep/nested/dir/file.md`, {
         method: 'POST',

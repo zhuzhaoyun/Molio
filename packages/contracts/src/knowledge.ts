@@ -74,6 +74,10 @@ export interface FileContent {
   encoding?: string;
   /** True when size > MAX_VIEW_SIZE — content is empty; UI shows a "too large" card. */
   tooLarge?: boolean;
+  /** Present when the file is a mind-map source (.xmind): content is a parsed read-only outline. */
+  kind?: 'mindmap';
+  /** Mind-map parse failure code (XMIND_ENCRYPTED / XMIND_INVALID / XMIND_TOO_LARGE); content then holds a human-readable warning. */
+  parseError?: string;
 }
 
 export interface KbHistoryEntry {

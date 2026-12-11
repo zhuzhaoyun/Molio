@@ -106,6 +106,24 @@ describe('wiki-build link reconciliation (deadcheck + linkpass)', () => {
       assert.equal(r.status, 0, r.stdout);
       fs.rmSync(wikiFile('concepts'), { recursive: true, force: true });
     });
+
+    it('treats .xmind source references as attachments, not dead links (XMind phase 1)', () => {
+      // wiki-ingest writes `sources: - "[[xxx.xmind]]"` frontmatter pointing at
+      // the original mind-map file. deadcheck must classify .xmind targets as
+      // attachments — on a vanilla vault (no local patches) the gate must stay
+      // green, or every .xmind ingest fails the dead-link check.
+      fs.mkdirSync(path.join(vault, '测试文件'), { recursive: true });
+      fs.writeFileSync(path.join(vault, '测试文件', '卡口规范.xmind'), 'PK-fixture-bytes');
+      writeWiki(
+        'sources/卡口规范.md',
+        '---\ntype: source\ntitle: "卡口规范"\nsources:\n  - "[[卡口规范.xmind]]"\n---\n\n# 卡口规范\n\n源：测试文件/卡口规范.xmind。\n',
+      );
+      const r = run(DEADCHECK, ['--vault', vault]);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.deadTargets, 0);
+      fs.rmSync(path.join(vault, '测试文件'), { recursive: true, force: true });
+      fs.rmSync(wikiFile('sources'), { recursive: true, force: true });
+    });
   });
 
   describe('linkpass — deterministic missed-link repair', () => {

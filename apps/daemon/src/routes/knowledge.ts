@@ -40,6 +40,7 @@ import {
   resolveFilePath,
   resolveCanonicalPath,
   writeFile,
+  MindMapProtectedError,
   deleteFile,
   createDirectory,
   deleteDirectory,
@@ -426,6 +427,10 @@ export function knowledgeRoutes(
       addKbHistory(db, vault.id, 'edit', `File "${relPath}" saved`);
       return c.json({ ok: true });
     } catch (err) {
+      // 思维导图源文件只读（XMind 资产）：文本写入路径一律 400，防覆盖原文件
+      if (err instanceof MindMapProtectedError) {
+        return c.json({ error: { code: 'MINDMAP_READONLY', message: err.message } }, 400);
+      }
       const message = err instanceof Error ? err.message : 'Failed to write file';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);
     }

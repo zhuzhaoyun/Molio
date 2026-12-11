@@ -1,7 +1,7 @@
 ---
 name: wiki-query
 description: "基于本知识库已构建的 wiki 和源文件回答用户关于库内内容的问题，或为库内主题的任何任务（写作、分析、咨询等，形式不限）提供依据。先读 wiki/hot.md 与根 wiki/INDEX.md、再按需读相关目录的 INDEX.md 定位页面，读取最相关的 wiki 页面，必要时回溯源文件，再用 [[wikilink]] 引用并标注来源给出综合回答或创作依据——默认检索优先，问答与库内主题的创作都要先查本库，即使话题熟悉也不能凭训练记忆产出库内内容。领域无关，适用于任何已构建 wiki 的知识库。Triggers on: 介绍, 讲解, 总结, 概括, 梳理, 有哪些, 是什么, 是谁, 怎么回事, 为什么, 怎么办, 怎么处理, 怎么解决, 如何, 怎样, 方法, 方案, 原因, 影响, 作用, 对比, 区别, 关系, 根据知识库回答, 查知识库, 查一下知识库, wiki 里怎么说的, 知识库里有没有, 问问知识库, answer from the wiki, what does the knowledge base say, who is, what is, how to, how do I, summarize from notes."
-version: 2.5.0
+version: 2.6.0
 ---
 
 # wiki-query: 知识库分层检索与问答
@@ -28,7 +28,7 @@ version: 2.5.0
 2. **读根索引 `wiki/INDEX.md`**：仅几十行，掌握全库目录概览（`sources / entities / concepts / comparisons / questions` 各有多少页、覆盖什么范围）及入口概述页。
 3. **读相关分类目录索引 `wiki/<dir>/INDEX.md`**：根据根索引挑 1–2 个相关目录读取其 `INDEX.md`，锁定最相关的具体页面（若为旧单索引库、根 `INDEX.md` 已逐页列出，则直接从根索引选页）。
 4. **精读目标 Wiki 页面**：按问题复杂度精读最相关的 1–5 个页面。
-5. **按需回溯源文件**：当 Wiki 页面细节不足以支撑回答时，顺着页面 frontmatter 的 `sources` 回溯读取原始文件。
+5. **按需回溯源文件**：当 Wiki 页面细节不足以支撑回答时，顺着页面 frontmatter 的 `sources` 回溯读取原始文件。`.xmind` 是二进制导图，不可直接 Read——先运行 `node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件路径>"` 提取 Markdown 大纲再读。
 6. **综合产出**：直接给出结构清晰的结论、要点解析、`[[相关页面]]` 延伸阅读与来源标注（不要以“我检索了…”之类的过程播报开场）。
 
 ### 若 Wiki 尚未构建（`wiki/INDEX.md` 不存在）

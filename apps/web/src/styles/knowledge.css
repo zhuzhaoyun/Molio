@@ -4885,3 +4885,21 @@
   outline: 2px solid var(--accent, #4a7dff);
   outline-offset: 1px;
 }
+
+.kb-mindmap-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 780px;
+  margin: 16px auto 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background-color: var(--bg-subtle, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.16));
+  font-size: 12px;
+  color: var(--text-secondary, #666);
+}
+.kb-mindmap-banner-text {
+  line-height: 1.5;
+}
