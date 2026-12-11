@@ -111,4 +111,27 @@ describe('core/mindmap parseMarkdownOutline', () => {
     const doc = parseMarkdownOutline(md, { fallbackTitle: 'fallback' });
     assert.deepEqual(doc.sheets[0]?.root, n('根', [n('真·子标题')]));
   });
+
+  it('folds ordered lists and + bullets like dash bullets', () => {
+    const md = [
+      '# 步骤',
+      '',
+      '1. 先砍柴',
+      '2. 后烧水',
+      '   + 用山泉水',
+      '+ 杂项',
+    ].join('\n');
+
+    const doc = parseMarkdownOutline(md, { fallbackTitle: 'fallback' });
+    assert.deepEqual(doc.sheets[0]?.root, n('步骤', [
+      n('先砍柴'),
+      n('后烧水', [n('用山泉水')]),
+      n('杂项'),
+    ]));
+  });
+
+  it('strips a leading BOM before parsing headings', () => {
+    const doc = parseMarkdownOutline('﻿# 带 BOM 的标题', { fallbackTitle: 'fallback' });
+    assert.deepEqual(doc.sheets[0]?.root, n('带 BOM 的标题'));
+  });
 });

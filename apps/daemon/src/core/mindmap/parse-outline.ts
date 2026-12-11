@@ -84,7 +84,7 @@ export function parseMarkdownOutline(md: string, opts: { fallbackTitle: string }
       continue;
     }
 
-    const item = /^(\s*)[-*]\s+(.*?)\s*$/.exec(line);
+    const item = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*?)\s*$/.exec(line);
     if (item) {
       const indent = (item[1] as string).length;
       // 2-space steps, odd indents tolerated: 0-1 → depth 0, 2-3 → 1, …
