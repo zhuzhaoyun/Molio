@@ -766,6 +766,17 @@ export const api = {
     return `${BASE}/knowledge/vaults/${vaultId}/raw/${encoded}`;
   },
 
+  /**
+   * Build URL for the .xmind export (mind map output, phase 3): markdown
+   * outline folded into a standard .xmind download. Path rides as a query
+   * parameter (unlike rawFileUrl's path segment, %2F needs no unescaping
+   * here — Hono decodes query params wholesale).
+   */
+  exportXmindUrl(vaultId: string, filePath: string): string {
+    const encoded = encodeURIComponent(filePath);
+    return `${BASE}/knowledge/vaults/${vaultId}/export-xmind?path=${encoded}`;
+  },
+
   async writeFile(vaultId: string, filePath: string, content: string): Promise<void> {
     const encoded = encodeURIComponent(filePath);
     const res = await fetch(`${BASE}/knowledge/vaults/${vaultId}/files/${encoded}`, {

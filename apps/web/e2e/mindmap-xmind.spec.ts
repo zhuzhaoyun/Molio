@@ -3,6 +3,7 @@
  * @priority P1
  */
 import { test, expect } from '@playwright/test';
+import * as assert_1 from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
@@ -43,6 +44,16 @@ test.beforeAll(async () => {
     ])),
   });
   fs.writeFileSync(path.join(dir, '近代史.xmind'), xmind);
+  fs.writeFileSync(
+    path.join(dir, '复习大纲.md'),
+    '# 中国近代史\n\n## 洋务运动\n\n### 安庆内军械所\n\n## 戊戌变法\n',
+  );
+  // Tall document for the scroll-restore case: enough paragraphs to scroll.
+  const tall = [
+    '# 长文档',
+    ...Array.from({ length: 120 }, (_, i) => `\n第 ${i + 1} 段落。这里有一些内容让文档足够长，可以滚动。`),
+  ].join('\n');
+  fs.writeFileSync(path.join(dir, '长文档.md'), tall);
 });
 
 test.afterAll(async () => {
@@ -105,4 +116,119 @@ test('oversized .xmind shows a too-large hint instead of a blank outline', async
   } finally {
     await cleanupTempVault(bigVault);
   }
+});
+
+test('.md toggles between outline and read-only mind map view', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/复习大纲.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('复习大纲.md', { timeout: 20_000 });
+
+  // Outline first: MdRenderer text visible, no canvas
+  await expect(page.locator('.kb-content-area')).toContainText('安庆内军械所');
+
+  // Toggle to mind map view: canvas mounts an svg (markmap)
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  const canvas = page.getByTestId('kb-mindmap-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  await expect(canvas.locator('svg')).toBeVisible();
+  await expect(canvas).toContainText('安庆内军械所');
+
+  // Toggle back: outline returns, canvas gone
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  await expect(page.getByTestId('kb-mindmap-canvas')).toHaveCount(0);
+  await expect(page.locator('.kb-content-area')).toContainText('安庆内军械所');
+});
+
+test('.xmind toggles to the same mind map canvas from its banner', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/近代史.xmind')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('近代史.xmind', { timeout: 20_000 });
+
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  const canvas = page.getByTestId('kb-mindmap-canvas');
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
+  await expect(canvas.locator('svg')).toBeVisible();
+  await expect(canvas).toContainText('安庆内军械所');
+});
+
+test('.md exports as .xmind from the export menu', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/复习大纲.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('复习大纲.md', { timeout: 20_000 });
+
+  await page.getByTestId('kb-btn-export-image').click();
+  const item = page.getByTestId('kb-export-xmind');
+  await expect(item).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    item.click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('复习大纲.xmind');
+
+  // Downloaded bytes are a real zip (triggerDownload must not revoke early →
+  // 0-byte files on some browsers).
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  const body = Buffer.concat(chunks);
+  assert_1.ok(body.length > 100, `download non-trivial, got ${body.length} bytes`);
+  assert_1.equal(body[0], 0x50);
+  assert_1.equal(body[1], 0x4b);
+});
+
+test('.xmind files show no export-as-xmind menu item', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/近代史.xmind')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('近代史.xmind', { timeout: 20_000 });
+  // Mindmap category has no export control at all (image export is a reading/
+  // typeset action; re-exporting .xmind is pointless).
+  await expect(page.getByTestId('kb-btn-export-image')).toHaveCount(0);
+  await expect(page.getByTestId('kb-export-xmind')).toHaveCount(0);
+});
+
+test('mind map round trip preserves reading scroll position', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/长文档.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('长文档.md', { timeout: 20_000 });
+
+  // Scroll well into the document (e2e-implicit-readiness-gates: wait for real content)
+  await expect(page.locator('.kb-content-area').locator('h1', { hasText: '长文档' })).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => {
+    const el = document.querySelector('.kb-content-area') as HTMLElement;
+    el.scrollTop = 1500;
+  });
+  await expect.poll(() => page.evaluate(() => (document.querySelector('.kb-content-area') as HTMLElement).scrollTop))
+    .toBeGreaterThan(1000);
+
+  // Toggle mind map on and back off
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+  await expect(page.getByTestId('kb-mindmap-canvas')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('kb-btn-mindmap-toggle').click();
+
+  // Reading position restored (scroll memory was not polluted by the canvas swap)
+  await expect.poll(() => page.evaluate(() => (document.querySelector('.kb-content-area') as HTMLElement).scrollTop),
+    { timeout: 10_000 })
+    .toBeGreaterThan(1000);
+});
+
+test('export-as-xmind disabled while there are unsaved changes', async ({ page }) => {
+  await page.goto(`/knowledge?vault=${vault.id}&file=${encodeURIComponent('导图/复习大纲.md')}`);
+  await expect(page.locator('.kb-shell')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.kb-header-filename-center')).toContainText('复习大纲.md', { timeout: 20_000 });
+
+  // Typeset mode → type → unsaved marker lights up
+  await page.getByTestId('kb-btn-typeset').click();
+  const editor = page.locator('.kb-typeset-editor textarea, .kb-typeset-editor [contenteditable="true"]').first();
+  await expect(editor).toBeVisible({ timeout: 20_000 });
+  await editor.click();
+  await page.keyboard.type(' 追加内容');
+  // Exit typeset back to reading
+  await page.getByTestId('kb-btn-typeset').click();
+
+  await page.getByTestId('kb-btn-export-image').click();
+  const item = page.getByTestId('kb-export-xmind');
+  await expect(item).toBeVisible();
+  await expect(item).toBeDisabled();
+  await expect(item).toHaveAttribute('title', /未保存/);
 });

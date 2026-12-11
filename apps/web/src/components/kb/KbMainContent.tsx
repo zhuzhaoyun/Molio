@@ -18,7 +18,7 @@ import { TooLargeCard } from './TooLargeCard';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { KbCodeMirrorViewerHandle } from './KbCodeMirrorViewer';
 import { KbFrontmatterCard } from './KbFrontmatterCard';
-import { exportDocument, ExportError } from './docExport';
+import { exportDocument, ExportError, triggerDownload } from './docExport';
 import {
   countDocWords,
   formatHeaderDate,
@@ -53,6 +53,9 @@ const KbCodeMirrorViewer = lazy(() =>
 import type { PdfViewerHandle } from './PdfViewer';
 
 const PdfViewer = lazy(() => import('./PdfViewer').then((m) => ({ default: m.PdfViewer })));
+// Mind map view (phase 3 output): lazy so markmap-view's full d3 dependency
+// never lands in the main bundle — the chunk loads on first toggle.
+const MindmapView = lazy(() => import('./MindmapView'));
 
 /** .md files at or below this size still render via doocs/md. Above → source mode. */
 const MD_RENDER_THRESHOLD = 1 * 1024 * 1024;
@@ -270,6 +273,25 @@ export function KbMainContent({
   const [exportPreset, setExportPreset] = useState<ExportPreset>(readStoredPreset);
   const [exportHeaderOn, setExportHeaderOn] = useState(readStoredHeaderOn);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  // Mind map view toggle (read-only markmap, phase 3): per-file, resets when
+  // the selected file changes — opening a doc always starts in outline view.
+  const [mindmapMode, setMindmapMode] = useState(false);
+  useEffect(() => {
+    setMindmapMode(false);
+  }, [selectedFile]);
+  // 进入导图态前记下阅读位置，回到大纲、MdRenderer 重新上屏后落回（review I3：
+  // canvas 换掉 MdRenderer 会把 scrollTop 钳到 0；useScrollMemory 的 pending 已被
+  // 真实滚动消费、key 不变不会重挂，组件层自愈，不动共享 hook 的落位契约）。
+  const mindmapScrollRef = useRef(0);
+  const toggleMindmap = useCallback(() => {
+    if (!mindmapMode) {
+      mindmapScrollRef.current = contentRef.current?.scrollTop ?? 0;
+      // 作废上屏标记：否则切回大纲的第一帧（容器还空着）stale 相等就会放行落位，
+      // scrollTop 被钳回 0 —— useScrollMemory 约束 5 的同款陷阱。
+      setMdRenderedSource(null);
+    }
+    setMindmapMode((on) => !on);
+  }, [mindmapMode]);
   const activeVault = useActiveVault();
 
   // Routing flags — computed from extension + size + tooLarge.
@@ -352,7 +374,8 @@ export function KbMainContent({
   // 源码视图同理，判据换成「CM 量过的那份内容 === 当前内容」（CM 侧不变量见 onMeasured）。
   const scrollMemoryReady = isCmMemoryPath
     ? cmScrollHost != null && cmScrollHost.source === rawContent
-    : fileContent != null &&
+    : !mindmapMode && // 导图态挂起记录：canvas 换掉 MdRenderer 会钳位 scrollTop，照记会把记忆污染成顶部（review I3）
+      fileContent != null &&
       fileContent.path === selectedFile &&
       mdRenderedSource != null &&
       mdRenderedSource === renderedContent;
@@ -363,6 +386,22 @@ export function KbMainContent({
     ready: scrollMemoryReady,
     intentRef: scrollIntentRef,
   });
+
+  // 导图 → 大纲：内容重新上屏（就绪判据与 scrollMemoryReady 同源；toggleMindmap
+  // 已作废旧上屏标记，此条件只在 MdRenderer 真的画完那一帧为真）后落回进入导图
+  // 前的位置。rAF 等一帧让容器高度落地，避免空容器钳位。
+  useEffect(() => {
+    if (mindmapMode) return;
+    const saved = mindmapScrollRef.current;
+    if (!saved) return;
+    if (!(fileContent?.path === selectedFile && mdRenderedSource === renderedContent)) return;
+    const raf = requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (el) el.scrollTop = saved;
+      mindmapScrollRef.current = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [mindmapMode, fileContent, selectedFile, mdRenderedSource, renderedContent]);
 
   // Parse YAML frontmatter from the raw source for the property card.
   // Only meaningful for small .md files (doocs path).
@@ -500,6 +539,37 @@ export function KbMainContent({
     },
     [activeVault?.name, frontmatterData.tags, locale, t],
   );
+
+  // 导出 .xmind（阶段 3 导图输出）：daemon 把当前文档的大纲折叠成标准
+  // .xmind 回下载流。只对 .md 文档渲染入口；导出的是磁盘上的文件内容
+  // （未保存的编辑需先保存再导出）。
+  const handleExportXmind = useCallback(async () => {
+    if (!vaultId || !selectedFile) return;
+    setExporting(true);
+    setExportMenuOpen(false);
+    setExportNotice(t('kb.exporting'));
+    try {
+      const res = await fetch(api.exportXmindUrl(vaultId, selectedFile));
+      if (!res.ok) throw new Error(`export-xmind failed: ${res.status}`);
+      const blob = await res.blob();
+      // RFC 5987 filename* 携带原始（含 CJK）文件名；解析失败退回文件 stem。
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+      const filename = match
+        ? decodeURIComponent(match[1] as string)
+        : `${fileName.replace(/\.[^.]+$/, '')}.xmind`;
+      // 与 docExport/graph 出图同款触发器：延迟 revoke（同步 revoke 在部分
+      // 浏览器会落地 0 字节文件）。
+      triggerDownload(blob, filename);
+      setExportNotice(t('kb.exportXmindDone', { name: filename }));
+    } catch (error) {
+      console.warn('xmind export failed:', error);
+      setExportNotice(t('kb.exportFailed'));
+    } finally {
+      setExporting(false);
+      window.setTimeout(() => setExportNotice(null), 4_000);
+    }
+  }, [vaultId, selectedFile, fileName, t]);
 
   const handleExportImage = useCallback(async () => {
     // 文档出图：把当前渲染出来的 #output 导出成 1080px 宽的长图。
@@ -843,6 +913,29 @@ export function KbMainContent({
                 </>
               )}
 
+              {/* 思维导图视图切换（阶段 3 输出）——只读 markmap，阅读路径专属
+                  （排版/编辑/源码模式不参与）。 */}
+              {isReadingPath && (
+                <button
+                  type="button"
+                  className={`kb-btn${mindmapMode ? ' is-active' : ''}`}
+                  onClick={toggleMindmap}
+                  title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+                  aria-pressed={mindmapMode}
+                  data-testid="kb-btn-mindmap-toggle"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="14" height="14">
+                    <circle cx="5" cy="6" r="2" />
+                    <circle cx="5" cy="18" r="2" />
+                    <circle cx="19" cy="12" r="2" />
+                    <path d="M7 6h4a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2h2" />
+                    <path d="M7 18h4" />
+                    <path d="M13 12h4" />
+                  </svg>
+                  {!mindmapMode && <span>{t('kb.mindmapView')}</span>}
+                </button>
+              )}
+
               {/* 导出图片 —— 阅读与排版模式都可用；排版模式导出的就是右侧预览。
                   一个按钮开气泡（对齐图谱出图）：版式二选一是分段控件并排可比，
                   头卡开关一行，底部是导出动作。 */}
@@ -891,6 +984,18 @@ export function KbMainContent({
                       >
                         {t('kb.exportImage')}
                       </button>
+                      {isMarkdown && (
+                        <button
+                          type="button"
+                          className="kb-export-item"
+                          data-testid="kb-export-xmind"
+                          onClick={handleExportXmind}
+                          disabled={exporting || hasUnsavedChanges}
+                          title={hasUnsavedChanges ? t('kb.exportXmindUnsaved') : undefined}
+                        >
+                          {t('kb.exportXmind')}
+                        </button>
+                      )}
                     </div>
                   )}
                   <button
@@ -1355,14 +1460,20 @@ export function KbMainContent({
               onCollapse={handleFmCollapse}
             />
           )}
-          <div className="kb-content-area" ref={contentRef} onContextMenu={handleContextMenu}>
+          <div className={`kb-content-area${mindmapMode ? ' kb-mindmap-area' : ''}`} ref={contentRef} onContextMenu={handleContextMenu}>
             {fileContent ? (
-              // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
-              <MdRenderer
-                content={renderedContent}
-                themeConfig={themeConfig}
-                onRendered={setMdRenderedSource}
-              />
+              mindmapMode ? (
+                <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                  <MindmapView content={renderedContent} />
+                </Suspense>
+              ) : (
+                // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
+                <MdRenderer
+                  content={renderedContent}
+                  themeConfig={themeConfig}
+                  onRendered={setMdRenderedSource}
+                />
+              )
             ) : (
               <div className="kb-empty-state"><p>Loading...</p></div>
             )}
@@ -1444,27 +1555,43 @@ export function KbMainContent({
           </ViewerErrorBoundary>
         </div>
       ) : category === 'mindmap' ? (
-        <div className="kb-content-area" ref={contentRef}>
+        <div className={`kb-content-area${mindmapMode ? ' kb-mindmap-area' : ''}`} ref={contentRef}>
           <div className="kb-mindmap-banner" data-testid="kb-mindmap-banner">
             <span className="kb-mindmap-banner-text">
               {t('kb.mindmapBanner')}
             </span>
-            {isElectron && (
+            <span className="kb-mindmap-banner-actions">
               <button
                 type="button"
-                className="kb-btn kb-btn-ghost"
-                onClick={handleOpenExternal}
-                data-testid="kb-mindmap-open-external"
+                className={`kb-btn kb-btn-ghost${mindmapMode ? ' is-active' : ''}`}
+                onClick={toggleMindmap}
+                title={mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+                aria-pressed={mindmapMode}
+                data-testid="kb-btn-mindmap-toggle"
               >
-                {t('kb.mindmapOpen')}
+                {mindmapMode ? t('kb.mindmapOutline') : t('kb.mindmapView')}
               </button>
-            )}
+              {isElectron && (
+                <button
+                  type="button"
+                  className="kb-btn kb-btn-ghost"
+                  onClick={handleOpenExternal}
+                  data-testid="kb-mindmap-open-external"
+                >
+                  {t('kb.mindmapOpen')}
+                </button>
+              )}
+            </span>
           </div>
           {fileContent ? (
             fileContent.tooLarge ? (
               <div className="kb-empty-state">
                 <p>{t('kb.mindmapTooLarge', { size: formatFileSize(fileContent.size) })}</p>
               </div>
+            ) : mindmapMode ? (
+              <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                <MindmapView content={fileContent.content} />
+              </Suspense>
             ) : (
               <MdRenderer
                 content={fileContent.content}
