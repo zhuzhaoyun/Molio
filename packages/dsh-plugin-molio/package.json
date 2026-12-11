@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-molio",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Obsidian 与本地知识库插件 for DeepSeek Harness — 在 DSH 侧栏原生打开 Obsidian Vault、关系图谱与双链属性预览，让 AI 基于你的笔记问答与沉淀（Powered by Molio）",
   "type": "module",
   "main": "dist/host/index.mjs",
