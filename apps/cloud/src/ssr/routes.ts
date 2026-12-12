@@ -22,6 +22,7 @@ const ID_RE = /^[0-9A-Za-z]{1,64}\.html$/;
 
 export function ssrRoutes(deps: SsrRoutesDeps): Hono {
   const app = new Hono();
+  const publicListings = async () => (await deps.service.list()).filter(isPublicResource);
 
   app.get('/resource/:id', async (c) => {
     const raw = c.req.param('id');
@@ -29,14 +30,14 @@ export function ssrRoutes(deps: SsrRoutesDeps): Hono {
     const id = raw.slice(0, -'.html'.length);
     try {
       const listing = await deps.service.get(id);
-      // 相关商品：**优先同分类**，不足 6 个再用其它补齐；取失败不影响主内容（空即可）。
+      // 相关商品只推荐同分类的公开资源，取失败不影响主内容。
       //
       // 2026-10-07 改：原实现是「全量列表排除自身取前 6」，那与当前商品毫无关系——
       // 实测两个免费款详情页（周易 / 老庄）的「相关资源」是完全相同的 6 个，
       // 因为所有页面看到的都是列表顺序最前那 6 个。这既不是「相关」，也起不到导流作用。
       // 改成按 categoryId 分组后，同题材商品会浮到前面（例：哲学免费款先带出哲学付费款）。
-      const all = await deps.service.list().catch(() => []);
-      const pool = all.filter((l) => l.id !== id && isPublicResource(l));
+      const all = await publicListings().catch(() => []);
+      const pool = all.filter((l) => l.id !== id);
       const sameCategory = listing.categoryId
         ? pool.filter((l) => l.categoryId === listing.categoryId)
         : [];
@@ -56,7 +57,7 @@ export function ssrRoutes(deps: SsrRoutesDeps): Hono {
   app.get('/resources.html', async (c) => {
     c.header('Cache-Control', 'no-store');
     try {
-      return c.html(renderListingPage((await deps.service.list()).filter(isPublicResource)));
+      return c.html(renderListingPage(await publicListings()));
     } catch (e) {
       console.error('[cloud] ssr listing error:', e);
       return c.html('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>资源暂时无法加载</title><main><h1>资源暂时无法加载</h1><p>请稍后重试。</p><a href="/resources.html">重新加载</a></main></html>', 503);
@@ -66,7 +67,7 @@ export function ssrRoutes(deps: SsrRoutesDeps): Hono {
   app.get('/sitemap-products.xml', async (c) => {
     let listings: Awaited<ReturnType<MarketService['list']>> = [];
     try {
-      listings = (await deps.service.list()).filter(isPublicResource);
+      listings = await publicListings();
     } catch (e) {
       // 接口故障 → 输出合法空 sitemap，好过 5xx（爬虫会重试，空集不伤收录存量）
       console.error('[cloud] ssr sitemap error:', e);
@@ -79,7 +80,7 @@ export function ssrRoutes(deps: SsrRoutesDeps): Hono {
   app.get('/llms.txt', async (c) => {
     let listings: Awaited<ReturnType<MarketService['list']>> = [];
     try {
-      listings = (await deps.service.list()).filter(isPublicResource);
+      listings = await publicListings();
     } catch (e) {
       // 接口故障 → 返回合法但商品为空的 llms.txt（骨架仍在），好过 5xx 拖垮 AI 爬虫
       console.error('[cloud] ssr llms.txt error:', e);

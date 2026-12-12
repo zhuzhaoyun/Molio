@@ -59,7 +59,7 @@ function productDescription(m: MarketListing): string {
   if (!m.content?.samples?.length) return description;
   const price = m.priceCents > 0 ? '¥' + formatPriceYuan(m.priceCents) : '免费';
   const format = m.content.delivery.format;
-  return `${metaDescription(description, 105)} 可在线试读，${price}获取${format}，支持 Molio 和 Obsidian。`;
+  return `${metaDescription(description, 105)} 可在线试读。资源包（${price}）为 ${format}，支持 Molio 和 Obsidian。`;
 }
 
 function formatSize(bytes: number | null): string {
@@ -209,14 +209,16 @@ const ANALYTICS = `
   // 点击意向和实付订单分开统计。仅发送公开商品 ID 和入口位置。
   document.addEventListener('click', function (e) {
     if (!(e.target instanceof Element)) return;
-    var el = e.target.closest('[data-sample-id], #pay-btn, #payurl-btn, button.rl-buy[data-paid]');
+    const el = e.target.closest('[data-sample-id], #pay-btn, #payurl-btn, button.rl-buy[data-paid]');
     if (!el) return;
-    var id = el.dataset.sampleId || el.dataset.id || (window.__LISTING__ && window.__LISTING__.id);
+    const id = el.dataset.sampleId || el.dataset.id || (window.__LISTING__ && window.__LISTING__.id);
     if (!id) return;
+    let placement = 'detail';
+    if (el.closest('.rl-picks')) placement = 'featured';
+    else if (el.closest('#res-grid')) placement = 'catalog';
+    else if (el.closest('.rl-card')) placement = 'related';
     gtag('event', el.dataset.sampleId ? 'resource_sample_click' : 'resource_buy_click', {
-      resource_id: id,
-      placement: el.closest('.rl-picks') ? 'featured' : el.closest('#res-grid') ? 'catalog'
-        : el.closest('.rl-card') ? 'related' : 'detail'
+      resource_id: id, placement: placement
     });
   });
 </script>
