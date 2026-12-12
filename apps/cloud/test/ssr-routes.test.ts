@@ -125,6 +125,9 @@ test('SSR 商品页：相关商品互链排除自身、链接指向新格式', a
   const relatedBlock = html.slice(html.indexOf('相关资源'));
   assert.ok(relatedBlock.includes('/resource/01JABCDE0000000000000002.html'), '同类商品互链指向新格式');
   assert.ok(relatedBlock.includes('唐诗三百首知识图谱'));
+  // resource-hydrate 只绑定主商品的按钮，相关推荐必须走真实链接。
+  assert.ok(!relatedBlock.includes('<button type="button" class="rl-buy"'));
+  assert.ok(relatedBlock.includes('>查看详情</a>'));
   assert.ok(!relatedBlock.includes('光伏电站知识库'), '不拿跨类商品凑数');
   assert.ok(!relatedBlock.includes('/resource/01JABCDE0000000000000001.html'), '相关区不含自身');
 });
@@ -338,4 +341,74 @@ test('SSR 商品页：只有 AI 自动起草的 draft 显示核对提示', async
   assert.ok(autoDraft.includes('仍在核对中'), 'AI draft 明确提示');
   assert.ok(!manualDraft.includes('仍在核对中'), '存量人工 draft 不加提示，避免 19 个线上商品页突然降级');
   assert.ok(!reviewed.includes('仍在核对中'), 'reviewed 不提示');
+});
+
+test('资源库：真实样例可从首页和卡片直达，价格取在售值，首屏不依赖脚本', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  const content = JSON.parse(readFileSync('test/fixtures/market/math-listing.json', 'utf8'));
+  const id = '01M110NNMKNWXKBXT01HVJ06ZW';
+  content.samples[0].title = '木石前盟与金玉良缘 <试读>';
+  content.seo.description = '整理人物关系和关键回目。';
+  await marketStore.insertListing(listing({ id, content, priceCents: 1280 }));
+  await marketStore.insertListing(listing({ name: '无样例资源', priceCents: 0 }));
+  const html = await (await app.request('/resources.html')).text();
+  assert.ok(html.includes('<h1>知识图谱与知识库下载</h1>'));
+  assert.ok(html.includes('Obsidian'));
+  const hero = html.slice(html.indexOf('class="rl-hero"'), html.indexOf('class="rl-filters"'));
+  assert.ok(hero.includes('/resource/' + id + '.html#samples'));
+  assert.ok(hero.includes('¥12.8'));
+  assert.ok(html.slice(html.indexOf('id="res-grid"')).includes('/resource/' + id + '.html#samples'));
+  assert.ok(!html.includes('01JABCDE0000000000000001.html#samples'));
+  const detail = await (await app.request('/resource/' + id + '.html')).text();
+  const head = detail.slice(0, detail.indexOf('</head>'));
+  assert.ok(head.includes('整理人物关系和关键回目。'));
+  assert.ok(head.includes('可在线试读'));
+  assert.ok(head.includes('¥12.8'));
+  const intro = detail.slice(detail.indexOf('<main'), detail.indexOf('class="res-facts'));
+  assert.ok(intro.includes('href="#samples"'));
+  assert.ok(intro.includes('木石前盟与金玉良缘 &lt;试读&gt;'));
+  assert.ok(!detail.includes('<试读>'));
+  assert.ok(detail.includes('id="samples"'));
+  assert.ok(detail.includes('id="pay-btn"'));
+  const basic = await (await app.request('/resource/01JABCDE0000000000000001.html')).text();
+  assert.ok(!basic.includes('href="#samples"'));
+  assert.ok(!basic.includes('可在线试读'));
+});
+
+test('明确标注勿付费的测试资源不进搜索、推荐或公开列表，保留直接测试地址', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  const categoryId = 'engineering';
+  const id = '01M5GT5BA205VXBP3GT7PWK91T';
+  await marketStore.insertListing(listing({ id, name: '勿付费下载-测试库-光伏', priceCents: 1, categoryId }));
+  await marketStore.insertListing(listing({ name: '软件测试知识库', priceCents: 1, categoryId }));
+  for (const route of ['/resources.html', '/sitemap-products.xml', '/llms.txt', '/resource/01JABCDE0000000000000001.html']) {
+    const html = await (await app.request(route)).text();
+    assert.ok(!html.includes(id), route);
+    assert.ok(html.includes('01JABCDE0000000000000001'), route);
+  }
+  const res = await app.request('/resource/' + id + '.html');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('name="robots" content="noindex, follow"'));
+  assert.ok(!html.includes('"@type":"Product"'));
+});
+
+test('窄屏相关资源卡不撑宽页面，群二维码不悬浮遮挡试读或购买入口', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({}));
+  const page = await (await app.request('/resource/01JABCDE0000000000000001.html')).text();
+  assert.ok(page.includes('minmax(min(100%, 340px), 1fr)'));
+  assert.ok(page.includes('@media (max-width: 1600px)'));
+  assert.ok(page.includes('.float-qr-wrap { position: static;'));
+});
+
+test('外链购买从列表进入对应详情，不触发内置支付，普通付费按钮保持可用', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ payUrl: 'https://example.com/buy' }));
+  await marketStore.insertListing(listing({ id: '01JABCDE0000000000000002' }));
+  const page = await (await app.request('/resources.html')).text();
+  assert.ok(page.includes('href="/resource/01JABCDE0000000000000001.html">查看详情</a>'));
+  assert.ok(!page.includes('data-id="01JABCDE0000000000000001"'));
+  assert.ok(page.includes('data-id="01JABCDE0000000000000002"'));
+  assert.ok(page.includes('resource_buy_click'));
 });

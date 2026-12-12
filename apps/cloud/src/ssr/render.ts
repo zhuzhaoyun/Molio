@@ -49,6 +49,19 @@ function formatPriceYuan(cents: number): string {
   return String(cents / 100);
 }
 
+// 只排除卖家明确标注的测试条目。低价或名称包含“测试”的正常商品仍然上架。
+export function isPublicResource(m: MarketListing): boolean {
+  return !m.name.trimStart().startsWith('勿付费下载-测试库');
+}
+
+function productDescription(m: MarketListing): string {
+  const description = m.content?.seo?.description ?? metaDescription(m.summary);
+  if (!m.content?.samples?.length) return description;
+  const price = m.priceCents > 0 ? '¥' + formatPriceYuan(m.priceCents) : '免费';
+  const format = m.content.delivery.format;
+  return `${metaDescription(description, 105)} 可在线试读，${price}获取${format}，支持 Molio 和 Obsidian。`;
+}
+
 function formatSize(bytes: number | null): string {
   if (bytes == null) return '—';
   if (bytes < 1024) return `${bytes} B`;
@@ -74,7 +87,7 @@ function productJsonLd(m: MarketListing): string {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: m.name,
-    description: content?.seo?.description ?? metaDescription(m.summary, 500),
+    description: productDescription(m),
     // 同义/别称（如「高中数学知识图谱」）：schema.org Thing 的标准属性，
     // Google 与 AI 搜索用它把用户的另一种说法映射到这份资源上。
     ...(content?.seo?.aliases?.length ? { alternateName: content.seo.aliases } : {}),
@@ -193,6 +206,19 @@ const ANALYTICS = `
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
   gtag('config', 'G-X6LMX9VR0Y');
+  // 点击意向和实付订单分开统计。仅发送公开商品 ID 和入口位置。
+  document.addEventListener('click', function (e) {
+    if (!(e.target instanceof Element)) return;
+    var el = e.target.closest('[data-sample-id], #pay-btn, #payurl-btn, button.rl-buy[data-paid]');
+    if (!el) return;
+    var id = el.dataset.sampleId || el.dataset.id || (window.__LISTING__ && window.__LISTING__.id);
+    if (!id) return;
+    gtag('event', el.dataset.sampleId ? 'resource_sample_click' : 'resource_buy_click', {
+      resource_id: id,
+      placement: el.closest('.rl-picks') ? 'featured' : el.closest('#res-grid') ? 'catalog'
+        : el.closest('.rl-card') ? 'related' : 'detail'
+    });
+  });
 </script>
 <script>
 var _hmt = _hmt || [];
@@ -299,7 +325,7 @@ function renderSampleHint(m: MarketListing): string {
 function renderRelated(related: MarketListing[]): string {
   if (related.length === 0) return '';
   // 复用列表页的卡片：全站一种卡片一套样式（原型 .card）
-  const cards = related.map(renderResourceCard).join('\n');
+  const cards = related.map((m) => renderResourceCard(m, 'related')).join('\n');
   return `
 <section class="res-section">
   <h2 class="res-section-title">相关资源</h2>
@@ -411,6 +437,31 @@ function renderContentSections(content: MarketContent): string {
 }
 
 /**
+ * 列表与详情共用。样式随 SSR 一起发布，避免旧版静态样式把试读链接盖住。
+ */
+const RESOURCE_LINK_STYLES = `<style>
+  .rl-card .rl-desc a, .rl-sample { position: relative; z-index: 1; color: var(--seal); }
+  .rl-sample { font-size: 14px; padding: 7px 0; white-space: nowrap; }
+  .rl-picks { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 12px; font-size: 14px; }
+  .rl-picks a, .res-read a { color: var(--seal); text-underline-offset: 4px; }
+  .rl-picks a { padding-block: 5px; }
+  .res-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+  .res-detail-head > div { min-width: 0; }
+  .res-detail-title h1 { overflow-wrap: anywhere; }
+  @media (max-width: 1600px) {
+    .float-qr-wrap { position: static; width: fit-content; margin: 20px auto; }
+  }
+  @media (max-width: 900px) {
+    .rl-hero h1 { font-size: clamp(24px, 8vw, 34px); }
+    .res-detail-head .res-icon { display: none; }
+    .res-detail-title h1 { font-size: 25px; }
+    .res-read a { display: block; padding-block: 4px; }
+  }
+  .res-read { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 14px; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+  #samples, #delivery { scroll-margin-top: calc(var(--nav-h) + 20px); }
+</style>`;
+
+/**
  * 渲染完整商品详情页。
  * 注意：正文内容全部服务端产出（爬虫零 JS 可读）；交互（登录门槛/支付/下载/灯箱）
  * 由 resource-hydrate.js 读 __LISTING__ 渐进增强，脚本加载前页面已完整可读。
@@ -419,7 +470,7 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
   const url = productUrl(m.id);
   const content = m.content ?? null;
   const title = content?.seo?.title ?? `${m.name} — 知识图谱下载 | Molio`;
-  const desc = content?.seo?.description ?? metaDescription(m.summary);
+  const desc = productDescription(m);
   const ogImage = m.previews.length > 0 ? m.previews[0]! : `${SITE_BASE}/images/brand.webp`;
   const paid = m.priceCents > 0;
   const price = formatPriceYuan(m.priceCents);
@@ -450,7 +501,7 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
 <!-- SEO：每个商品独立 title/description/canonical（CSR 时代全站共用一份，是收录失败的根因之一） -->
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(desc)}">
-<meta name="robots" content="index, follow">
+<meta name="robots" content="${isPublicResource(m) ? 'index' : 'noindex'}, follow">
 <link rel="canonical" href="${url}">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -474,7 +525,8 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
 <meta name="twitter:description" content="${escapeHtml(desc)}">
 <meta name="twitter:image" content="${escapeHtml(ogImage)}">
 
-${productJsonLd(m)}
+${RESOURCE_LINK_STYLES}
+${isPublicResource(m) ? productJsonLd(m) : ''}
 ${breadcrumbJsonLd(m)}
 ${faqJsonLd(m)}
 </head>
@@ -484,13 +536,14 @@ ${NAV}
 <main class="page-content page-wide">
   <div id="res-detail">
     <div class="breadcrumb"><a href="/index.html">首页</a><span class="sep">/</span><a href="/resources.html">资源</a><span class="sep">/</span> ${escapeHtml(m.name)}</div>
-    <div class="res-detail-head reveal">
+    <div class="res-detail-head">
       <div class="res-icon" style="background:${escapeHtml(m.tint)}">${escapeHtml(m.icon)}</div>
       <div>
         <div class="res-detail-title"><h1>${escapeHtml(m.name)}</h1>
         <span class="res-price ${paid ? 'paid' : 'free'}">${paid ? '¥' + escapeHtml(price) : '免费'}</span></div>
         <div class="res-meta-line">Markdown 格式 · 兼容 Obsidian · 用 Molio“打开本地仓库”加载</div>
         ${tags}
+        ${content?.samples?.length ? `<p class="res-read"><a href="#samples" data-sample-id="${escapeHtml(m.id)}">免费试读 · ${escapeHtml(content.samples[0]!.title)}</a><a href="#delivery">查看交付清单</a></p>` : ''}
       </div>
     </div>
     ${content ? renderContentFacts(content.facts) : ''}
@@ -619,7 +672,7 @@ function itemListJsonLd(listings: MarketListing[]): string {
  *
  * 两个钩子不能动：data-resource-id（resource-catalog.js 据此索引 SSR 卡片节点）、
  * .rl-buy[data-id]（内联脚本在 #res-grid 上做购买/下载事件委托）。
- * 详情入口在标题的 <a> 上 —— 底栏再放一个「查看详情」是同一个去处的重复，也挤占底栏宽度。
+ * 详情入口在标题上，试读锚点与购买按钮需高于整卡的拉伸链接。
  */
 /** 卡片级的长文入口：复用 rl-desc 样式，不引入新 CSS。
  *  放在卡片上而不是只放商品详情页，是因为这个组件同时被列表页与商品页复用，
@@ -630,10 +683,18 @@ function renderCardArticleLink(m: MarketListing): string {
   return `<p class="rl-desc"><a href="/blog/${escapeHtml(art.slug)}.html">这套是怎么整理出来的 →</a></p>`;
 }
 
-function renderResourceCard(m: MarketListing): string {
+function renderResourceCard(m: MarketListing, placement: 'catalog' | 'related'): string {
   const paid = m.priceCents > 0;
   const price = formatPriceYuan(m.priceCents);
   const gate = paid ? `购买 ¥${price}` : '下载';
+  const detail = `/resource/${encodeURIComponent(m.id)}.html`;
+  const sample = m.content?.samples?.length
+    ? `<a class="rl-sample" href="${detail}#samples" data-sample-id="${escapeHtml(m.id)}">在线试读</a>`
+    : '';
+  // 详情页没有列表的购买事件委托。相关推荐和外链支付先进入各自详情页。
+  const action = placement === 'related' || (paid && m.payUrl)
+    ? `<a class="rl-buy" href="${detail}">查看详情</a>`
+    : `<button type="button" class="rl-buy" data-id="${encodeURIComponent(m.id)}"${paid ? ' data-paid' : ''} data-auth-gate="${escapeHtml(gate)}">${escapeHtml(gate)}</button>`;
   const tags =
     m.tags.length > 0
       ? `<div class="rl-tags">${m.tags.map((t) => `<span>${escapeHtml(t)}</span>`).join('')}</div>`
@@ -643,15 +704,34 @@ function renderResourceCard(m: MarketListing): string {
       <span class="rl-stamp"><span class="rl-symbol" style="background:${escapeHtml(m.tint)}">${escapeHtml(m.icon)}</span>${escapeHtml(m.category?.name ?? '未分类')} / ${escapeHtml(m.resourceType?.name ?? '知识库')}</span>
       <span class="rl-ver">${escapeHtml(m.version)}</span>
     </div>
-    <h3 class="rl-name"><a href="/resource/${encodeURIComponent(m.id)}.html">${escapeHtml(m.name)}</a></h3>
+    <h3 class="rl-name"><a href="${detail}">${escapeHtml(m.name)}</a></h3>
     <p class="rl-desc">${escapeHtml(metaDescription(m.summary, 160))}</p>
     ${renderCardArticleLink(m)}
     ${tags}
     <div class="rl-cardfoot">
       <span class="rl-price ${paid ? 'paid' : 'free'}">${paid ? '¥' + escapeHtml(price) : '免费'}</span>
-      <button type="button" class="rl-buy" data-id="${encodeURIComponent(m.id)}" data-auth-gate="${escapeHtml(gate)}">${escapeHtml(gate)}</button>
+      ${sample}
+      ${action}
     </div>
   </article>`;
+}
+
+/**
+ * 选读入口独立于客户端分类折叠。价格和样例均取当前上架数据。
+ */
+function renderReadingPicks(listings: MarketListing[]): string {
+  const picks = [
+    ['01M110NNMKNWXKBXT01HVJ06ZW', '红楼梦人物关系'],
+    ['01M10RZP9118BA6YRBZ1D4FKM2', '资治通鉴人物与政权'],
+    ['01M60MKYN3N61GYKA6XPTBT2PQ', '高中化学知识点'],
+  ] as const;
+  const links = picks.map(([id, label]) => {
+    const m = listings.find((item) => item.id === id);
+    if (!m?.content?.samples?.length) return '';
+    const price = m.priceCents ? '¥' + formatPriceYuan(m.priceCents) : '免费';
+    return `<a href="/resource/${id}.html#samples" data-sample-id="${id}">${label} · ${price}</a>`;
+  }).join('');
+  return links ? `<nav class="rl-picks" aria-label="精选试读"><strong>先试读</strong>${links}</nav>` : '';
 }
 
 /**
@@ -668,14 +748,14 @@ export function renderListingPage(listings: MarketListing[]): string {
   const cards = catalog.categories
     .map((c) => {
       const items = listings.filter((m) => (m.category?.id ?? 'uncategorized') === c.id);
-      return `<section class="rl-section"><header><h2>${escapeHtml(c.name)}<small>${items.length} 个资源</small></h2></header><div class="rl-grid">${items.map(renderResourceCard).join('')}</div></section>`;
+      return `<section class="rl-section"><header><h2>${escapeHtml(c.name)}<small>${items.length} 个资源</small></h2></header><div class="rl-grid">${items.map((m) => renderResourceCard(m, 'catalog')).join('')}</div></section>`;
     })
     .join('');
   const grid = listings.length > 0
     ? cards
     : '<p class="rl-empty">资源整理中，稍后回来看看。</p>';
-  const title = '知识图谱资源库 — 现成可导入 AI 的结构化知识底座 | Molio 墨流';
-  const desc = '从红楼梦、史记、资治通鉴等经史典籍，到专业领域的积累，逐部提取实体与概念、建立关联，加工成结构化的知识底座：你可以顺着图谱阅读探索，Claude Code、Codex 也能立即在它上面工作。微信支付后自动解锁下载，兼容 Obsidian。';
+  const title = '知识图谱与 Obsidian 知识库下载｜在线试读 Markdown 资源包 | Molio 墨流';
+  const desc = '浏览文学、历史、学科与专业知识库。先读样例、查看目录和交付清单，再选择免费或付费的 Markdown 资源包。下载解压后可用 Obsidian 或 Molio 打开。';
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -711,6 +791,7 @@ export function renderListingPage(listings: MarketListing[]): string {
 <meta name="twitter:description" content="${escapeHtml(desc)}">
 <meta name="twitter:image" content="${SITE_BASE}/images/brand.webp">
 
+${RESOURCE_LINK_STYLES}
 ${itemListJsonLd(listings)}
 </head>
 <body>
@@ -720,9 +801,9 @@ ${NAV}
   <header class="rl-hero">
     <div>
       <div class="rl-eyebrow">MOLIO / RESOURCE LIBRARY</div>
-      <h1>让知识，<span>即刻可用。</span></h1>
-      <p class="rl-intro">为学习、研究与工作，找到下一份有用的积累。</p>
-      <p class="rl-sub">从经史典籍与专业资料中提取实体与概念、建立关联，加工成结构化的知识底座：你顺着图谱阅读探索，Claude Code、Codex 立即在它上面工作。</p>
+      <h1>知识图谱与知识库下载</h1>
+      <p class="rl-intro">下载 Markdown 资源包，用 Obsidian 或 Molio 打开。</p>
+      ${renderReadingPicks(listings)}
     </div>
     <div>
       <div class="rl-searchbox">
@@ -793,7 +874,7 @@ ${FOOTER}
   if (grid) {
     grid.addEventListener('click', function (e) {
       var btn = e.target.closest('.rl-buy');
-      if (!btn) return;
+      if (!btn || !btn.dataset.id) return;
       e.preventDefault();
       var r = byId(decodeURIComponent(btn.getAttribute('data-id')));
       if (!r) return;
