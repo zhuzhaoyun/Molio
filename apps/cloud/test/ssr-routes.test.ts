@@ -311,6 +311,93 @@ test('SSR 商品页：MarketContent 渲染事实卡/问答/范围/样例/FAQ', a
 });
 
 
+// ── 组合推荐（2026-12-08）：配置驱动的商品组合互挂 ──
+// 古籍组：成员页挂全套入口（打包价 vs 单买合计价格锚）、全套页反挂成员、列表页分类 banner。
+// K12 组：四科互挂「配套科目」，只显单项价格——K12 打包商品维持搁置（年更价值假设），
+// 组合块不得出现打包/合购话术，避免预置 ¥129 锚毒化后续会员制定价。
+// 全套商品用保留哨兵 ID 占位（U/L 不在 ULID 字母表，永远不会与真实商品冲突）；
+// 真实全景包上架后把 PRODUCT_GROUPS 里的哨兵换成真实 ULID，入口/banner 即自动点亮。
+const GUJI_BUNDLE_SENTINEL = '01M0BUNDLE0000000000000000';
+const GUJI_A = '01M10RZP9118BA6YRBZ1D4FKM2'; // 资治通鉴
+const GUJI_B = '01M111M5CSYX96FTKGC3V1QC2T'; // 明史
+const K12_A = '01M4PZPNGWR1YZ1W9GGVTJG82N'; // 高中数学
+const K12_B = '01M61964GV2SHWHHG0WAJ10MGV'; // 高中物理
+
+test('SSR 商品页：K12 组合组互挂「配套科目」——单项价格、无打包话术', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: K12_A, name: '高中数学知识图谱', categoryId: 'education' }));
+  await marketStore.insertListing(listing({ id: K12_B, name: '高中物理知识库', categoryId: 'education', priceCents: 2990 }));
+  const html = await (await app.request(`/resource/${K12_A}.html`)).text();
+  assert.ok(html.includes('data-testid="product-group-related"'), '组合块渲染');
+  const sec = html.slice(html.indexOf('配套科目'));
+  assert.ok(sec.includes(`/resource/${K12_B}.html`), '互链到同组成员');
+  assert.ok(sec.includes('高中物理知识库'));
+  assert.ok(sec.includes('¥29.9'), '单项价格可见');
+  assert.ok(!sec.includes('打包') && !sec.includes('合购'), 'K12 组不出现合购话术');
+  const htmlB = await (await app.request(`/resource/${K12_B}.html`)).text();
+  assert.ok(htmlB.includes(`/resource/${K12_A}.html`), '反向也互挂');
+});
+
+test('SSR 商品页：组合组不足 2 件在售成员、或访问非成员 → 不渲染', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: K12_A, name: '高中数学知识图谱', categoryId: 'education' }));
+  await marketStore.insertListing(listing({ id: '01JABCDE0000000000000099', name: '无关商品', categoryId: 'engineering' }));
+  const alone = await (await app.request(`/resource/${K12_A}.html`)).text();
+  assert.ok(!alone.includes('配套科目'), '仅 1 件在售成员不渲染');
+  const outsider = await (await app.request('/resource/01JABCDE0000000000000099.html')).text();
+  assert.ok(!outsider.includes('配套科目'), '非成员页不渲染');
+});
+
+test('SSR 商品页：古籍成员页挂全套入口——打包价 vs 单买合计价格锚', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: GUJI_A, name: '资治通鉴知识图谱', categoryId: 'history-literature', priceCents: 990 }));
+  await marketStore.insertListing(listing({ id: GUJI_B, name: '明史知识图谱', categoryId: 'history-literature', priceCents: 1690 }));
+  await marketStore.insertListing(listing({ id: GUJI_BUNDLE_SENTINEL, name: '古籍全景包', categoryId: 'history-literature', priceCents: 4990 }));
+  const html = await (await app.request(`/resource/${GUJI_A}.html`)).text();
+  assert.ok(html.includes('data-testid="product-group-bundle"'), '全套入口渲染');
+  assert.ok(html.includes(`/resource/${GUJI_BUNDLE_SENTINEL}.html`), '链接指向全套商品页');
+  assert.ok(html.includes('古籍全景包'));
+  assert.ok(html.includes('¥49.9'), '打包价取全套商品实时定价');
+  assert.ok(html.includes('¥26.8'), '单买合计由成员实时价格求和（9.9+16.9）');
+});
+
+test('SSR 商品页：全套商品页反挂成员清单', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: GUJI_A, name: '资治通鉴知识图谱', categoryId: 'history-literature', priceCents: 990 }));
+  await marketStore.insertListing(listing({ id: GUJI_B, name: '明史知识图谱', categoryId: 'history-literature', priceCents: 1690 }));
+  await marketStore.insertListing(listing({ id: GUJI_BUNDLE_SENTINEL, name: '古籍全景包', categoryId: 'history-literature', priceCents: 4990 }));
+  const html = await (await app.request(`/resource/${GUJI_BUNDLE_SENTINEL}.html`)).text();
+  assert.ok(html.includes('data-testid="product-group-members"'), '成员清单渲染');
+  assert.ok(html.includes(`/resource/${GUJI_A}.html`), '反链成员');
+  assert.ok(html.includes('资治通鉴知识图谱'));
+  assert.ok(html.includes('¥9.9'), '成员单项价格可见');
+});
+
+test('SSR 商品页：全套未上架 → 古籍成员不渲染全套块（无死链）', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: GUJI_A, name: '资治通鉴知识图谱', categoryId: 'history-literature', priceCents: 990 }));
+  await marketStore.insertListing(listing({ id: GUJI_B, name: '明史知识图谱', categoryId: 'history-literature', priceCents: 1690 }));
+  const html = await (await app.request(`/resource/${GUJI_A}.html`)).text();
+  assert.ok(!html.includes('product-group-bundle'), '无全套入口块');
+  assert.ok(!html.includes(GUJI_BUNDLE_SENTINEL), '不输出哨兵死链');
+});
+
+test('资源列表页：古籍分类挂全套 banner（打包价锚），其他分类与全套未上架时不挂', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({ id: GUJI_A, name: '资治通鉴知识图谱', categoryId: 'history-literature', priceCents: 990 }));
+  await marketStore.insertListing(listing({ id: K12_A, name: '高中数学知识图谱', categoryId: 'education', priceCents: 9850 }));
+  await marketStore.insertListing(listing({ id: GUJI_BUNDLE_SENTINEL, name: '古籍全景包', categoryId: 'history-literature', priceCents: 4990 }));
+  const html = await (await app.request('/resources.html')).text();
+  assert.equal((html.match(/data-testid="group-banner"/g) ?? []).length, 1, 'banner 仅出现在配置指定的古籍分类');
+  assert.ok(html.includes(`/resource/${GUJI_BUNDLE_SENTINEL}.html`), 'banner 指向全套商品页');
+  assert.ok(html.includes('打包 ¥49.9'), 'banner 带打包价锚');
+  // 全套未上架 → 无 banner
+  const { app: app2, marketStore: store2 } = await bootSsrApp();
+  await store2.insertListing(listing({ id: GUJI_A, name: '资治通鉴知识图谱', categoryId: 'history-literature', priceCents: 990 }));
+  const html2 = await (await app2.request('/resources.html')).text();
+  assert.ok(!html2.includes('data-testid="group-banner"'), '全套未上架不挂 banner');
+});
+
 test('SSR 商品页：只有 AI 自动起草的 draft 显示核对提示', async () => {
   const { app, marketStore } = await bootSsrApp();
   const base = JSON.parse(readFileSync(

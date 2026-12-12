@@ -296,6 +296,133 @@ function renderSampleHint(m: MarketListing): string {
   return `<p class="res-side-note" style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(0,0,0,.08)">想先看清到手是什么形式？可以先下载免费的两套：<a href="/resource/01M12YMV1144F4RZMX1HBK8GQ0.html">《周易》六十四卦全解</a> · <a href="/resource/01M114523M19P4J7GZMZ7E6188.html">老庄思想图谱</a>。结构与这件商品一致。</p>`;
 }
 
+// ── 组合推荐（2026-12-08）──
+//
+// 为什么放模板：组合互挂写进 15 份商品页文案要逐个粘贴且必然漂移；
+// 模板 + 配置一次部署覆盖全部成员页，价格全部从在售目录实时取（不打死在文案里）。
+// 与 RELATED_ARTICLES 同属「代码内配置」的第二真相，改组员要跟着改这里。
+
+/** 组合组配置：成员互挂 + 可选全套商品。 */
+export interface ProductGroupConfig {
+  key: string;
+  /** 组合块标题（如「配套科目」） */
+  title: string;
+  memberIds: string[];
+  /** 全套商品 id；空/缺省 = 尚未上架（该组不渲染任何块，无死链）。 */
+  bundleId?: string;
+  /** 列表页 banner 挂载的分类 id（仅挂这一个分类的 section） */
+  bannerCategoryId?: string;
+}
+
+export const PRODUCT_GROUPS: ProductGroupConfig[] = [
+  {
+    key: 'guji',
+    title: '古籍全套',
+    memberIds: [
+      '01M10RZP9118BA6YRBZ1D4FKM2', // 资治通鉴
+      '01M10WWK7WNMM61QNJJJXHNWS2', // 史记
+      '01M111M5CSYX96FTKGC3V1QC2T', // 明史
+      '01M35RVX9S3TQK6ZE0QT9J6NG4', // 三国
+      '01M2GAA83Q83CMQZPN40T9GQZ8', // 金瓶梅
+      '01M5MRDBHGE1QGF57EDJVQ0N6S', // 封神演义
+      '01M110NNMKNWXKBXT01HVJ06ZW', // 红楼梦
+      '01M12YMV1144F4RZMX1HBK8GQ0', // 周易（免费）
+      '01M114523M19P4J7GZMZ7E6188', // 老庄（免费）
+    ],
+    // ⚠️ 哨兵占位：U/L 不在 ULID 字母表，永远不会与真实商品冲突。
+    // 「古籍全景包」真实上架后，把哨兵替换为真实 ULID（一行改动），入口与 banner 即自动点亮。
+    bundleId: '01M0BUNDLE0000000000000000',
+    bannerCategoryId: 'history-literature',
+  },
+  {
+    key: 'k12',
+    title: '配套科目',
+    memberIds: [
+      '01M4PZPNGWR1YZ1W9GGVTJG82N', // 人教版高中数学五册
+      '01M61964GV2SHWHHG0WAJ10MGV', // 人教版高中物理六册
+      '01M60MKYN3N61GYKA6XPTBT2PQ', // 人教版高中化学五册
+      '01M60J26C7GJQDPYGV7Q9QB17V', // 高中地理五册
+    ],
+    // 无 bundleId：K12 打包商品维持搁置（年更价值假设未验证），
+    // 互挂只显单项价格，绝不出现打包/合购话术——避免预置锚价毒化后续会员制定价。
+  },
+];
+
+export interface ResolvedProductGroup {
+  key: string;
+  title: string;
+  /** 按配置顺序、仅保留当前在售的成员 */
+  members: MarketListing[];
+  /** 全套商品；未上架为 null */
+  bundle: MarketListing | null;
+  /** 在售成员价格合计（分）——实时求和，不打死在配置里 */
+  totalCents: number;
+  bannerCategoryId?: string;
+}
+
+/** 按当前在售目录解析组合组（service.list() 只吐在售条目，下架成员自动淡出）。 */
+export function resolveProductGroups(
+  all: MarketListing[],
+  groups: ProductGroupConfig[] = PRODUCT_GROUPS,
+): ResolvedProductGroup[] {
+  return groups.map((g) => {
+    const members = g.memberIds
+      .map((id) => all.find((l) => l.id === id))
+      .filter((l): l is MarketListing => !!l);
+    const bundle = g.bundleId ? all.find((l) => l.id === g.bundleId) ?? null : null;
+    return {
+      key: g.key,
+      title: g.title,
+      members,
+      bundle,
+      totalCents: members.reduce((s, m) => s + m.priceCents, 0),
+      ...(g.bannerCategoryId ? { bannerCategoryId: g.bannerCategoryId } : {}),
+    };
+  });
+}
+
+/** 商品页组合块：有全套的组挂全套入口/成员清单；无全套的组（K12）成员互挂单项价格。 */
+function renderProductGroupBlock(group: ResolvedProductGroup, currentId: string): string {
+  const { members, bundle } = group;
+  if (members.length < 2) return '';
+  if (bundle) {
+    if (currentId === bundle.id) {
+      return `<section class="res-section" data-testid="product-group-members">
+  <h2 class="res-section-title">这个全套包含的知识库</h2>
+  <p class="res-c-desc">以下 ${members.length} 部知识库也单卖：单买合计 ¥${formatPriceYuan(group.totalCents)}，全套打包价 ¥${formatPriceYuan(bundle.priceCents)}。</p>
+  <div class="res-grid">${members.map(renderResourceCard).join('')}</div>
+</section>`;
+    }
+    if (members.some((m) => m.id === currentId)) {
+      return `<section class="res-section" data-testid="product-group-bundle">
+  <h2 class="res-section-title">整套更划算</h2>
+  <p>这套同系列知识库有合售的全套：<a href="/resource/${encodeURIComponent(bundle.id)}.html">${escapeHtml(bundle.name)}</a>——打包 ¥${formatPriceYuan(bundle.priceCents)}，单买合计 ¥${formatPriceYuan(group.totalCents)}。</p>
+</section>`;
+    }
+    return '';
+  }
+  // 无全套的组：成员互挂，复用「相关资源」同款卡片网格（零新增 CSS）
+  if (!members.some((m) => m.id === currentId)) return '';
+  const others = members.filter((m) => m.id !== currentId);
+  if (others.length === 0) return '';
+  return `<section class="res-section" data-testid="product-group-related">
+  <h2 class="res-section-title">${escapeHtml(group.title)}</h2>
+  <div class="res-grid">${others.map(renderResourceCard).join('')}</div>
+</section>`;
+}
+
+function renderProductGroupBlocks(groups: ResolvedProductGroup[], currentId: string): string {
+  return groups.map((g) => renderProductGroupBlock(g, currentId)).filter(Boolean).join('\n');
+}
+
+/** 列表页分类 section 内的全套 banner（仅挂配置指定的分类，且全套已上架时）。 */
+function renderGroupBanner(groups: ResolvedProductGroup[], categoryId: string): string {
+  const g = groups.find((x) => x.bannerCategoryId === categoryId);
+  if (!g || !g.bundle) return '';
+  const b = g.bundle;
+  return `<a class="rl-desc" data-testid="group-banner" href="/resource/${encodeURIComponent(b.id)}.html" style="display:block;margin:0 0 12px;padding:10px 14px;border:1px solid rgba(0,0,0,.12);border-radius:8px">整套更划算：${escapeHtml(b.name)} — 打包 ¥${formatPriceYuan(b.priceCents)}（单买合计 ¥${formatPriceYuan(g.totalCents)}）→</a>`;
+}
+
 function renderRelated(related: MarketListing[]): string {
   if (related.length === 0) return '';
   // 复用列表页的卡片：全站一种卡片一套样式（原型 .card）
@@ -415,7 +542,7 @@ function renderContentSections(content: MarketContent): string {
  * 注意：正文内容全部服务端产出（爬虫零 JS 可读）；交互（登录门槛/支付/下载/灯箱）
  * 由 resource-hydrate.js 读 __LISTING__ 渐进增强，脚本加载前页面已完整可读。
  */
-export function renderProductPage(m: MarketListing, related: MarketListing[]): string {
+export function renderProductPage(m: MarketListing, related: MarketListing[], groups: ResolvedProductGroup[] = []): string {
   const url = productUrl(m.id);
   const content = m.content ?? null;
   const title = content?.seo?.title ?? `${m.name} — 知识图谱下载 | Molio`;
@@ -524,6 +651,7 @@ ${NAV}
       </aside>
     </div>
     ${renderArticleLink(m)}
+    ${renderProductGroupBlocks(groups, m.id)}
     ${renderRelated(related)}
   </div>
 </main>
@@ -662,13 +790,14 @@ function renderResourceCard(m: MarketListing): string {
  */
 export function renderListingPage(listings: MarketListing[]): string {
   const catalog = marketCatalogView(listings);
+  const groups = resolveProductGroups(listings);
   // 这里必须输出**全部**卡片，不能按分类截断到 6 条：列表页的 SEO 价值就在于这些
   // 指向商品详情页的内链（见 docs/2026-09-03-seo-strategy-resources.md），
   // 「每类只露 6 条」是 resource-catalog.js 拿到 DOM 之后的交互裁剪。
   const cards = catalog.categories
     .map((c) => {
       const items = listings.filter((m) => (m.category?.id ?? 'uncategorized') === c.id);
-      return `<section class="rl-section"><header><h2>${escapeHtml(c.name)}<small>${items.length} 个资源</small></h2></header><div class="rl-grid">${items.map(renderResourceCard).join('')}</div></section>`;
+      return `<section class="rl-section"><header><h2>${escapeHtml(c.name)}<small>${items.length} 个资源</small></h2></header>${renderGroupBanner(groups, c.id)}<div class="rl-grid">${items.map(renderResourceCard).join('')}</div></section>`;
     })
     .join('');
   const grid = listings.length > 0
