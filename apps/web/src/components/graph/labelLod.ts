@@ -14,15 +14,20 @@
  * syncLabels 里做（greedyLabelLayout），本模块只产出「按优先级排序的可见 key 列表」。
  */
 
-export interface LabelLodNode {
+export interface LabelPriority {
   key: string;
-  x: number;
-  y: number;
-  radius: number;
   degree: number;
   /** trunk 簇团 blob：直径豁免（远景簇名不消失，T2 行为不变） */
   forceShow?: boolean;
 }
+
+interface LabelPoint {
+  x?: number;
+  y?: number;
+  radius: number;
+}
+
+export interface LabelLodNode extends LabelPriority, LabelPoint {}
 
 export interface LabelLodInput {
   nodes: LabelLodNode[];
@@ -38,53 +43,48 @@ export interface LabelLodInput {
   maxOnScreen?: number;
 }
 
-/** 优先级：hovered(0) > neighbour(1) > forceShow(2) > 普通(3) */
-function priorityClass(node: LabelLodNode, hoveredKey: string | null, neighbourKeys: ReadonlySet<string>): number {
-  if (node.key === hoveredKey) return 0;
-  if (neighbourKeys.has(node.key)) return 1;
-  if (node.forceShow) return 2;
-  return 3;
+/** 图结构变化才重排。视口、缩放、焦点都不改变同级节点的顺序。 */
+export function rankLabels<T extends LabelPriority>(nodes: readonly T[]): T[] {
+  return [...nodes].sort((a, b) =>
+    b.degree - a.degree || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
-/** 按优先级有序的可见 key 列表（供引擎贪心碰撞检测按序放置）。 */
-export function selectLabels(input: LabelLodInput): string[] {
-  const {
-    nodes,
-    view,
-    k,
-    hoveredKey,
-    neighbourKeys,
-    minScreenDiameter = 8,
-    maxOnScreen = 60,
-  } = input;
-
-  const candidates: Array<{ node: LabelLodNode; cls: number }> = [];
-  for (const node of nodes) {
-    if (node.x == null || node.y == null) continue;
-    // 视口过滤：中心落在 rect 外扩 radius 的范围内（贴边节点标签可半出屏）
-    if (
-      node.x < view.x - node.radius ||
-      node.x > view.x + view.w + node.radius ||
-      node.y < view.y - node.radius ||
-      node.y > view.y + view.h + node.radius
-    ) {
-      continue;
-    }
-    const cls = priorityClass(node, hoveredKey, neighbourKeys);
-    // eligible：hovered 无条件（拍板 #2）；blob forceShow 豁免；neighbour 只享排序优先、
-    // 不豁免直径门（镜头远时关联点高亮但不显名——治汤的关键口径）
-    const eligible =
-      node.key === hoveredKey ||
-      !!node.forceShow ||
-      2 * node.radius * k >= minScreenDiameter;
-    if (eligible) candidates.push({ node, cls });
+/** 焦点变化时稳定分桶，hovered > neighbour > forceShow > 普通。 */
+export function prioritizeLabels<T extends LabelPriority>(
+  ranked: readonly T[],
+  { hoveredKey, neighbourKeys }: Pick<LabelLodInput, 'hoveredKey' | 'neighbourKeys'>,
+): T[] {
+  const hovered: T[] = [], neighbours: T[] = [], forced: T[] = [], rest: T[] = [];
+  for (const n of ranked) {
+    if (n.key === hoveredKey) hovered.push(n);
+    else if (neighbourKeys.has(n.key)) neighbours.push(n);
+    else if (n.forceShow) forced.push(n);
+    else rest.push(n);
   }
+  return hovered.concat(neighbours, forced, rest);
+}
 
-  candidates.sort((a, b) => {
-    if (a.cls !== b.cls) return a.cls - b.cls;
-    if (a.node.degree !== b.node.degree) return b.node.degree - a.node.degree;
-    return a.node.key < b.node.key ? -1 : a.node.key > b.node.key ? 1 : 0;
-  });
+/** 每帧读取实时坐标，按优先级找到足够的可见标签就停。 */
+export function selectRankedLabels<T extends LabelPriority>(
+  ordered: readonly T[],
+  { view, k, hoveredKey, minScreenDiameter = 8, maxOnScreen = 60 }: Omit<LabelLodInput, 'nodes' | 'neighbourKeys'>,
+  position: (node: T) => LabelPoint,
+): T[] {
+  const selected: T[] = [];
+  for (const node of ordered) {
+    if (selected.length >= maxOnScreen) break;
+    const { x, y, radius } = position(node);
+    if (x == null || y == null) continue;
+    if (node.key !== hoveredKey && !node.forceShow && 2 * radius * k < minScreenDiameter) continue;
+    if (x < view.x - radius || x > view.x + view.w + radius ||
+        y < view.y - radius || y > view.y + view.h + radius) continue;
+    selected.push(node);
+  }
+  return selected;
+}
 
-  return candidates.slice(0, maxOnScreen).map((c) => c.node.key);
+/** 一次性调用入口。引擎在图或焦点变化时分别复用前两个阶段的结果。 */
+export function selectLabels(input: LabelLodInput): string[] {
+  const ordered = prioritizeLabels(rankLabels(input.nodes), input);
+  return selectRankedLabels(ordered, input, n => n).map(n => n.key);
 }

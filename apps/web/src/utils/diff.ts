@@ -18,28 +18,43 @@ export interface DiffLine {
  *          靠 type 区分增删。
  */
 export function lineDiff(oldText: string, newText: string): DiffLine[] {
+  if (oldText === newText) return [];
   const a = splitLines(oldText);
   const b = splitLines(newText);
   const out: DiffLine[] = [];
 
-  // LCS DP 表：lcs[i][j] = a[i..] 与 b[j..] 的最长公共子序列长度
-  const m = a.length;
-  const n = b.length;
-  const lcs: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  // 只为改动窗口建表。任一侧到达公共后缀时，剩余 LCS 长度恰为后缀长度，
+  // 因此表内可统一减去这个常数。回溯仍须逐行匹配重复行，不能直接丢弃后缀。
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  let m = a.length;
+  let n = b.length;
+  while (m > start && n > start && a[m - 1] === b[n - 1]) {
+    m--;
+    n--;
+  }
+  const lcs: Uint32Array[] = [];
+  for (let i = m; i >= start; i--) {
+    const row = new Uint32Array(n - start + 1);
+    lcs[i - start] = row;
+    if (i === m) continue;
+    const below = lcs[i - start + 1];
+    for (let j = n - 1; j >= start; j--) {
+      const col = j - start;
+      row[col] = a[i] === b[j] ? below[col + 1] + 1 : Math.max(below[col], row[col + 1]);
     }
   }
 
   // 回溯生成 diff
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
+  let i = start;
+  let j = start;
+  while (i < a.length && j < b.length) {
     if (a[i] === b[j]) {
       i++;
       j++;
-    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
+    } else if (i >= m || j >= n
+      ? a.length - i > b.length - j
+      : lcs[i - start + 1][j - start] >= lcs[i - start][j - start + 1]) {
       out.push({ type: 'del', text: a[i] });
       i++;
     } else {
@@ -47,19 +62,18 @@ export function lineDiff(oldText: string, newText: string): DiffLine[] {
       j++;
     }
   }
-  while (i < m) out.push({ type: 'del', text: a[i++] });
-  while (j < n) out.push({ type: 'add', text: b[j++] });
+  while (i < a.length) out.push({ type: 'del', text: a[i++] });
+  while (j < b.length) out.push({ type: 'add', text: b[j++] });
 
   return out;
 }
 
 /** 是否构成「有效」改动：至少有一条增或删（old/new 逐字相同则无变更可视）。 */
 export function hasRealChange(oldText: string, newText: string): boolean {
-  const d = lineDiff(oldText, newText);
-  return d.some((l) => l.type !== 'same');
+  return oldText.replace(/\r\n/g, '\n') !== newText.replace(/\r\n/g, '\n');
 }
 
 function splitLines(text: string): string[] {
-  // 统一换行并去尾部空行，让「只有尾随换行差异」不误报为增删
+  // 统一 CRLF，保留空行。
   return text.replace(/\r\n/g, '\n').split('\n');
 }

@@ -517,9 +517,33 @@ function vecAlive(vaultPath: string, rel: string): boolean {
 /** vec-only 命中的 snippet：fts 表的 content（层 1 影子索引，可索引文件必有）
  *  取头 60 字——没有关键词可高亮，给「这页讲什么」的头提示。 */
 function ftsHeadSnippet(db: SqliteDb, vaultId: string, rel: string): string {
-  const row = db.prepare('SELECT substr(content, 1, 60) AS head FROM vault_files_fts WHERE vault_id = ? AND file_path = ?')
-    .get(vaultId, rel) as { head?: string } | undefined;
+  // vault_id/file_path 在 FTS 中均为 UNINDEXED，直接匹配会让每条向量结果各扫一遍全库。
+  const row = db.prepare(`SELECT substr(content, 1, 60) AS head FROM vault_files_fts
+    WHERE rowid = (SELECT rowid FROM vault_files_state WHERE vault_id = ? AND file_path = ?)
+      AND vault_id = ? AND file_path = ?`).get(vaultId, rel, vaultId, rel) as { head?: string } | undefined;
   return (row?.head ?? '').replace(/\s+/g, ' ').trim();
+}
+
+type LexicalRow = { file_path: string; snip: string };
+// 只复用原始 SQL 候选，不跳过文件校验、补索引或向量查询。两个计数分别覆盖
+// 本连接写入和其他连接提交。事务内完全绕过，避免回滚后的结果被继续使用。
+const lexicalCache = new WeakMap<SqliteDb, { version: string; pages: Map<string, LexicalRow[]> }>();
+
+function lexicalPage(db: SqliteDb, vaultId: string, query: string, count: number, run: () => LexicalRow[]) {
+  if (db.inTransaction || count > 101) return run();
+  const version = db.prepare('SELECT total_changes()').pluck().get() + '/' + db.pragma('data_version', { simple: true });
+  let cache = lexicalCache.get(db);
+  if (!cache || cache.version !== version) {
+    cache = { version, pages: new Map() };
+    lexicalCache.set(db, cache);
+  }
+  const key = JSON.stringify([vaultId, query, count]);
+  const hit = cache.pages.get(key);
+  if (hit) return hit.slice();
+  const rows = run();
+  if (cache.pages.size >= 16) cache.pages.delete(cache.pages.keys().next().value!);
+  cache.pages.set(key, rows.slice());
+  return rows;
 }
 
 /**
@@ -598,25 +622,39 @@ export async function searchVaultFiles(
     }
   }
 
-  const runQuery = (): Array<{ file_path: string; snip: string }> => {
+  const runQuery = () => lexicalPage(db, vaultId, trimmed, deepN, () => {
     if (trimmed.length < 3) {
       // snippet 取匹配处 ±30（与旧 searchFiles 一致）——SearchPanel 靠 snippet 内
       // indexOf 高亮关键词，若取文件开头则 2 字中文查询（旗舰场景）的高亮全失效。
       const like = `%${trimmed.replace(/[\\%_]/g, '\\$&')}%`;
+      // 先按复合主键查前三页的路径。热门短词命中足够时，后面的文件不可能
+      // 排进本页。稀有短词保留原顺序扫描，避免对整库逐行随机读取 FTS。
+      const first = db.prepare(
+        `SELECT s.file_path, substr(f.content, max(1, instr(f.content, ?) - 30), length(?) + 60) AS snip
+         FROM (SELECT rowid AS rid, file_path FROM vault_files_state
+               WHERE vault_id = ? ORDER BY file_path LIMIT ?) s
+         CROSS JOIN vault_files_fts f
+         WHERE f.rowid = s.rid AND f.vault_id = ? AND f.file_path = s.file_path
+           AND f.content LIKE ? ESCAPE '\\'
+         ORDER BY s.file_path LIMIT ?`,
+      ).all(trimmed, trimmed, vaultId, Math.min(256, deepN * 3), vaultId, like, deepN) as LexicalRow[];
+      if (first.length === deepN) return first;
       return db.prepare(
         `SELECT file_path,
                 substr(content, max(1, instr(content, ?) - 30), length(?) + 60) AS snip
          FROM vault_files_fts
          WHERE vault_id = ? AND content LIKE ? ESCAPE '\\'
          ORDER BY file_path LIMIT ?`,
-      ).all(trimmed, trimmed, vaultId, like, deepN) as Array<{ file_path: string; snip: string }>;
+      ).all(trimmed, trimmed, vaultId, like, deepN) as LexicalRow[];
     }
+    // FTS5 的默认 rank 与 bm25(vault_files_fts) 相同，ORDER BY rank 可让
+    // 虚拟表内部处理排序和 LIMIT，避免为全部命中行取正文。
     return db.prepare(
       `SELECT file_path, snippet(vault_files_fts, 0, '', '', '…', 24) AS snip
        FROM vault_files_fts WHERE vault_files_fts MATCH ? AND vault_id = ?
-       ORDER BY bm25(vault_files_fts) LIMIT ?`,
-    ).all(phrase, vaultId, deepN) as Array<{ file_path: string; snip: string }>;
-  };
+       ORDER BY rank LIMIT ?`,
+    ).all(phrase, vaultId, deepN) as LexicalRow[];
+  });
 
   let rows = runQuery();
   // truncated 按剔除前的原始命中数判定：limit+1 条命中里若被剔掉几条，再拿
@@ -628,6 +666,7 @@ export async function searchVaultFiles(
   // 用旧 i 继续走新数组，新榜在旧长度之后的行逃过校验，脏行直通结果）。
   // 只重试一次，防「改了又改」循环。
   const vaultRoot = path.resolve(vaultPath);
+  const lookup = db.prepare('SELECT mtime, size FROM vault_files_state WHERE vault_id = ? AND file_path = ?');
   for (let attempt = 0; attempt < 2; attempt++) {
     let needsRequery = false;
     for (let i = rows.length - 1; i >= 0; i--) {
@@ -645,8 +684,7 @@ export async function searchVaultFiles(
         rows.splice(i, 1);
         continue;
       }
-      const shadow = db.prepare('SELECT mtime, size FROM vault_files_state WHERE vault_id = ? AND file_path = ?')
-        .get(vaultId, rel) as { mtime: number; size: number } | undefined;
+      const shadow = lookup.get(vaultId, rel) as { mtime: number; size: number } | undefined;
       if (shadow && (shadow.mtime !== Math.floor(stat.mtimeMs) || shadow.size !== stat.size)) {
         indexVaultFile(db, vaultId, vaultPath, rel); // 外部修改：重索引这一份
         needsRequery = true; // 内容可能变了，整榜重查一次

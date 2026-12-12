@@ -34,6 +34,29 @@ test.describe('Graph as tab', () => {
   });
   test.afterAll(async () => { if (vault) await cleanupTempVault(vault); });
 
+  test('标签按需显示，拖动结束后恢复，镜头缩放后保持屏幕字号', async ({ page }) => {
+    await page.goto(`/knowledge?vault=${vault.id}&panel=graph`);
+    await page.waitForFunction(() => (window.__graphEngine?.getVisibleLabelCount() ?? 0) > 0);
+    const hidden = await page.evaluate(() => {
+      const engine = window.__graphEngine!;
+      engine.setMotionMode(true);
+      const count = engine.getVisibleLabelCount();
+      engine.setMotionMode(false);
+      engine.focusNode('alpha.md', { targetK: 2, durationMs: 100 });
+      return count;
+    });
+    expect(hidden).toBe(0);
+    await expect.poll(() => page.evaluate(() => {
+      const engine = window.__graphEngine!;
+      const { k } = engine.getViewport();
+      const labels = (engine as unknown as {
+        labelsLayer: { children: { visible: boolean; scale: { x: number } }[] };
+      }).labelsLayer.children.filter(label => label.visible);
+      return Math.abs(k - 2) < 0.01 && labels.length > 0 &&
+        labels.every(label => Math.abs(label.scale.x * k - 1) < 0.001);
+    })).toBe(true);
+  });
+
   test('NavRail 图谱 opens a graph tab in the KB workspace', async ({ page }) => {
     // Hold vault resolution until after the click: the graph intent must survive
     // opening the page before its per-vault tab store has been created, AND the

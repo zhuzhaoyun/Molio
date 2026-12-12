@@ -12,7 +12,7 @@ import type Database from 'better-sqlite3';
 import { getVault, listExternalRoots } from '../core/db.js';
 import type { ExternalRootRef } from '../core/external-roots.js';
 import { GraphCache } from '../core/graph-cache.js';
-import { filterLocalGraph } from '../core/graph-build.js';
+import { filterCachedLocalGraph } from '../core/graph-build.js';
 import { buildGraphInWorker, getGraphPositions } from '../core/vault-worker.js';
 import { vaultPathMissing, vaultPathMissingMessage } from '../core/knowledge.js';
 import { REFINE_COVERAGE, type GraphData, type GraphScope } from '@molio/contracts';
@@ -127,7 +127,7 @@ export function graphRoutes(
         scopeType === 'file' ? { type: 'file', path: scopePath, depth } : { type: 'dir', path: scopePath };
       // 局部图 = 同一张全量图做一次过滤：缓存全量图，切 scope 就不用重扫整库
       const full = await buildGraphCached(cache, vault, isCacheable, externalRefs(db, vault.id));
-      return c.json(filterLocalGraph(full, scope));
+      return c.json(filterCachedLocalGraph(full, scope));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to build local graph';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);

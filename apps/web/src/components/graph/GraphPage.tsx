@@ -15,7 +15,7 @@ import { useI18n } from '../../i18n';
 import { useActiveVault, useActiveVaultId, vaultStore } from '../../stores/vaultStore';
 import { navigationHistoryStore, useNavigationHistory } from '../../stores/navigationHistoryStore';
 import { useGraphSettings } from './useGraphSettings';
-import { graphFingerprint, refreshDebounceMs } from './refreshPolicy';
+import { sameGraph, refreshDebounceMs } from './refreshPolicy';
 import {
   buildTrunkScene,
   resolveTrunkView,
@@ -227,9 +227,6 @@ export function GraphPage({
   // 供防抖与去重读取的最新值（不进 deps，避免把它们变成 effect 触发器）
   const graphDataRef = useRef<GraphData | null>(null);
   graphDataRef.current = graphData;
-  // 上一次「已采纳」数据的指纹（连同它所属的库+scope 键）：两者都相同才跳过 setGraphData
-  // （对象不换 → 下游重排不跑）
-  const fingerprintRef = useRef<{ key: string; fingerprint: string } | null>(null);
   // 展示中数据所属的库+scope 键：用来区分「换 scope」（必须有在途反馈）与后台自动刷新（不该闪）
   const shownKeyRef = useRef<string | null>(null);
   const [scopeLoading, setScopeLoading] = useState(false);
@@ -286,15 +283,14 @@ export function GraphPage({
     req
       .then((data) => {
         if (cancelled) return;
-        // 指纹去重：库变了 ≠ 图谱变了。往 raw/ 拷个 PDF、改个错别字同样会推 tree-changed，
+        // 快照去重：库变了 ≠ 图谱变了。往 raw/ 拷个 PDF、改个错别字同样会推 tree-changed，
         // 而重建一次要重跑整轮力导向仿真；数据没变就保持原对象，下游 setData/重排全不跑。
         // 但去重只在**同一库 + 同一 scope** 内成立：换 scope 时哪怕内容逐字节相同
         // （两个不同的空子图正是如此）也必须采纳，否则界面停在上一个 scope 上不动。
         lastGraphRequest.current = { key: dedupKey, tick: refreshTick };
-        const fingerprint = graphFingerprint(data);
-        const prev = fingerprintRef.current;
-        if (prev && prev.key === dedupKey && prev.fingerprint === fingerprint) return;
-        fingerprintRef.current = { key: dedupKey, fingerprint };
+        const prev = graphDataRef.current;
+        if (prev && shownKeyRef.current === dedupKey && sameGraph(prev, data)) return;
+        graphDataRef.current = data;
         shownKeyRef.current = dedupKey;
         setGraphData(data);
       })
@@ -306,7 +302,8 @@ export function GraphPage({
           // and this useEffect will re-fire with the new activeVaultId.
           vaultStore.setActiveVaultId(null);
           setError(null);
-          fingerprintRef.current = null;
+          graphDataRef.current = null;
+          shownKeyRef.current = null;
           setGraphData(null);
         } else {
           // 刷新失败保留旧图，只报错（图还在，用户不必重新等一次布局）。

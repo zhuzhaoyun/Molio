@@ -104,6 +104,9 @@ function localMoving(layer: LayerGraph): Int32Array {
   while (improved && passes++ < 100) {
     improved = false;
     for (let i = 0; i < n; i++) {
+      // 只连 hub 的卫星在剔除 hub 后没有邻居。首轮已经独立成组，
+      // 后续重复换新标签只会把整层强行拖到 100 轮上限。
+      if (passes > 1 && adj[i]!.size === 0) continue;
       const ci = comm[i]!;
       ctot[ci] = ctot[ci]! - deg[i]!; // 摘出 i
 
@@ -116,14 +119,22 @@ function localMoving(layer: LayerGraph): Int32Array {
 
       let best = -1; // -1 = 孤立自成社区
       let bestGain = 0;
-      let bestKey = nodeKeys[i]!;
+      // 仅平票时才需要最小 key。普通候选逐一遍历整个社区会让星形图退化成平方级。
+      let bestKey: string | undefined = nodeKeys[i]!;
       for (const [c, w] of weightsTo) {
         const gain = w - (ctot[c]! * deg[i]!) / m2;
-        const k = minKeyOf(members[c]!, nodeKeys);
-        if (gain > bestGain + 1e-12 || (Math.abs(gain - bestGain) <= 1e-12 && k < bestKey)) {
+        if (gain > bestGain + 1e-12) {
           best = c;
           bestGain = gain;
-          bestKey = k;
+          bestKey = undefined;
+        } else if (Math.abs(gain - bestGain) <= 1e-12) {
+          bestKey ??= minKeyOf(members[best]!, nodeKeys);
+          const k = minKeyOf(members[c]!, nodeKeys);
+          if (k < bestKey) {
+            best = c;
+            bestGain = gain;
+            bestKey = k;
+          }
         }
       }
       if (best === -1) best = freeLabel++; // 全部候选不优于孤立 → 孤立

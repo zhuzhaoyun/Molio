@@ -32,7 +32,9 @@ function buildAbsRun(vaultPath: string) {
     // 这条以前挂在 INDEX.md 上 —— 元文件已归折叠区，±diff 覆盖必须落在真正的产出文档上。
     { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: review } },
     { type: 'tool_result', toolUseId: 'r1', content: '全文 318 字', isError: false },
-    { type: 'tool_use', id: 'w2', name: 'Edit', input: { file_path: review, old_string: '全文 318 字', new_string: '全文 319 字' } },
+    { type: 'tool_use', id: 'w2', name: 'Edit', input: {
+      file_path: review, old_string: '摘要\n全文 318 字\n结尾', new_string: '摘要\n全文 319 字\n结尾',
+    } },
     { type: 'tool_result', toolUseId: 'w2', content: '已更新', isError: false },
     // 覆写既有文档的 Write（先 Read 过）→ 必须是「更新」而不是「新建」：判据是会话内
     // 该路径出现过没有，不是用了哪个工具（用户报障即「每次都显示新建」）。

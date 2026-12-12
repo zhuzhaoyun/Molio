@@ -37,6 +37,18 @@ function graph(nodes: GraphNode[], edges: GraphEdge[]): GraphData {
   return { nodes, edges, deadLinks: [] };
 }
 
+it('多段链并组后每个节点只出现一次，输入顺序不影响簇编号或成员顺序', () => {
+  const nodes = Array.from({ length: 160 }, (_, i) => md(`n${i}.md`));
+  const edges = nodes.slice(1).map((n, i) => ({ source: nodes[i]!.key, target: n.key }));
+  const result = detectCommunities(graph(nodes, edges), { minNodes: 0, recurseCap: 30 });
+  assert.deepEqual(result, detectCommunities(graph([...nodes].reverse(), edges), { minNodes: 0, recurseCap: 30 }));
+  assert.deepEqual(result.clusters.flatMap(c => c.memberIds).sort(), nodes.map(n => n.key).sort());
+  for (const c of result.clusters) {
+    assert.deepEqual(c.memberIds, [...c.memberIds].sort());
+    if (c.children) assert.deepEqual(c.children.flatMap(child => child.memberIds).sort(), c.memberIds);
+  }
+});
+
 /** 两个不相连的团（可指定不同文件夹），返回节点与边 */
 function twoCliques(folderA: string, keysA: string[], folderB: string | null, keysB: string[]) {
   const nodes = [

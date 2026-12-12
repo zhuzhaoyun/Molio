@@ -3,7 +3,28 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
-import { buildGraph } from '../../src/core/graph-build.js';
+import { buildGraph, filterCachedLocalGraph, filterLocalGraph } from '../../src/core/graph-build.js';
+
+it('局部图保留原图顺序、邻居间的边和共享死链，缓存按图快照隔离', () => {
+  const dir = makeVault(['a/x.md', '[[z]] [[y]] [[lost]]'], ['a/y.md', '[[z]] [[lost]]'],
+    ['b/z.md', '[[lost]]'], ['b/isolated.md', '']);
+  for (let i = 0; i < 24; i++) writeFileSync(join(dir, i + '.md'), '');
+  const graph = buildGraph(dir);
+  const scope = { type: 'dir', path: 'a' } as const;
+  assert.deepEqual(filterLocalGraph(graph, scope).nodes.map(n => n.key), ['a/x.md', 'a/y.md', '__dead__lost']);
+  for (const path of ['a/x.md', 'a/y.md', 'b/z.md', 'not-found.md', 'b/isolated.md']) {
+    const file = { type: 'file', path, depth: 1 } as const;
+    assert.deepEqual(filterCachedLocalGraph(graph, file), filterLocalGraph(graph, file));
+    const empty = { ...graph, edges: [], nodes: [], deadLinks: [] };
+    assert.deepEqual(filterCachedLocalGraph(empty, file).nodes, []);
+  }
+});
+
+it('混合行内代码、围栏和普通链接，重叠区间不会吞掉后面的正文', () => {
+  const body = '`[[hidden]]` [[yes]]\n```md\n`[[hidden2]]`\n[[hidden3]]\n```\n[[after]]';
+  const graph = buildGraph(makeVault(['source.md', body.repeat(80)]));
+  assert.deepEqual(graph.deadLinks.map(d => d.targetName), ['yes', 'after']);
+});
 
 /**
  * core/graph-build.ts 的实现不变量（与 test/routes/graph.test.ts 的解析行为测试互补）。

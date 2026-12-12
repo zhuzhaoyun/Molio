@@ -21,6 +21,13 @@ function clique(prefix: string, n: number): { keys: string[]; edges: Array<{ sou
 }
 
 describe('louvainCommunities', () => {
+  it('mixed isolated vertices stay separate from connected components', () => {
+    const core = clique('main/', 6);
+    const isolated = Array.from({ length: 80 }, (_, i) => 'z' + i + '.md').sort();
+    const groups = louvainCommunities([...isolated, ...core.keys], core.edges);
+    assert.deepEqual(groups, [core.keys, ...isolated.map(k => [k])]);
+  });
+
   it('two dense clusters with one bridge split into two communities', () => {
     const a = clique('a/', 6);
     const b = clique('b/', 6);

@@ -75,6 +75,7 @@
 
 | 文档 | 主题 |
 |---|---|
+| [2026-12-13-performance.md](2026-12-13-performance.md) | 大库图谱、搜索、文件树和会话性能实测与复测方法 |
 | [desktop-dev-guide.md](desktop-dev-guide.md) | 桌面开发环境构建与运行指南（活文档） |
 | [user-module-design.md](user-module-design.md) | 云端认证服务设计（auth.molio.cn 已上线） |
 | [hermes-agent-design.md](hermes-agent-design.md) | Hermes/ACP 运行时接入设计（runtime 在产品内） |
