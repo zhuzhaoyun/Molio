@@ -21,6 +21,7 @@ function makeDeps() {
       sendMessage: () => {},
       flushPendingReply: () => {},
       createRun: async () => `run-${++runSeq}`,
+      getBufferedEvents: () => [],
       onEvent: (runId: string, h: Handler) => {
         handlers.set(runId, h);
         return () => handlers.delete(runId);

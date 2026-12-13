@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import timers from 'node:timers/promises';
 import QRCode from 'qrcode';
 import type Database from 'better-sqlite3';
 import type { RunManager } from '../RunManager.js';
@@ -15,7 +16,7 @@ import {
 import { MessageDedup } from '../channels/message-dedup.js';
 import { chunkText } from '../channels/text-chunker.js';
 import { getActiveVaultCwd } from '../channels/active-vault-cwd.js';
-import { DEFAULT_BASE_URL, WeixinApi } from './client.js';
+import { DEFAULT_BASE_URL, WeixinApi, WeixinRequestError } from './client.js';
 import { buildMolioPrompt, buildWeixinFrameMessage, buildWeixinReuseMessage, parseWeixinMessage } from './message.js';
 import { materializeAttachments } from './media.js';
 import type {
@@ -30,6 +31,7 @@ import { UploadMediaType } from './types.js';
 const SESSION_EXPIRED_CODE = -14;
 const QR_LOGIN_TIMEOUT_MS = 8 * 60 * 1000;
 const QR_MAX_REFRESHES = 10;
+const QR_RETRY_DELAYS_MS = [1_000, 2_000];
 const TEXT_CHUNK_LIMIT = 4000;
 /** Dedup window for received message_id (matches feishu). */
 const DEDUP_TTL_MS = 7 * 60 * 60 * 1000;
@@ -242,35 +244,44 @@ export class WeixinService implements ChannelSink {
   }
 
   private async loginLoop(api: WeixinApi, abortSignal: AbortSignal): Promise<void> {
+    const signal = AbortSignal.any([abortSignal, AbortSignal.timeout(QR_LOGIN_TIMEOUT_MS)]);
+    // Retry only the failed login GET. In particular, a reset during a scan
+    // must not replace the code the user is already confirming.
+    const request = async <T>(get: () => Promise<T>): Promise<T> => {
+      for (let attempt = 0; ; attempt++) {
+        signal.throwIfAborted();
+        try {
+          const result = await get();
+          signal.throwIfAborted();
+          return result;
+        } catch (err) {
+          const delay = QR_RETRY_DELAYS_MS[attempt];
+          if (!(err instanceof WeixinRequestError) || !err.retryable || delay === undefined) throw err;
+          await timers.setTimeout(delay, undefined, { signal });
+        }
+      }
+    };
     try {
-      let refreshes = 0;
-      const deadline = Date.now() + QR_LOGIN_TIMEOUT_MS;
-      let qr = await api.fetchQrCode();
-
-      while (!abortSignal.aborted && Date.now() < deadline) {
-        let qrcode = qr.qrcode ?? '';
-        let qrcodeContent = qr.qrcode_img_content ?? '';
-        if (!qrcode) throw new Error('Weixin QR response did not include qrcode');
-
-        this.status.qrcodeUrl = await toQrDataUrl(qrcodeContent || qrcode);
+      for (let refresh = 0; refresh < QR_MAX_REFRESHES; refresh++) {
+        const qr = await request(() => api.fetchQrCode(signal));
+        const qrcode = qr.qrcode;
+        if (!qrcode) throw new Error('微信未返回登录二维码，请重新连接。');
+        const image = await toQrDataUrl(qr.qrcode_img_content || qrcode);
+        signal.throwIfAborted();
+        this.status.qrcodeUrl = image;
         this.status.loginStatus = 'waiting_scan';
 
-        while (!abortSignal.aborted && Date.now() < deadline) {
-          const status = await api.pollQrStatus(qrcode);
+        while (true) {
+          const status = await request(() => api.pollQrStatus(qrcode, signal));
+          signal.throwIfAborted();
           if (status.status === 'scaned') {
             this.status.loginStatus = 'scanned';
           } else if (status.status === 'expired') {
-            refreshes += 1;
-            if (refreshes >= QR_MAX_REFRESHES) throw new Error('Weixin QR code expired too many times');
-            qr = await api.fetchQrCode();
-            qrcode = qr.qrcode ?? '';
-            qrcodeContent = qr.qrcode_img_content ?? '';
-            this.status.qrcodeUrl = await toQrDataUrl(qrcodeContent || qrcode);
-            this.status.loginStatus = 'waiting_scan';
-            continue;
+            this.status.qrcodeUrl = '';
+            break;
           } else if (status.status === 'confirmed') {
             const token = status.bot_token ?? '';
-            if (!token) throw new Error('Weixin login confirmed without bot_token');
+            if (!token) throw new Error('微信未返回登录凭据，请重新连接。');
             const credentials: WeixinCredentials = {
               token,
               baseUrl: status.baseurl ?? api.baseUrl,
@@ -292,16 +303,19 @@ export class WeixinService implements ChannelSink {
             return;
           }
 
-          await this.sleep(1_000, abortSignal);
+          await timers.setTimeout(1_000, undefined, { signal });
         }
       }
-
-      if (!abortSignal.aborted) throw new Error('Weixin QR login timed out');
+      throw new Error('微信二维码已过期，请重新连接。');
     } catch (err) {
       if (abortSignal.aborted) return;
+      this.transitionTo('error');
       this.status.loginStatus = 'error';
       this.status.connected = false;
-      this.status.lastError = err instanceof Error ? err.message : String(err);
+      this.status.qrcodeUrl = '';
+      this.status.lastError = signal.aborted ? '微信扫码超时，请重新连接。'
+        : err instanceof Error ? err.message : String(err);
+      if (err instanceof WeixinRequestError) console.warn(`[weixin] ${err.message}`);
     }
   }
 
@@ -309,6 +323,10 @@ export class WeixinService implements ChannelSink {
   private transitionTo(state: ConnectionState): void {
     this.connectionState = state;
     this.status.connectionState = state;
+    if (state === 'unhealthy') {
+      this.status.connected = false;
+      this.status.loginStatus = 'error';
+    }
   }
 
   /** Start the poll loop and health probe timer. Assumes this.api is set. */
@@ -346,7 +364,9 @@ export class WeixinService implements ChannelSink {
 
     // While polling normally, use the probe to detect silent hangs.
     // While unhealthy, use it to detect network recovery.
-    const healthy = await this.api.healthCheck();
+    const api = this.api;
+    const healthy = await api.healthCheck();
+    if (api !== this.api) return;
 
     if (healthy && this.connectionState === 'unhealthy') {
       // Network recovered — restart polling with existing credentials.
@@ -361,15 +381,14 @@ export class WeixinService implements ChannelSink {
       this.pollAbort?.abort();
       this.pollAbort = null;
       this.transitionTo('unhealthy');
-      this.status.connected = false;
-      this.status.lastError = 'Network unreachable (detected by health probe). Waiting for recovery...';
+      this.status.lastError = '微信连接检测失败，网络恢复后会自动重连。';
     }
   }
 
   private async pollLoop(abortSignal: AbortSignal): Promise<void> {
     while (!abortSignal.aborted && this.api) {
       try {
-        const response = await this.api.getUpdates(this.cursor);
+        const response = await this.api.getUpdates(this.cursor, abortSignal);
 
         // If we were aborted while waiting for getUpdates, exit cleanly.
         if (abortSignal.aborted) break;
@@ -408,7 +427,7 @@ export class WeixinService implements ChannelSink {
         // Network/API error — transition to unhealthy and let the health
         // probe handle recovery detection instead of blind retries.
         this.status.lastError = err instanceof Error ? err.message : String(err);
-        this.status.connected = false;
+        if (err instanceof WeixinRequestError) console.warn(`[weixin] ${err.message}`);
         this.transitionTo('unhealthy');
         return;
       }
@@ -419,7 +438,6 @@ export class WeixinService implements ChannelSink {
     // the health probe can attempt recovery.
     if (this.connectionState === 'polling' && !abortSignal.aborted) {
       this.transitionTo('unhealthy');
-      this.status.connected = false;
     }
   }
 
@@ -504,19 +522,31 @@ export class WeixinService implements ChannelSink {
   }
 
   async sendText(toUserId: string, text: string): Promise<void> {
-    if (!this.api) return;
+    const api = this.api;
+    if (!api) return;
     const contextToken = this.contextTokens.get(toUserId);
     if (!contextToken) return;
 
-    for (const chunk of chunkText(text, TEXT_CHUNK_LIMIT)) {
-      const response = await this.api.sendText(toUserId, chunk, contextToken);
-      const ret = Number(response.ret ?? 0);
-      const errcode = Number(response.errcode ?? 0);
-      if (ret === SESSION_EXPIRED_CODE || errcode === SESSION_EXPIRED_CODE) {
-        this.contextTokens.delete(toUserId);
-        this.persistContextTokens();
-        return;
+    // Keep outbound failures separate from getUpdates. A rejected reply must
+    // not tear down polling, and retrying a POST could duplicate a message.
+    try {
+      for (const chunk of chunkText(text, TEXT_CHUNK_LIMIT)) {
+        const response = await api.sendText(toUserId, chunk, contextToken);
+        if (api !== this.api) return;
+        const ret = Number(response.ret ?? 0);
+        const errcode = Number(response.errcode ?? 0);
+        if (ret === SESSION_EXPIRED_CODE || errcode === SESSION_EXPIRED_CODE) {
+          this.contextTokens.delete(toUserId);
+          this.persistContextTokens();
+        }
+        if (ret !== 0 || errcode !== 0) {
+          throw new WeixinRequestError(`微信发送消息失败（错误码 ${errcode || ret}）`, false);
+        }
       }
+    } catch (err) {
+      if (api !== this.api) return;
+      this.status.lastError = err instanceof WeixinRequestError ? err.message : '微信发送消息失败，请检查连接。';
+      console.warn(`[weixin] ${this.status.lastError}`);
     }
   }
 
@@ -580,15 +610,5 @@ export class WeixinService implements ChannelSink {
     // overwritten with a stale vault by the web App's startup sync effect.
     // See channels/active-vault-cwd.ts (2026-10 微信入库进错库 incident).
     return getActiveVaultCwd(this.db) || loadConfig().defaultCwd || cfg.defaultCwd;
-  }
-
-  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      signal?.addEventListener('abort', () => {
-        clearTimeout(timer);
-        resolve();
-      }, { once: true });
-    });
   }
 }
