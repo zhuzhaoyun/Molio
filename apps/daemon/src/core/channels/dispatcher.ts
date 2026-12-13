@@ -6,7 +6,7 @@ import { extractOutboundMedia } from './outbound-media.js';
 import { citationPathsFromToolUse, formatCitationBlock } from '../citations.js';
 import type { ChannelSink } from './types.js';
 
-const RUN_REPLY_TIMEOUT_MS = 5 * 60 * 1000;
+const PROGRESS_NOTICE_MS = 5 * 60 * 1000;
 /**
  * Hard cap on the per-user pending queue. The daemon is single-user local, so
  * a flood of messages from one user is almost always a stuck agent rather
@@ -99,6 +99,7 @@ interface UserRunState {
   runId: string;
   busy: boolean;
   queue: QueuedMessage[];
+  stopForwarding?: () => void;
 }
 
 /** A message buffered while a turn is in flight for the same user. */
@@ -175,15 +176,14 @@ export class ChannelDispatcher {
       const reuseMessage = this.deps.reuseTurnReminder
         ? this.deps.reuseTurnReminder(rawUserText)
         : runMessage;
+      const afterId = this.deps.runManager.getLastEventId(state.runId);
       this.deps.runManager.sendMessage(state.runId, reuseMessage);
-      this.deps.sink.onActiveRun?.(state.runId);
-      await this.deps.sink.sendText(userId, 'Molio 正在处理...');
-      this.spawnForward(state.runId, userId, conversationId, agentId, cwd);
-      return;
+      return this.forwardRunReply(state, req, afterId);
     }
 
     // No reusable run — cancel any stale tracked run for this user, then spawn.
     if (state) {
+      state.stopForwarding?.();
       this.deps.runManager.cancelRun(state.runId, 'channel:stale-run-replaced');
       this.userRuns.delete(userId);
     }
@@ -203,34 +203,9 @@ export class ChannelDispatcher {
       conversationId,
       history,
     });
-    this.userRuns.set(userId, { runId, busy: true, queue: [] });
-    this.deps.sink.onActiveRun?.(runId);
-    await this.deps.sink.sendText(userId, 'Molio 正在处理...');
-    this.spawnForward(runId, userId, conversationId, agentId, cwd);
-  }
-
-  /**
-   * Fire-and-forget wrapper for `forwardRunReply` — guarantees that any
-   * rejection (failed createRun teardown, sendText throw, etc.) becomes a
-   * logged error + user-facing message instead of an unhandledRejection.
-   */
-  private spawnForward(
-    runId: string,
-    userId: string,
-    conversationId: string,
-    agentId: string,
-    cwd: string | undefined,
-  ): void {
-    this.forwardRunReply(runId, userId, conversationId, agentId, cwd).catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(
-        `[${this.deps.channelLabel}] forwardRunReply failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      void this.deps.sink.sendText(
-        userId,
-        `Molio 处理失败：${err instanceof Error ? err.message : String(err)}`,
-      ).catch(() => {});
-    });
+    const fresh: UserRunState = { runId, busy: true, queue: [] };
+    this.userRuns.set(userId, fresh);
+    return this.forwardRunReply(fresh, req, 0);
   }
 
   /**
@@ -263,6 +238,7 @@ export class ChannelDispatcher {
   cancelUser(userId: string): void {
     const state = this.userRuns.get(userId);
     if (!state) return;
+    state.stopForwarding?.();
     this.deps.runManager.cancelRun(state.runId, 'channel:cancel-user');
     this.userRuns.delete(userId);
   }
@@ -274,30 +250,43 @@ export class ChannelDispatcher {
     }
   }
 
-  private async forwardRunReply(
-    runId: string,
-    userId: string,
-    conversationId: string,
-    agentId: string,
-    cwd: string | undefined,
-  ): Promise<void> {
+  private forwardRunReply(state: UserRunState, req: DispatchRequest, afterId: number): Promise<void> {
+    const { runId } = state;
+    const { userId, conversationId, agentId, cwd } = req;
+    const { sink, runManager, channelLabel } = this.deps;
+    sink.onActiveRun?.(runId);
     let reply = '';
     let settled = false;
     let unsubscribe: (() => void) | null = null;
     /** 本轮读过的文件（依据清单来源）；只拼进 IM 出站文本，不进落库正文。 */
     const cited: string[] = [];
 
-    const finish = async (text: string, opts?: { cancelRun?: boolean; withCitations?: boolean }) => {
-      if (settled) return;
+    // Subscribe before the first network round trip. Serialize outgoing notices
+    // with the final answer, but never let a failed notice lose the result.
+    const notify = async (text: string) => {
+      try {
+        await sink.sendText(userId, text);
+      } catch {
+        console.warn(`[${channelLabel}] progress notification failed run=${runId}`);
+      }
+    };
+    let progress = Promise.resolve().then(() => notify('Molio 正在处理...'));
+    // RunManager owns the model/tool idle watchdogs. A long article may be
+    // making progress for longer than five minutes.
+    const timer = setTimeout(() => {
+      progress = progress.then(() => notify('Molio 仍在处理，完成后会在这里回复。如需停止并开启新会话，请发送 /new。'));
+    }, PROGRESS_NOTICE_MS);
+    timer.unref?.();
+
+    const stop = () => {
       settled = true;
       unsubscribe?.();
       clearTimeout(timer);
-      // On timeout we give up on this turn's reply; cancel the run so a
-      // queued follow-up spawns fresh instead of writing into a run that is
-      // still grinding on the previous message.
-      if (opts?.cancelRun) {
-        this.deps.runManager.cancelRun(runId, 'channel:reply-timeout');
-      }
+      state.stopForwarding = undefined;
+    };
+    state.stopForwarding = stop;
+
+    const deliver = async (text: string, withCitations: boolean) => {
       // Pull out <attach/> markers: those files are delivered as real IM
       // attachments; the markers are stripped from `cleanText` so the phone
       // never sees a local path. Delivery is explicit-only — files the AI
@@ -306,28 +295,36 @@ export class ChannelDispatcher {
       const { items, text: cleanText } = extractOutboundMedia(text, cwd);
       // 依据清单只拼进 IM 文本，不进落库正文（桌面端已渲染依据条，且 SaveToKb
       // 存库不该带这段）。
-      const citationBlock = opts?.withCitations ? formatCitationBlock(cited) : null;
+      const citationBlock = withCitations ? formatCitationBlock(cited) : null;
       this.deps.conversations.appendAssistantMessage(conversationId, cleanText || text, { agentId, runId });
+      await progress;
+      if (this.userRuns.get(userId) !== state) return;
       if (cleanText) {
-        await this.deps.sink.sendText(userId, citationBlock ? cleanText + citationBlock : cleanText);
+        await sink.sendText(userId, citationBlock ? cleanText + citationBlock : cleanText);
       }
       for (const item of items) {
-        await this.deps.sink.sendMediaFile(userId, item);
+        await sink.sendMediaFile(userId, item);
       }
-      // Stale-run cleanup: if the run is no longer receptive AND there's
-      // nothing queued to drain into a fresh spawn, drop the per-user entry
-      // now so it doesn't linger forever (the entry would otherwise sit in
-      // userRuns with a dead runId until the user sends the next message).
-      const state = this.userRuns.get(userId);
-      if (state && state.runId === runId && state.queue.length === 0
-          && !this.deps.runManager.canAcceptMessage(runId)) {
-        this.userRuns.delete(userId);
-      }
-      // Drain the next queued message (no-op if queue empty).
-      this.drainQueue(userId);
+    };
+
+    const finish = (text: string, withCitations = false) => {
+      if (settled) return;
+      stop();
+      void deliver(text, withCitations).catch(() => {
+        console.warn(`[${channelLabel}] reply delivery failed run=${runId}`);
+      }).finally(() => {
+        // A late send after /new must not drain the replacement conversation.
+        if (this.userRuns.get(userId) !== state) return;
+        if (!state.queue.length && !runManager.canAcceptMessage(runId)) {
+          this.userRuns.delete(userId);
+        } else {
+          this.drainQueue(userId);
+        }
+      });
     };
 
     const handleEvent = (event: AgentEvent) => {
+      if (settled) return;
       if (event.type === 'text_delta') {
         if (reply.length < REPLY_MAX_CHARS) {
           reply += event.delta;
@@ -346,40 +343,33 @@ export class ChannelDispatcher {
       }
 
       if (event.type === 'error') {
-        void finish(`Molio 处理失败：${event.message}`);
-        return;
-      }
-
-      if (event.type === 'turn_end') {
-        const text = reply.trim();
-        void finish(text || 'Molio 已完成处理，但没有返回文本内容。', { withCitations: true });
+        finish(`Molio 处理失败：${event.message}`);
         return;
       }
 
       if (event.type === 'status' && (event.label === 'failed' || event.label === 'canceled')) {
-        void finish(`Molio 运行已${event.label === 'failed' ? '失败' : '取消'}。`);
+        finish(`Molio 运行已${event.label === 'failed' ? '失败' : '取消'}。`);
         return;
       }
 
-      if (event.type === 'status' && event.label === 'completed') {
-        const text = reply.trim();
-        void finish(text || 'Molio 已完成处理，但没有返回文本内容。', { withCitations: true });
+      if ((event.type === 'turn_end' && event.stopReason !== 'tool_use') ||
+          (event.type === 'status' && event.label === 'completed')) {
+        finish(reply.trim() || 'Molio 已完成处理，但没有返回文本内容。', true);
       }
     };
 
-    const timer = setTimeout(() => {
-      void finish(
-        reply.trim() || `Molio 仍在处理，稍后可在桌面端查看运行：${runId}`,
-        { cancelRun: true },
-      );
-    }, RUN_REPLY_TIMEOUT_MS);
-    timer.unref?.();
-
-    unsubscribe = this.deps.runManager.onEvent(runId, handleEvent);
+    // No await between subscribing and replaying. The cursor excludes earlier
+    // turns on the same process, including their terminal events.
+    unsubscribe = runManager.onEvent(runId, handleEvent);
     if (!unsubscribe) {
-      clearTimeout(timer);
-      await this.deps.sink.sendText(userId, `Molio 已创建运行，但无法订阅结果：${runId}`);
+      finish(`Molio 已创建运行，但无法订阅结果：${runId}`);
+    } else {
+      for (const record of runManager.getBufferedEvents(runId, afterId) ?? []) {
+        handleEvent(record.data as AgentEvent);
+        if (settled) break;
+      }
     }
+    return progress;
   }
 }
 

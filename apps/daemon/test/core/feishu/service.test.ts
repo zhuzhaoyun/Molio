@@ -345,6 +345,8 @@ describe('FeishuService', () => {
       };
 
       canAcceptMessage = (runId: string): boolean => this.created.has(runId);
+      getLastEventId = () => 0;
+      getBufferedEvents = () => [];
 
       sendMessage = (runId: string, message: string): void => {
         this.sendMessageCalls.push({ runId, message });

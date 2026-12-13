@@ -178,9 +178,7 @@ describe('WeixinService state machine — integration', () => {
       return healthCheckResult;
     };
 
-    // beginLogin() 的 QR 登录循环在后台真实请求微信服务器：fetchQrCode /
-    // pollQrStatus 不带超时参数，走 undici 默认 ~30s headersTimeout，会把
-    // 测试进程挂到 --test-timeout=30000 边界（全量并行下必现 flaky）。
+    // 避免 beginLogin() 的 QR 登录循环在后台真实请求微信服务器。
     // 桩成即时返回的「永不过期、永不确认」：登录循环空转不写凭证，
     // afterEach 的 stop() 正常收尾。
     originalFetchQrCode = WeixinApi.prototype.fetchQrCode;
@@ -238,6 +236,7 @@ describe('WeixinService state machine — integration', () => {
 
     const status = service.getStatus();
     assert.equal(status.connectionState, 'unhealthy');
+    assert.equal(status.loginStatus, 'error', 'channel panel must not label a failed connection as logged in');
     assert.equal(status.connected, false);
     assert.ok(status.lastError?.includes('ECONNRESET'));
 
@@ -290,6 +289,7 @@ describe('WeixinService state machine — integration', () => {
 
     const status = service.getStatus();
     assert.equal(status.connectionState, 'polling', 'Should recover to polling after successful health probe');
+    assert.equal(status.loginStatus, 'logged_in');
     assert.equal(status.connected, true);
     assert.ok(getUpdatesCallCount > callsBeforeRecovery, 'Should resume getUpdates after recovery');
   });
@@ -313,7 +313,8 @@ describe('WeixinService state machine — integration', () => {
     const status = service.getStatus();
     assert.equal(status.connectionState, 'unhealthy', 'Health probe should detect silent hang');
     assert.equal(status.connected, false);
-    assert.ok(status.lastError?.includes('health probe'));
+    assert.equal(status.loginStatus, 'error');
+    assert.ok(status.lastError?.includes('自动重连'));
   });
 
   it('beginLogin() cleans up existing polling before starting QR flow', async () => {

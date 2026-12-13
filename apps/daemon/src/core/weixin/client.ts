@@ -88,12 +88,45 @@ function buildHeaders(token = ''): Record<string, string> {
   return headers;
 }
 
-async function readJson(res: Response): Promise<Record<string, unknown>> {
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Weixin API ${res.status}: ${text || res.statusText}`);
+/** Safe for the channel panel and support logs. Never include QR query strings,
+ * response bodies, credentials or the raw exception from the network stack. */
+export class WeixinRequestError extends Error {
+  constructor(message: string, readonly retryable: boolean) {
+    super(message);
   }
-  return await res.json() as Record<string, unknown>;
+}
+
+function networkCode(err: unknown): string {
+  const cause = err instanceof Error ? err.cause ?? err : err;
+  const detail = cause instanceof AggregateError ? cause.errors[0] ?? cause : cause;
+  const code = (detail as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(code) ? code : 'NETWORK_ERROR';
+}
+
+async function requestJson(
+  url: string, phase: string, timeoutMs: number, init: RequestInit, signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const host = new URL(url).hostname;
+  try {
+    const res = await fetch(url, { ...init, signal: requestSignal });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new WeixinRequestError(`微信${phase}失败（${host}，HTTP ${res.status}）`, res.status >= 500);
+    }
+    return await res.json() as Record<string, unknown>;
+  } catch (err) {
+    if (signal?.aborted || err instanceof WeixinRequestError) throw err;
+    const code = timeout.aborted ? 'ETIMEDOUT' : networkCode(err);
+    const cert = /CERT|TLS|SSL|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code);
+    const reason = cert ? '证书或 TLS 校验失败，请检查系统时间和代理设置'
+      : err instanceof SyntaxError ? '返回内容异常，请检查网络登录状态'
+      : /ENOTFOUND|EAI_AGAIN/.test(code) ? '域名解析失败，请检查 DNS 或切换网络'
+      : /TIMEOUT|ETIMEDOUT/.test(code) ? '连接超时，请检查网络和代理设置'
+      : '网络连接失败，请检查网络和代理设置';
+    throw new WeixinRequestError(`微信${phase}失败，${reason}（${host}，${code}）`, !cert && !(err instanceof SyntaxError));
+  }
 }
 
 export interface FetchQrCodeResponse {
@@ -120,32 +153,24 @@ export class WeixinApi {
     this.cdnBaseUrl = cdnBaseUrl;
   }
 
-  async post(endpoint: string, body: Record<string, unknown>, timeoutMs = 15_000): Promise<Record<string, unknown>> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const baseInfo = (body.base_info && typeof body.base_info === 'object')
-        ? body.base_info as Record<string, unknown>
-        : {};
-      body.base_info = {
-        ...baseInfo,
-        channel_version: baseInfo.channel_version ?? CHANNEL_VERSION,
-      };
-
-      const res = await fetch(`${ensureTrailingSlash(this.baseUrl)}${endpoint}`, {
-        method: 'POST',
-        headers: buildHeaders(this.token),
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      return await readJson(res);
-    } finally {
-      clearTimeout(timer);
-    }
+  async post(endpoint: string, body: Record<string, unknown>, timeoutMs = 15_000, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const baseInfo = (body.base_info && typeof body.base_info === 'object')
+      ? body.base_info as Record<string, unknown>
+      : {};
+    body.base_info = {
+      ...baseInfo,
+      channel_version: baseInfo.channel_version ?? CHANNEL_VERSION,
+    };
+    const phase = endpoint === 'ilink/bot/getupdates' ? '接收消息' : '发送消息';
+    return requestJson(`${ensureTrailingSlash(this.baseUrl)}${endpoint}`, phase, timeoutMs, {
+      method: 'POST',
+      headers: buildHeaders(this.token),
+      body: JSON.stringify(body),
+    }, signal);
   }
 
-  async getUpdates(cursor: string): Promise<Record<string, unknown>> {
-    return this.post('ilink/bot/getupdates', { get_updates_buf: cursor }, 40_000);
+  async getUpdates(cursor: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return this.post('ilink/bot/getupdates', { get_updates_buf: cursor }, 40_000, signal);
   }
 
   async sendText(toUserId: string, text: string, contextToken: string): Promise<Record<string, unknown>> {
@@ -377,21 +402,20 @@ export class WeixinApi {
     }
   }
 
-  async fetchQrCode(): Promise<FetchQrCodeResponse> {
+  async fetchQrCode(signal?: AbortSignal): Promise<FetchQrCodeResponse> {
     const url = `${ensureTrailingSlash(this.baseUrl)}ilink/bot/get_bot_qrcode?bot_type=${BOT_TYPE}`;
-    const res = await fetch(url);
-    return await readJson(res) as FetchQrCodeResponse;
+    return requestJson(url, '获取二维码', 15_000, {}, signal);
   }
 
-  async pollQrStatus(qrcode: string): Promise<PollQrStatusResponse> {
+  async pollQrStatus(qrcode: string, signal?: AbortSignal): Promise<PollQrStatusResponse> {
     const url = `${ensureTrailingSlash(this.baseUrl)}ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`;
-    const res = await fetch(url, {
+    // A normal "wait" long poll can take ~35s. Allow for connection setup.
+    return requestJson(url, '查询扫码状态', 60_000, {
       headers: {
         'iLink-App-Id': 'bot',
         'iLink-App-ClientVersion': DEFAULT_CLIENT_VERSION,
       },
-    });
-    return await readJson(res) as PollQrStatusResponse;
+    }, signal);
   }
 
   /**
