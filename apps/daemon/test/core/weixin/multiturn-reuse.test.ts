@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -132,7 +132,7 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
       db,
       sink: {
         sendText: async (_, text) => { await onSend(text); sent.push(text); },
-        sendMediaFile: async () => {},
+        sendMediaFile: async (_, item) => { sent.push(item.fileName); },
       },
       buildPrompt: (text) => text,
       frameFirstTurn: buildWeixinFrameMessage,
@@ -473,5 +473,24 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, ['Molio 正在处理...']);
     assert.equal(listMessages(db, conversationId).length, 1);
+  });
+
+  it('drops an already queued progress notice if /new wins before delivery', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await dispatch(payload('first'));
+    t.mock.timers.tick(300_000);
+    dispatcher.cancelUser('u1');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['Molio 正在处理...']);
+  });
+
+  it('does not start an attachment upload if /new arrived during the text send', async () => {
+    writeFileSync(join(cwdDir, 'old.pdf'), 'test');
+    await dispatch(payload('send file'));
+    onSend = async () => { dispatcher.cancelUser('u1'); };
+    mock.emit('run-1', { type: 'text_delta', delta: 'report<attach path="old.pdf"/>' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    await settle();
+    assert.deepEqual(sent, ['Molio 正在处理...', 'report']);
   });
 });

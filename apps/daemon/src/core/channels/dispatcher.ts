@@ -264,6 +264,7 @@ export class ChannelDispatcher {
     // Subscribe before the first network round trip. Serialize outgoing notices
     // with the final answer, but never let a failed notice lose the result.
     const notify = async (text: string) => {
+      if (this.userRuns.get(userId) !== state) return;
       try {
         await sink.sendText(userId, text);
       } catch {
@@ -274,7 +275,9 @@ export class ChannelDispatcher {
     // RunManager owns the model/tool idle watchdogs. A long article may be
     // making progress for longer than five minutes.
     const timer = setTimeout(() => {
-      progress = progress.then(() => notify('Molio 仍在处理，完成后会在这里回复。如需停止并开启新会话，请发送 /new。'));
+      progress = progress.then(() => {
+        if (!settled) return notify('Molio 仍在处理，完成后会在这里回复。如需停止并开启新会话，请发送 /new。');
+      });
     }, PROGRESS_NOTICE_MS);
     timer.unref?.();
 
@@ -303,6 +306,7 @@ export class ChannelDispatcher {
         await sink.sendText(userId, citationBlock ? cleanText + citationBlock : cleanText);
       }
       for (const item of items) {
+        if (this.userRuns.get(userId) !== state) return;
         await sink.sendMediaFile(userId, item);
       }
     };
