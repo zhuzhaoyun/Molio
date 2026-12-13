@@ -622,6 +622,10 @@ export function GraphPage({
         onTrunkClusterClick: (clusterId) => {
           enterClusterRef.current(clusterId);
         },
+        onZoomOutLayer: () => {
+          const depth = navStackRef.current.length;
+          if (trunkViewRef.current.active && depth > 1) exitToDepthRef.current(depth - 1);
+        },
         // hover 浮卡（T4）：payload 走 ref 校验——当前层场景解析不到该簇（members 层误
         // 触发等）就不显示；离场 null 立即收卡（引擎 pointerleave 不等 150ms 迟滞）。
         // **浅层口径**（OCR 修复）：只认当前场景顶层 blob——findClusterDeep 会命中后代
@@ -675,6 +679,8 @@ export function GraphPage({
   const prevTrunkActiveRef = useRef(false);
   useEffect(() => {
     if (!engine) return;
+    engine.setLayoutVault(!companion && shownKeyRef.current === graphDataKey(activeVaultId, scopeKey)
+      ? activeVaultId ?? null : null);
     // 任何 push 前先清在途场景过渡（T3 接线纪律）：刷新 fitView 路径不得被 transitionActive
     // 吞掉，也不许非 zoom 相机操作孤儿化在途 leg。
     engine.cancelTransition();
@@ -750,7 +756,9 @@ export function GraphPage({
       graphData?.positions && graphData.positions.length > 0
         ? new Map(graphData.positions.map(([k, x, y]) => [k, { x, y }]))
         : undefined;
-    engine.setData(engineData.nodes, engineData.edges, seedMap);
+    const groups = graphData?.communities?.clusters.flatMap(c =>
+      c.children?.length ? c.children.map(child => child.memberIds) : [c.memberIds]);
+    engine.setData(engineData.nodes, engineData.edges, seedMap, { groups });
     if (wasTrunk) engine.fitView({ animate: false }); // trunk→full：旧视口对着几十个对象的布局，无意义
 
     // ── 取景：对照副格 → 整张子图 fit；file → 圆心居中放大；dir → 子图 fit；全量图 → 整图 fit ──
@@ -1227,7 +1235,8 @@ export function GraphPage({
               className={`graph-icon-btn${trunkView.active ? ' is-active' : ''}`}
               onClick={() => updateSettings({ globalView: trunkView.active ? 'full' : 'trunk' })}
               disabled={trunkView.reason === 'filters'}
-              data-tooltip={trunkView.reason === 'filters' ? t('graph.trunkFiltersBlocked') : t('graph.viewModeToggle')}
+              data-tooltip={trunkView.reason === 'filters' ? t('graph.trunkFiltersBlocked')
+                : trunkView.active ? t('graph.zoomLayers') : t('graph.viewModeToggle')}
               aria-label={t('graph.viewModeToggle')}
               aria-pressed={trunkView.active}
               data-testid="graph-view-mode-toggle"

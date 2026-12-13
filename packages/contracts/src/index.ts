@@ -261,6 +261,7 @@ export type { CatalogQuery } from './catalog.js';
 // 图谱布局配方（H3 种子）——常量/纯函数/类型，零运行时依赖
 export {
   GRAPH_LAYOUT_RECIPE,
+  LARGE_GRAPH_NODES,
   collideRadiusValue,
   autoLinkStrength,
   REFINE_ALPHA_FULL,

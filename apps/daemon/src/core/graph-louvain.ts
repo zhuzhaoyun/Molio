@@ -69,8 +69,13 @@ export function louvainCommunities(nodeKeys: readonly string[], edges: ReadonlyA
   for (let level = 0; level < 4; level++) {
     const comm = localMoving(layer);
     if (new Set(comm).size === layer.n) break; // 本层不可再聚合
-    assign = assign.map((node) => comm[node]!);
-    layer = buildAggregated(layer, comm);
+    // 原始节点映射和下一层邻接矩阵必须共用连续编号。直接拿稀疏的社区
+    // 标签索引下一层会越界，把不同连通分量错误地并入同一组。
+    const labels = [...new Set(comm)].sort((a, b) => a - b);
+    const compact = new Map(labels.map((label, i) => [label, i]));
+    const next = comm.map(c => compact.get(c)!);
+    assign = assign.map(node => next[node]!);
+    layer = buildAggregated(layer, next, labels.length);
   }
 
   const groups = new Map<number, string[]>();
@@ -104,15 +109,15 @@ function localMoving(layer: LayerGraph): Int32Array {
   while (improved && passes++ < 100) {
     improved = false;
     for (let i = 0; i < n; i++) {
-      // 只连 hub 的卫星在剔除 hub 后没有邻居。首轮已经独立成组，
-      // 后续重复换新标签只会把整层强行拖到 100 轮上限。
-      if (passes > 1 && adj[i]!.size === 0) continue;
+      if (adj[i]!.size === 0) continue;
       const ci = comm[i]!;
       ctot[ci] = ctot[ci]! - deg[i]!; // 摘出 i
 
       // 邻接社区累计权重（整数键 Map 升序迭代 ⇒ 确定性）
       const weightsTo = new Map<number, number>();
       for (const [j, w] of adj[i]!) {
+        // 自环的两端会一起移动，计入度和，但不贡献移入某社区的增益。
+        if (j === i) continue;
         const cj = comm[j]!;
         weightsTo.set(cj, (weightsTo.get(cj) ?? 0) + w);
       }
@@ -137,7 +142,7 @@ function localMoving(layer: LayerGraph): Int32Array {
           }
         }
       }
-      if (best === -1) best = freeLabel++; // 全部候选不优于孤立 → 孤立
+      if (best === -1) best = members[ci]!.length === 1 ? ci : freeLabel++;
 
       if (best !== ci) {
         const old = members[ci]!;
@@ -176,23 +181,20 @@ function rowSums(adj: Array<Map<number, number>>): Float64Array {
 }
 
 /** phase-2：社区折叠为超节点，边权合并（簇内边 → 自环，双倍口径守恒）。 */
-function buildAggregated(layer: LayerGraph, comm: Int32Array): LayerGraph {
-  const ids = [...new Set(comm)].sort((a, b) => a - b);
-  const compact = new Map<number, number>(ids.map((c, i) => [c, i]));
-  const n = ids.length;
+function buildAggregated(layer: LayerGraph, comm: Int32Array, n: number): LayerGraph {
   const adj: Array<Map<number, number>> = Array.from({ length: n }, () => new Map<number, number>());
   let m2 = 0;
   for (let i = 0; i < layer.n; i++) {
     for (const [j, w] of layer.adj[i]!) {
-      const a = compact.get(comm[i]!)!;
-      const b = compact.get(comm[j]!)!;
+      const a = comm[i]!;
+      const b = comm[j]!;
       adj[a]!.set(b, (adj[a]!.get(b) ?? 0) + w);
       m2 += w; // 有向条目全计：无向边两方向 + 自环双倍 → m2 逐层守恒
     }
   }
   const nodeKeys = new Array<string>(n);
   for (let v = 0; v < layer.n; v++) {
-    const a = compact.get(comm[v]!)!;
+    const a = comm[v]!;
     const k = layer.nodeKeys[v]!;
     if (nodeKeys[a] === undefined || k < nodeKeys[a]!) nodeKeys[a] = k;
   }

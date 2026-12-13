@@ -60,6 +60,13 @@ export function Minimap({ engine, dark = false }: Props) {
     let viewGraph: { x: number; y: number; w: number; h: number } | null = null;
 
     let dragging = false;
+    // 缩放、平移只改变视口框。密集图每帧重画上万个半透明方点开销很高。
+    const dots = document.createElement('canvas');
+    dots.width = canvas.width;
+    dots.height = canvas.height;
+    const dotContext = dots.getContext('2d')!;
+    dotContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let lastRevision = -1;
     /** 按下点相对视口中心的偏移（graph 坐标）——抓矩形时不让它跳到光标中心 */
     let grabOffset = { x: 0, y: 0 };
 
@@ -110,12 +117,18 @@ export function Minimap({ engine, dark = false }: Props) {
       context.clip();
 
       // Draw dots for nodes
-      context.fillStyle = DOT;
-      for (const n of snap.nodes) {
-        const x = n.x * scale + offsetX;
-        const y = n.y * scale + offsetY;
-        context.fillRect(x - 1, y - 1, 2, 2);
+      const revision = engine!.getGeometryRevision();
+      if (lastRevision !== revision) {
+        lastRevision = revision;
+        dotContext.clearRect(0, 0, WIDTH, HEIGHT);
+        dotContext.fillStyle = DOT;
+        for (const n of snap.nodes) {
+          const x = n.x * scale + offsetX;
+          const y = n.y * scale + offsetY;
+          dotContext.fillRect(x - 1, y - 1, 2, 2);
+        }
       }
+      context.drawImage(dots, 0, 0, WIDTH, HEIGHT);
 
       // Viewport rectangle (graph coords → minimap coords)
       const vx = snap.view.x * scale + offsetX;

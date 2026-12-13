@@ -34,6 +34,64 @@ test.describe('Graph as tab', () => {
   });
   test.afterAll(async () => { if (vault) await cleanupTempVault(vault); });
 
+  test('大图批量绘制、局部拖动和重新打开后的坐标恢复', async ({ page }) => {
+    const nodes = Array.from({ length: 1800 }, (_, i) => ({
+      key: i + '.md', path: i + '.md', label: 'Node ' + i, linkCount: 4,
+    }));
+    const edges = nodes.flatMap((n, i) => [1, 7].map(delta => ({
+      source: n.key, target: nodes[(i + delta) % nodes.length].key,
+    })));
+    // Only stub the graph. Read/write coordinates through the actual daemon.
+    await page.route('**/api/graph/' + vault.id, route => route.fulfill({
+      json: { nodes, edges, deadLinks: [] },
+    }));
+    await page.goto(`/knowledge?vault=${vault.id}&panel=graph`);
+    await page.waitForFunction(() => window.__graphEngine?.getSnapshot()?.nodes.length === 1800);
+    const start = await page.evaluate(() => {
+      const e = window.__graphEngine!;
+      const snap = e.getSnapshot()!;
+      const rect = e.canvas.getBoundingClientRect();
+      const { tx, ty, k } = e.getViewport();
+      const n = snap.nodes[0];
+      return {
+        x: rect.left + (n.x + rect.width / 2) * k + tx,
+        y: rect.top + (n.y + rect.height / 2) * k + ty,
+        points: snap.nodes, state: e.getLayoutState(),
+        alpha: (e as unknown as { edgeBatch: { mesh: { alpha: number } } }).edgeBatch.mesh.alpha,
+      };
+    });
+    expect(start.state.batched).toBe(true);
+    expect(start.alpha).toBeGreaterThan(0);
+    expect(start.alpha).toBeLessThan(0.3);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 100, start.y + 40, { steps: 6 });
+    await expect.poll(() => page.evaluate(() => window.__graphEngine!.getLayoutState().localDrag)).toBe(true);
+    const saved = page.waitForResponse(r => r.url().includes('/layout/') && r.request().method() === 'PUT');
+    await page.mouse.up();
+    expect((await saved).status()).toBe(204);
+    const after = await page.evaluate(() => window.__graphEngine!.getSnapshot()!.nodes);
+    const moved = after.filter((n, i) => Math.hypot(n.x - start.points[i].x, n.y - start.points[i].y) > 0.01);
+    expect(moved.length).toBeGreaterThan(1);
+    expect(moved.length).toBeLessThanOrEqual(97);
+    expect(await page.evaluate(() => window.__graphEngine!.getSimState().alpha)).toBe(0);
+    await page.reload();
+    await page.waitForFunction(() => window.__graphEngine?.getLayoutState().restored === true);
+    const error = await page.evaluate(previous => {
+      const now = window.__graphEngine!.getSnapshot()!.nodes;
+      return Math.max(...now.map((p, i) => Math.hypot(previous[i].x - p.x, previous[i].y - p.y)));
+    }, after);
+    expect(error).toBeLessThan(0.001);
+    // Changing the layout recipe must invalidate the cached positions immediately.
+    const rescaled = await page.evaluate(() => {
+      const engine = window.__graphEngine!;
+      engine.setStyle({ nodeScale: 1.6 });
+      return { state: engine.getLayoutState(), nodes: engine.getSnapshot()!.nodes };
+    });
+    expect(rescaled.state.restored).toBe(false);
+    expect(rescaled.nodes.some((n, i) => Math.hypot(n.x - after[i].x, n.y - after[i].y) > 50)).toBe(true);
+  });
+
   test('标签按需显示，拖动结束后恢复，镜头缩放后保持屏幕字号', async ({ page }) => {
     await page.goto(`/knowledge?vault=${vault.id}&panel=graph`);
     await page.waitForFunction(() => (window.__graphEngine?.getVisibleLabelCount() ?? 0) > 0);

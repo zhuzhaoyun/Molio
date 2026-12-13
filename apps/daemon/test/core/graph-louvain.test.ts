@@ -21,6 +21,16 @@ function clique(prefix: string, n: number): { keys: string[]; edges: Array<{ sou
 }
 
 describe('louvainCommunities', () => {
+  it('折叠后继续合并模块度可提升的小组，且不同连通分量不能被混合', () => {
+    const keys = ['a', 'b', 'c'].flatMap(p => Array.from({ length: 60 }, (_, i) => p + i));
+    const edges = keys.flatMap((source, i) => [1, 3, 7].map(d => ({
+      source, target: source[0]! + ((i + d) % 60), weight: 1,
+    })));
+    const groups = louvainCommunities(keys, edges);
+    assert.ok(groups.length < 20, '多层收缩后不应仍是数十个 2～3 节点小组');
+    assert.deepEqual(groups.flat().sort(), [...keys].sort());
+    for (const members of groups) assert.equal(new Set(members.map(k => k[0])).size, 1);
+  });
   it('mixed isolated vertices stay separate from connected components', () => {
     const core = clique('main/', 6);
     const isolated = Array.from({ length: 80 }, (_, i) => 'z' + i + '.md').sort();

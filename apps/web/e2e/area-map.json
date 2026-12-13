@@ -209,6 +209,8 @@
         "apps/daemon/src/core/graph-build.ts",
         "apps/daemon/src/core/graph-cache.ts",
         "apps/daemon/src/core/graph-communities.ts",
+        "apps/daemon/src/core/graph-louvain.ts",
+        "packages/contracts/src/graph-layout.ts",
         "apps/daemon/src/core/graph-prerun.ts",
         "apps/daemon/src/core/vault-worker.ts",
         "apps/daemon/src/core/vault-worker-entry.ts"
@@ -222,6 +224,7 @@
         "graph-live-refresh",
         "graph-resize-flash",
         "graph-trunk",
+        "graph-12k",
         "graph-seed"
       ]
     },
@@ -818,6 +821,10 @@
     "graph-trunk": {
       "priority": "P1",
       "file": "graph-trunk.spec.ts"
+    },
+    "graph-12k": {
+      "priority": "P2",
+      "file": "graph-12k.spec.ts"
     },
     "skill-hub-real-install": {
       "priority": "P2",

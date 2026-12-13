@@ -441,6 +441,23 @@ test('选择残留回归（终审 Important-2）：trunk 选中簇后切全量�
 
 // ─── 进入式导航（T3）：点圆 = 进入单焦点模型 ───
 
+test('枝干视图滚轮逐级进退，小幅滚动只调整镜头', async ({ page }) => {
+  await gotoGraph(page);
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.move(leaf!.sx, leaf!.sy);
+  await page.mouse.wheel(0, -120);
+  await page.waitForTimeout(300);
+  expect(await crumbsCount(page)).toBe(0);
+  await page.mouse.wheel(0, -520);
+  await expect.poll(() => crumbsCount(page)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode())).toBe(false);
+  await page.waitForFunction(() => window.__graphEngine?.getLayoutState().transitioning === false);
+  await page.mouse.wheel(0, 620);
+  await expect.poll(() => crumbsCount(page)).toBe(0);
+  await waitForTrunkNodes(page);
+});
+
 test('点叶子簇进入成员层：真节点在场 + 面包屑 + Esc 返回 root', async ({ page }) => {
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
@@ -487,6 +504,8 @@ test('面包屑跳回任意级 + ‹返回按钮', async ({ page }) => {
   await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
 
   // 再进一层 → 点 ‹返回按钮 → 回上一层（root）
+  // 退出先换景再缩回全景，等镜头到位才计算下次点击的屏幕坐标。
+  await page.waitForFunction(() => window.__graphEngine?.getLayoutState().transitioning === false);
   const leaf2 = await findLeafBlobScreen(page);
   expect(leaf2).toBeTruthy();
   await page.mouse.click(leaf2!.sx, leaf2!.sy);
