@@ -65,6 +65,16 @@ describe('skills/builtin', () => {
     assert.ok(docling!.description.length > 0, 'description read from frontmatter (or fallback)');
   });
 
+  it('registers product help separately from diagnostics and exposes its actual instructions', () => {
+    seedBuiltinSkills(db, opts);
+    const help = listSkills(db).find((skill) => skill.id === 'molio-doc');
+    assert.equal(help?.kind, 'bundled');
+    assert.equal(help?.name, 'molio-doc');
+    const body = readBundledInstructions('molio-doc');
+    assert.ok(body.includes('DSH') && body.includes('知识库'));
+    assert.notEqual(body, readBundledInstructions('molio-doctor'));
+  });
+
   it('bundled seeds write NO library content dir (content ships with the app)', () => {
     seedBuiltinSkills(db, opts);
     for (const slug of BUILTIN_SKILLS) {

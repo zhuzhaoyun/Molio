@@ -18,7 +18,7 @@ function WIKI_INGEST_PROMPT(filePath: string, isDirectory = false): string {
  * 内容的问题走 wiki-query skill 检索而非凭记忆作答。
  *
  * 以「本库主题」为锚的条件式（与 vault `.claude/CLAUDE.md` 常驻规则同一措辞策略，
- * skill-installer 的 buildWikiQueryRuleBlock 已注入「本库主题：X」库名片）：只对
+ * skill-installer 的 molioRules 已注入「本库主题：X」库名片）：只对
  * 涉及本库主题的问题要求检索，明显无关的通用问题（闲聊、天气等）允许直接回答——
  * 无条件「不要凭训练记忆作答」反而有害（2026-10-24 用户反馈）。同时要求答案形状：
  * 直接给内容、不叙述检索过程——通用问题不该被包成一份检索失败报告（2026-10-26
@@ -32,10 +32,11 @@ function WIKI_INGEST_PROMPT(filePath: string, isDirectory = false): string {
  * （skill-installer 注入）覆盖通用/微信场景；此处针对专用 KB 问答面板再加确定性触发。
  */
 const WIKI_QUERY_DIRECTIVE =
-  '（知识库问答：若问题涉及本库主题，先用 wiki-query skill 检索相关页面再回答；明显无关的通用问题直接回答，无需检索。答案直接给内容，不要以检索过程或「本库没有收录」开场）';
+  '（知识库问答：Molio 使用问题先用 molio-doc，涉及本库主题先用 wiki-query，明显无关无需检索。直接回答，不要以检索过程或「本库没有收录」开场）';
 
 /** 已下线的旧版触发语（按下线时间倒序）。仅用于识别/剥离历史会话消息里的残留前缀。 */
 const LEGACY_WIKI_QUERY_DIRECTIVES = [
+  '（知识库问答：若问题涉及本库主题，先用 wiki-query skill 检索相关页面再回答；明显无关的通用问题直接回答，无需检索。答案直接给内容，不要以检索过程或「本库没有收录」开场）',
   // #369（2026-10-26）引入的条件式，本文案替换前的版本
   '（知识库问答：若问题涉及本库内容，请先用 wiki-query skill 读 wiki/INDEX.md 检索相关页面，基于库内材料回答；与本库明显无关的通用问题（如闲聊、天气）可直接回答，无需检索）',
   // 2026-10-24 之前的无条件版
@@ -48,7 +49,7 @@ export function WIKI_QUERY_TRIGGER(question: string): string {
 
 /**
  * 展示层剥离：用户气泡/复制/编辑只应见到用户自己的话，触发语是发给 agent 的
- * 指令、不是用户输入。仅精确匹配行首的已知触发语（现行 + 两版旧文案），其余
+ * 指令、不是用户输入。仅精确匹配行首的已知触发语（现行及旧文案），其余
  * 原样返回。消息体不动——daemon 存的仍是包裹后的原文。
  */
 export function stripWikiQueryTrigger(text: string): string {
@@ -68,8 +69,7 @@ export function stripWikiQueryTrigger(text: string): string {
  *   指令绝不可能是最后一行，标题才始终是用户自己的话。
  * - 前缀让 agent 自行判断「是不是在说 Molio 出问题」，拿不准先向用户确认——
  *   分类器只保守拦截，仍会有擦边消息漏进来，不能让指令本身变成劫持（#369 教训）。
- * - 显式声明「全程只读」：agent 跑在 --dangerously-skip-permissions 下，且知识库
- *   .claude/CLAUDE.md 有「缺工具自动安装」常驻规则，不声明的话体检可能顺手装软件。
+ * - 显式声明「全程只读」，防止诊断请求被误解为允许修改配置或安装软件。
  * - 只在 web 侧注入（应用内建 run），微信/飞书渠道不经过这里。
  */
 export const DIAGNOSE_DIRECTIVE =

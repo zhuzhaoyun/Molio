@@ -1,14 +1,13 @@
 ---
 name: wiki-build
-description: "构建/重建本地知识库的 Wiki。扫描 vault 中所有源文件，从中构建一个结构化的 wiki（源文件摘要、实体、概念、对比、概述页），创建分层 INDEX（根索引 + 各目录索引）/log/hot，密集交叉链接。支持超长源文件（百万字级小说等）：prep.mjs 确定性预处理 + 分层 digest 构建 + 断点续传。开工前先侦察源文件：扫描版走 OCR、电子版直接抽文字，电子版文字层被坏字体污染则先用 fontmap.py 清洗。支持含图源文件（扫描版教材、PPT、带插图的 PDF/论文）：docling 抽图 → media.mjs 归置与规范化 → 页面内 ![[ ]] 嵌入 → 图版对账。也能把旧单索引库的索引重构为分层布局。Triggers on: 构建 wiki, 重建 wiki, build wiki, 扫描源文件构建, 初始构建, 重新构建知识库, start wiki build, 重构索引, 索引分层, 索引迁移, restructure index, 图片入库, 图版, 插图, 带图的源文件, 扫描版教材, 教材入库, figure, image ingest."
-version: 2.6.0
+description: "根据全库源文件构建或重建分层 Wiki，支持长书、含图文档、断点续传和旧索引迁移。Triggers on: 构建 Wiki, 重建知识库, 重构索引, build wiki, rebuild wiki."
+version: 2.7.0
 ---
 
 # wiki-build: 构建 Wiki
 
 Wiki 不是一次性输出，而是持续增长的复利资产——每次构建、导入、查询都会让它更丰富。
 
-> **维护注记**：`wiki-*` 五件套（build/query/ingest/save/lint）同版本号共进——改任一 skill 时，五个 `version:` 一起 bump 到同一版本。
 > **路径约定**：`<skill_dir>` 为本 `wiki-build` 目录绝对路径；`<vault_path>` 为知识库根目录路径（在库根目录下工作时为 `.`）。
 
 ---
@@ -20,7 +19,7 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
 1. **目录结构、Frontmatter、分层 `INDEX.md`、`hot/log` 与 CJK 加粗规范**（必遵）：
    读取 `<skill_dir>/references/conventions.md`
 2. **源文件含 PDF / Office / 扫描件 / 插图**（开工前必读）：
-   读取 `<skill_dir>/references/pdf-and-media.md`（先跑跨平台 `probe-pdf.py` 区分扫描版、正常文字层、方正坏字体文字层，再走 `docling` + `media.mjs`）
+   读取 `<skill_dir>/references/pdf-and-media.md`。Office 优先用宿主技能，DSH 不自动下载转换器。
 3. **存在超长源文件（单文件 >1.5MB / 约 50 万中文字 / 单次读不完）**（必读）：
    读取 `<skill_dir>/references/large-source.md`（走 `build-lock` → `prep` → L1 `digests` → 分块 `curate` → `verify-drafts` → `place` 确定性管线，严禁单轮通读）
 4. **源文件是 XMind 思维导图（`.xmind`）**：严禁直接 `Read` 二进制原文件。先用同级 `wiki-ingest` 技能同款脚本提取结构化 Markdown 大纲再阅读/编译：
@@ -71,7 +70,7 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    记录 `wiki/log.md` 后即可收尾，不重建页面。
 2. **扫描与源文件侦察**：
    - 列出 `<vault_path>` 下所有非隐藏源文件（跳过 `wiki/` 与 `.molio/`）；
-   - 若存在 PDF，**先读 `references/pdf-and-media.md` 并运行 `probe-pdf.py`** 定性（扫描版 / 坏字体 / 正常电子版）；含图源文件先完成 `docling` + `media.mjs collect` 产出 `media-<主名>.md`。
+   - PDF、Office 或含图资料按 `references/pdf-and-media.md` 选择读取方式，核对正文、表格和图片。需要归置插图时用 `media.mjs collect` 产出 `media-<主名>.md`。
 3. **检查既有 Wiki**：若 `<vault_path>/wiki/INDEX.md` 已存在，先跑 `index-audit.mjs migrate` 确保已是分层索引，再读根 `INDEX.md` 与各目录 `INDEX.md`，增量补充更新、不重复建页。
 4. **按规模建页与安置**：
    - **普通规模源文件（≤1.5MB）**：通读源文件，按「建页粒度」与 `references/conventions.md` 创建 `source / entity / concept / comparison / overview` 页面，更新各目录 `wiki/<dir>/INDEX.md`。

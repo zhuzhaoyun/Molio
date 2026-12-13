@@ -36,7 +36,7 @@ Starting from zero? The [resource library](https://molio.cn/resources.html) ship
 
 **01 · Collect & Process — scattered fragments, or a whole book, all become a callable knowledge base**
 
-Input isn't limited by format: clip pages with one click via the [Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik), open your Obsidian vault directly, or batch-import local documents. Scanned PDFs and Word / PPT / Excel files go through the bundled docling for layout analysis, OCR, and table reconstruction; images are read by OCR; million-word books run through a chunked preprocessing and digest pipeline with resumable progress. What lands on disk is plain Markdown — zero migration, no lock-in.
+Input isn't limited by format: clip pages with one click via the [Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik), open your Obsidian vault directly, or batch-import local documents. Host tools can read Office documents. The desktop app also offers Docling for layout analysis, OCR, and table reconstruction. Images are read by OCR; million-word books run through a chunked preprocessing and digest pipeline with resumable progress. What lands on disk is plain Markdown — zero migration, no lock-in.
 
 The Wiki engine then extracts entities and concepts from that unified Markdown layer, weaving dense cross-links and layered indexes — data becomes a foundation only after it's processed.
 
@@ -60,7 +60,7 @@ Every task's output is written back as Markdown — a reusable, long-term asset.
 | Obsidian vault | Opened in place — original files are read-only |
 | Million-word books | Chunked preprocessing + digest pipeline, resumable |
 
-> PDF and Office conversion is handled by the bundled docling skill. The first conversion downloads the tool plus ~500MB of models; later runs reuse the cache.
+> DSH uses the available Office skills for Word, Excel, and PowerPoint files. Desktop users can opt into Docling for complex files. Its first use may download dependencies and models.
 
 ### 📦 Ready-made Knowledge Bases
 

@@ -1,7 +1,7 @@
 ---
 name: docling
-description: PRIMARY skill for converting .pdf, .docx, .pptx, .xlsx, .doc, .ppt, .xls, images, and audio/video files (.mp3, .wav, .m4a, .mp4, .mov, etc.) to Markdown. Always prefer this over the docx/pdf/pptx/xlsx/paddleocr skills — docling uses GPU-accelerated OCR + layout detection + table structure extraction for documents, and Whisper ASR for speech-to-text on audio/video. Also supports LaTeX and VTT subtitle files.
-version: 1.2.0
+description: "按需使用 Docling 将本地复杂版面、扫描 PDF、图片、表格或音视频转成 Markdown。普通 Office 阅读与入库优先使用宿主已有技能。在 DSH 中仅当用户明确指定 Docling 时使用。"
+version: 1.2.1
 metadata:
   requires:
     bins: ["docling"]
@@ -23,6 +23,8 @@ CLI tool that uses AI models (layout detection, OCR, table extraction) to conver
 **Other**: JSON (docling format), ASCIIDoc
 
 ## When to Use
+
+For routine Office tasks, use the host’s existing tools. In DSH, skip Docling and its downloads unless the user specifically requests it.
 
 | Scenario | Tool |
 |----------|------|
@@ -287,3 +289,16 @@ cat .molio/docling/合同.md
 ## Full CLI Reference
 
 See [references/cli-reference.md](references/cli-reference.md) for complete option list (PDF options, VLM models, enrichment features, debug flags, etc.).
+
+## Wiki 插图导出
+
+将 `<vault_path>` 换成知识库根目录。导出独立图片供 `wiki-build/scripts/media.mjs collect` 使用，避免把图片作为 base64 嵌入 Markdown。
+
+```bash
+docling "<源文件>" --to md --image-export-mode referenced --output "<vault_path>/.molio/docling"
+```
+
+- **长文档按 20–30 页分块 + 脱离进程运行**：docling 只在整批跑完才落盘，长文档不分块一旦超时中断算力全丢。慢任务用脱离进程跑（Windows 用 PowerShell `Start-Process -WindowStyle Hidden -RedirectStandardOutput ...`，POSIX 用 `nohup ... &`），轮询产物目录判断完成。中文扫描件带 `--ocr-lang ch_sim,en`，国内下载模型设 `HF_ENDPOINT=https://hf-mirror.com`。
+- **公式处理**：
+  - 公式极密且正文不复述 → 带 `--enrich-formula`（注意核验算符与过滤连续 `\mathbb{I}` 幻觉串，由建页 agent 写成干净 LaTeX，勿原样照搬）；
+  - 教材类或可看图还原 → **不带 `--enrich-formula`，改用 `media.mjs pages` 的整页渲染图核对**，建页 agent 遇到 `<!-- formula-not-decoded -->` 时直接读取对应整页图把公式写全。

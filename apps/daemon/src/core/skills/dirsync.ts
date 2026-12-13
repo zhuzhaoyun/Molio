@@ -49,7 +49,7 @@ const HASH_CHUNK_SIZE = 64 * 1024;
  * (the import cap) and this runs per vault on every startup fan-out, so
  * buffering whole files would spike memory at 2× the largest file per sync.
  */
-export function hashDir(dir: string): string {
+export function hashDir(dir: string, opts?: { rejectSpecialEntries?: boolean }): string {
   const hash = crypto.createHash('sha256');
   const walk = (d: string, rel: string): void => {
     const entries = fs
@@ -74,6 +74,9 @@ export function hashDir(dir: string): string {
           fs.closeSync(fd);
         }
         hash.update('\n');
+      } else if (opts?.rejectSpecialEntries) {
+        // Ignoring an extra symlink is fine when copying, but cannot prove ownership for removal.
+        throw new Error('Not a plain skill file: ' + p);
       }
     }
   };
@@ -84,7 +87,7 @@ export function hashDir(dir: string): string {
 /**
  * True when `destDir` exists and byte-for-byte mirrors `srcDir`. Also used as
  * an OWNERSHIP PROOF before deleting a managed dir: only content identical to
- * Molio's own source is Molio's (see reconcileBundledSync step 3).
+ * Molio's own source is Molio's (see reconcileBundledSync step 2).
  */
 export function isAlreadySynced(srcDir: string, destDir: string): boolean {
   if (!fs.existsSync(destDir)) return false;

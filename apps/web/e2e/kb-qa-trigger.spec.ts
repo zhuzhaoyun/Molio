@@ -58,6 +58,7 @@ test.describe('KB qa — wiki-query trigger wraps only the first turn', () => {
     const firstBody = (await createRunReq).postDataJSON();
     expect(firstBody.message).toContain('知识库问答');
     expect(firstBody.message).toContain('wiki-query');
+    expect(firstBody.message).toContain('molio-doc');
     expect(firstBody.message).toContain('First question');
     // Trigger phrase is a prefix — agent sees the directive before the question.
     expect(firstBody.message.indexOf('知识库问答')).toBeLessThan(firstBody.message.indexOf('First question'));
@@ -83,5 +84,6 @@ test.describe('KB qa — wiki-query trigger wraps only the first turn', () => {
     expect(secondBody.message).toContain('Follow-up question');
     expect(secondBody.message).not.toContain('知识库问答');
     expect(secondBody.message).not.toContain('wiki-query');
+    expect(secondBody.message).not.toContain('molio-doc');
   });
 });

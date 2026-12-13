@@ -1,11 +1,11 @@
 ---
 name: molio-kb
-description: Route knowledge-base queries, ingestion, archiving, and Wiki construction to the user's local Molio vaults and their built-in `wiki-*` skills (`wiki-query`, `wiki-ingest`, `wiki-save`, `wiki-build`, `wiki-lint`). Use whenever the user mentions Molio, their knowledge base/Wiki, or asks to look up, summarize, ingest files/URLs, archive a conversation, or build/maintain a Wiki.
+description: Route Molio usage questions to molio-doc and local knowledge-base tasks to the selected vault's wiki skills. Use for vault lookup, ingestion, archiving, and Wiki maintenance.
 ---
 
 # Molio 知识库路由技能（Thin Router）
 
-Molio 的每个本地知识库目录下都由 Molio 维护了一整套原生技能与确定性脚本（`wiki-query`、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint`、`docling` 等）。
+Molio 的每个本地知识库目录下都由 Molio 维护了一整套原生技能与确定性脚本（`wiki-query`、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint`、`molio-doc` 等）。
 **无需启动 Molio 桌面客户端**——`molio kb vaults` 在 Molio 未运行时会自动离线直读本机 `~/.molio` 注册表，后续读写与脚本直接在本地知识库目录执行；下次打开 Molio 时会自动识别并索引所有变更。
 **本技能不在外部重复定义任何 Wiki 规则，只负责「跨库选库定位」+「引导你读取并执行目标库内的原生 `SKILL.md`」。**
 
@@ -20,6 +20,8 @@ Molio 的每个本地知识库目录下都由 Molio 维护了一整套原生技�
 ```bash
 molio kb vaults --json
 ```
+
+**用户问 Molio 怎么用**时，优先用 `molio-doc`。若当前未加载，可从本地库的 `<skillsDir>/molio-doc/SKILL.md` 读取指南。只答操作步骤，无需搜索笔记或写入。
 
 ### 1. 查询 / 检索怎么选库（宽进）
 - 用户点名了库 → 直接选该库。
@@ -38,7 +40,7 @@ molio kb vaults --json
 | 任务意图 | 必读的目标库原生 Skill | 核心机制（详见该 SKILL.md） |
 |---|---|---|
 | **查资料 / 问答 / 写作分析找依据** | `<skillsDir>/wiki-query/SKILL.md` | 分层检索：`wiki/hot.md` → 根 `wiki/INDEX.md` → `wiki/<dir>/INDEX.md` → 精读相关 Wiki 页 → 按需回溯 `raw/` 源文件，`[[页面名]]` 双链引用 |
-| **导入外部文件 / 网页 / 资料入库** | `<skillsDir>/wiki-ingest/SKILL.md` | 外部文件先拷入 `<vaultPath>/raw/`（源文件只读不可变；PDF/Office 先读 `<skillsDir>/docling/SKILL.md`，公众号链接先读 `<skillsDir>/wechat-article-extractor/SKILL.md`），再生成/融合 Wiki 页面、双向双链、矛盾标注，更新分层 `INDEX.md` / `log.md` / `hot.md` |
+| **导入外部文件 / 网页 / 资料入库** | `<skillsDir>/wiki-ingest/SKILL.md` | 外部文件先拷入 `<vaultPath>/raw/`（源文件只读不可变；PDF/Office 按 `wiki-build/references/pdf-and-media.md` 选择宿主可用的读取工具，公众号链接先读 `<skillsDir>/wechat-article-extractor/SKILL.md`），再生成/融合 Wiki 页面、双向双链、矛盾标注，更新分层 `INDEX.md` / `log.md` / `hot.md` |
 | **把当前对话成果沉淀进知识库** | `<skillsDir>/wiki-save/SKILL.md` | 提炼有长期价值的 `concept / comparison / question / session / entity` 页织入 `wiki/`，更新分层 `INDEX.md` / `log.md` / `hot.md` |
 | **从零或全量构建 Wiki** | `<skillsDir>/wiki-build/SKILL.md` | 执行完整分片与确定性脚本管线（`prep → digest → curate → place → linkpass → deadcheck`） |
 | **健康检查（断链 / 孤立页 / 矛盾）** | `<skillsDir>/wiki-lint/SKILL.md` | 扫描并修复断链、孤岛页面与索引漂移 |

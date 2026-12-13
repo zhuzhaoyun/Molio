@@ -1,7 +1,7 @@
 ---
 name: wiki-ingest
-description: "将源文件/资料增量导入（入库）到现有 wiki，使知识持续积累和演进。读取源文件，生成或更新 source 摘要页与实体/概念/对比等页面，建立交叉链接，检测矛盾，更新分层 INDEX/log/hot（旧单索引库首次入库时自动升级为分层索引）。支持显式文件路径、URL、或无显式目标时自动找最近 raw/wechat 暂存资料。Triggers on: 入库, 导入, 整理进知识库, 保存到知识库, 归档这个文件, ingest, add this to the wiki, process this source, 把这个文件加入 wiki, read and file this."
-version: 2.6.0
+description: "将指定文件、目录、网页或暂存资料增量并入 Wiki。保留原件，更新页面、双链和索引。Triggers on: 把这份资料入库, 导入到 Wiki, ingest, add this to the wiki."
+version: 2.7.0
 ---
 
 # wiki-ingest: 增量导入（入库）
@@ -41,7 +41,7 @@ version: 2.6.0
   ```bash
   node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件绝对路径>"
   ```
-- **PDF / Office / 扫描件 / 含图资料**：必须先读 `<wiki_build_dir>/references/pdf-and-media.md`（先跑 `probe-pdf.py` 侦察字体与扫描层，再用 `docling --image-export-mode referenced` + `media.mjs collect` 归置图片到 `wiki/images/<主名>/`，页面用 `![[完整相对路径]]` 嵌入）。
+- **PDF / Office / 扫描件 / 含图资料**：必须先读 `<wiki_build_dir>/references/pdf-and-media.md`。Office 优先用宿主技能，DSH 不自动下载转换器。
 - **超长源文件（>1.5MB / 单次读不完）**：必须先读 `<wiki_build_dir>/references/large-source.md`，走 `build-lock` → `prep` → `digests` → 分块 `curate`（只筛与本次新源相关的候选，30–50 行分块落盘）→ 建页 → `verify-drafts` → **`place.mjs --append`**（**必须带 `--append` 增量追加，严禁不带参数重写抹掉既有 INDEX**）→ 双向链接与矛盾标注 → 释放 `build-lock`。
 
 ---
