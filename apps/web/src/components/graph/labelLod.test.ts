@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { selectLabels, type LabelLodNode } from './labelLod.ts';
+import { prioritizeLabels, rankLabels, selectLabels, selectRankedLabels, type LabelLodNode } from './labelLod.ts';
 
 /**
  * 统一标签 LOD 规则的行为约定测试（设计 docs/2026-11-18-graph-h2-expand-interaction-design.md §4.3 + 代拍 B/C）：
@@ -16,6 +16,24 @@ function n(key: string, opts: Partial<LabelLodNode> & { radius: number }): Label
 }
 
 describe('视口过滤', () => {
+  it('排序复用期间位置仍实时变化，达到预算就不再访问余下节点', () => {
+    const a = n('a', { radius: 10, degree: 3 });
+    const b = n('b', { radius: 10, degree: 1 });
+    const ranked = rankLabels([b, a]);
+    const focus = { hoveredKey: null, neighbourKeys: new Set<string>() };
+    const ordered = prioritizeLabels(ranked, focus);
+    const input = { ...focus, view: FULL_VIEW, k: 1, maxOnScreen: 1 };
+    let reads = 0;
+    const read = (node: LabelLodNode) => { reads++; return node; };
+    assert.deepEqual(selectRankedLabels(ordered, input, read), [a]);
+    assert.equal(reads, 1);
+    a.x = -200;
+    assert.deepEqual(selectRankedLabels(ordered, input, read), [b]);
+    a.x = 300;
+    const hovered = prioritizeLabels(ranked, { ...focus, hoveredKey: 'b' });
+    assert.deepEqual(selectRankedLabels(hovered, { ...input, hoveredKey: 'b' }, read), [b]);
+  });
+
   it('视口外节点不入选（中心在 rect 外即排除）', () => {
     const out = n('out', { radius: 50, x: -100, y: 500 });
     const inView = n('in', { radius: 50, x: 500, y: 500 });

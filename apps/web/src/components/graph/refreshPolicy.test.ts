@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { GraphData } from '@molio/contracts';
-import { graphFingerprint, refreshDebounceMs } from './refreshPolicy.ts';
+import { graphFingerprint, refreshDebounceMs, sameGraph } from './refreshPolicy.ts';
 
 /**
  * 图谱刷新策略的纯函数测试。
@@ -24,6 +24,21 @@ function makeGraph(over: Partial<GraphData> = {}): GraphData {
     ...over,
   } as GraphData;
 }
+
+it('快速比对与指纹一致，覆盖重排、节点属性、边、焦点和死链来源', () => {
+  const graph = makeGraph({ focusNodes: ['a.md'], deadLinks: [{ sourceFile: 'a.md', targetName: 'c' }] });
+  const cases = [
+    structuredClone(graph),
+    { ...graph, nodes: [...graph.nodes].reverse() },
+    { ...graph, nodes: graph.nodes.map(n => ({ ...n, nodeType: 'wiki' })) },
+    { ...graph, edges: [{ source: 'b.md', target: 'a.md' }] },
+    { ...graph, focusNodes: ['b.md'] },
+    { ...graph, deadLinks: [{ sourceFile: 'b.md', targetName: 'c' }] },
+  ];
+  for (const next of cases) {
+    assert.equal(sameGraph(graph, next), graphFingerprint(graph) === graphFingerprint(next));
+  }
+});
 
 describe('graphFingerprint', () => {
   it('两份内容相同但对象不同的数据，指纹相同', () => {

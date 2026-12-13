@@ -686,6 +686,7 @@ const zh: Record<string, string> = {
   'graph.viewModeToggle': '全局视图：枝干/全量',
   'graph.trunkFiltersBlocked': '筛选下不适用枝干视图',
   'graph.trunkIndicator': '枝干视图',
+  'graph.zoomLayers': '对准群落放大进入，缩小返回上层。点击切换全量视图。',
   'graph.trunkCrumbs': '另有 {count} 个零散节点未显示',
   'graph.trunkDegenerate': '簇结构不明显，建议切换全量查看原图',
   'graph.trunkDegenerateInfo': '约 {count}% 的内容未形成明显簇',

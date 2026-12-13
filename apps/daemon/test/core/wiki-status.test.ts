@@ -57,6 +57,29 @@ describe('wiki-status (log.md-derived ingest state)', () => {
     assert.equal(statusOf(nodes, 'a.md'), undefined);
   });
 
+  it('批量名称匹配支持重叠、包含和同名文件，增删后不沿用旧结果', async () => {
+    const text = '资料'.repeat(60000) + ' 前缀 Alpha Beta 扩展 𠀀ABCDEF';
+    writeLog(vault, text);
+    const nodes: TreeNode[] = Array.from({ length: 350 }, (_, i) => ({
+      type: 'file', name: '测试材料编号' + i + '.md', path: 'raw/' + i + '.md',
+    }));
+    for (const name of ['alpha beta', '前缀AlphaBeta', 'AlphaBeta扩展', '𠀀abcdef', 'alpha beta']) {
+      nodes.push({ type: 'file', name: name + '.md', path: 'raw/' + nodes.length + '.md' });
+    }
+    await annotateTreeStatus(vault, nodes);
+    assert.ok(nodes.slice(0, 350).every(n => n.ingestStatus === 'pending'));
+    assert.ok(nodes.slice(350).every(n => n.ingestStatus === 'tracked-clean'));
+    nodes[0]!.name = '前缀AlphaBeta扩展.md';
+    nodes[350]!.name = 'unmentioned.md';
+    await annotateTreeStatus(vault, nodes);
+    assert.equal(nodes[0]!.ingestStatus, 'tracked-clean');
+    assert.equal(nodes[350]!.ingestStatus, 'pending');
+    invalidateLogCache(vault);
+    writeLog(vault, 'empty');
+    await annotateTreeStatus(vault, nodes);
+    assert.equal(nodes[0]!.ingestStatus, 'pending');
+  });
+
   it('marks a file ingested (clean) when mtime <= ingest date', async () => {
     const f = join(vault, 'a.md');
     writeFileSync(f, 'A');

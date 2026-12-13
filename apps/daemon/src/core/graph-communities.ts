@@ -203,10 +203,23 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     return idOf.get(key) ?? null;
   };
   const linkTally = new Map<string, number>();
+  // 同一条内部边只归属一个递归子图，在已有的跨簇边统计中顺手分桶。
+  const depth = opts.recursionDepth ?? 0;
+  const recurseCap = opts.recurseCap ?? CLUSTER_RECURSE_CAP;
+  const internal = new Map<string, GraphData['edges']>();
+  if (depth < 2) {
+    for (const c of clusters) {
+      if (c.size > recurseCap && !otherIds.has(c.id)) internal.set(c.id, []);
+    }
+  }
   for (const e of graph.edges) {
     const s = resolveTrunk(e.source);
     const t = resolveTrunk(e.target);
-    if (!s || !t || s === t) continue;
+    if (!s || !t) continue;
+    if (s === t) {
+      internal.get(s)?.push(e);
+      continue;
+    }
     // 分隔符用 NUL：trunk 端点（hub=库内相对路径）可含任意文件名字符（含 →），
     // '→' 做分隔符会把含该字符的端点切碎（T2 修，test 12）
     const SEP = '\u0000';
@@ -248,19 +261,15 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
   // parent.memberIds——子级 hub/碎屑/cap 折叠成员一律进「其他·N」兜底子域
   // （仅非空时存在），杜绝下钻后静默丢内容。children 不占 TRUNK_MAX_CLUSTERS
   // 预算（执行序：cap 折叠后才递归）。子图分辨率效应（m2 变小）是切分动力。
-  const depth = opts.recursionDepth ?? 0;
-  const recurseCap = opts.recurseCap ?? CLUSTER_RECURSE_CAP;
   if (depth < 2) {
     for (const c of clusters) {
-      if (otherIds.has(c.id)) continue; // 容器 children=折叠子域，递归重挂会抹掉它（Review Focus #1）
-      if (c.size <= recurseCap) continue;
-      const memberSet = new Set(c.memberIds);
+      const subEdges = internal.get(c.id);
+      if (!subEdges) continue; // 容器原有的折叠子域必须保留
       const subNodes: GraphNode[] = [];
       for (const k of c.memberIds) {
         const n = nodeByKey.get(k);
         if (n) subNodes.push(n);
       }
-      const subEdges = graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target));
       const sub = detectCommunities(
         { nodes: subNodes, edges: subEdges, deadLinks: [] },
         { ...opts, minNodes: 0, recursionDepth: depth + 1 },
@@ -325,10 +334,11 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
  * 语义对齐 LPA 时代的级联吸收——防 Louvain 长尾把 crumbCount 从「孤立点」
  * 膨胀成「社区残骸」（spike 实测全图 ~1300 个 ≤2 组）。
  *
- * 确定性：每轮按组最小 key 排序后扫描、每轮只做一次合并后整轮重启；平票取
- * 首个最大值（= 最小 key 组）。
+ * 输入已按各组最小 key 有序。已跳过的组要么够大，要么没有跨组边，合并别的组
+ * 不会让它们重新可合并。只有刚并出来的小组需要立即再试，无需每轮重建全图索引。
  */
 function mergeDust(groups: string[][], edges: ReadonlyArray<LouvainEdge>): string[][] {
+  if (!groups.some(g => g.length < DUST_MERGE_MIN)) return groups;
   // key → (邻接 key → 累计权重)
   const neighborWeights = new Map<string, Map<string, number>>();
   const bump = (a: string, b: string, w: number) => {
@@ -344,16 +354,12 @@ function mergeDust(groups: string[][], edges: ReadonlyArray<LouvainEdge>): strin
     bump(e.target, e.source, e.weight);
   }
 
-  let partitions = groups.map((g) => [...g]);
-  for (;;) {
-    partitions = partitions.filter((g) => g.length > 0).sort((a, b) => (a[0]! < b[0]! ? -1 : 1));
-    const groupOf = new Map<string, number>();
-    partitions.forEach((g, gi) => g.forEach((k) => groupOf.set(k, gi)));
-
-    let merged = false;
-    for (let gi = 0; gi < partitions.length && !merged; gi++) {
-      const g = partitions[gi]!;
-      if (g.length >= DUST_MERGE_MIN) continue;
+  const partitions = groups.map(g => [...g]);
+  const groupOf = new Map<string, number>();
+  partitions.forEach((g, gi) => g.forEach(k => groupOf.set(k, gi)));
+  for (let gi = 0; gi < partitions.length; gi++) {
+    const g = partitions[gi]!;
+    while (g.length > 0 && g.length < DUST_MERGE_MIN) {
       const tally = new Map<number, number>();
       for (const k of g) {
         for (const [nb, w] of neighborWeights.get(k) ?? []) {
@@ -374,15 +380,24 @@ function mergeDust(groups: string[][], edges: ReadonlyArray<LouvainEdge>): strin
           bestKey = tKey;
         }
       }
-      if (best >= 0) {
-        partitions[best]!.push(...g);
-        partitions[best]!.sort();
-        partitions[gi] = [];
-        merged = true; // 整轮重启：下一轮以最新分组重算（不动点）
+      if (best < 0) break;
+      const target = partitions[best]!;
+      // 两个小组仍不足门槛时，目标一定在后面。保留当前最小 key，接着处理。
+      if (target.length + g.length < DUST_MERGE_MIN) {
+        for (const key of target) groupOf.set(key, gi);
+        g.push(...target);
+        target.length = 0;
+        continue;
       }
+      // 大组只维护首位最小 key，避免每接收一小组就把整组重新排序。
+      for (const key of g) groupOf.set(key, best);
+      const offset = target.length;
+      target.push(...g);
+      if (target[offset]! < target[0]!) [target[0], target[offset]] = [target[offset]!, target[0]!];
+      g.length = 0;
     }
-    if (!merged) return partitions.filter((g) => g.length > 0);
   }
+  return partitions.filter(g => g.length).map(g => g.sort()).sort((a, b) => (a[0]! < b[0]! ? -1 : 1));
 }
 
 /** 默认 hub 阈值：max(50, 5×P90(度数))；P90 线性插值。空输入 → 阈值 50。 */

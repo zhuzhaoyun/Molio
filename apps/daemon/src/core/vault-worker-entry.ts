@@ -11,6 +11,7 @@
 
 import { parentPort } from 'node:worker_threads';
 import { buildGraph } from './graph-build.js';
+import { LARGE_GRAPH_NODES } from '@molio/contracts';
 import { buildAnnotatedTree } from './tree-build.js';
 import { detectCommunities } from './graph-communities.js';
 import { createPrerun, stepPrerun, inheritOverlap, type PrerunState } from './graph-prerun.js';
@@ -170,7 +171,13 @@ async function runJob({ id, job }: { id: number; job: VaultJobMessage }): Promis
       };
       post({ id, ok: true, result });
       // H3：结果已回，本线程后台分片预跑布局种子（不阻塞下一任务——片间让路）
-      schedulePrerun(vaultPath, g);
+      if (g.nodes.length < LARGE_GRAPH_NODES) {
+        schedulePrerun(vaultPath, g);
+      } else {
+        pendingPrerun.delete(vaultPath);
+        if (activePrerun?.vaultPath === vaultPath) activePrerun = null;
+        positionStore.delete(vaultPath);
+      }
       return;
     }
     if (job.kind === 'positions') {

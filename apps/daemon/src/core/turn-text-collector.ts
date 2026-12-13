@@ -24,7 +24,8 @@ export interface PersistedToolEvent {
 
 export class TurnTextCollector {
   private buffer = '';
-  private pendingTools: PersistedToolEvent[] = [];
+  // Insertion order is the tool_use order, even when results arrive out of order.
+  private readonly pendingTools = new Map<string, PersistedToolEvent>();
   private callback:
     | ((text: string, tools: PersistedToolEvent[], runId: string) => void)
     | null;
@@ -46,11 +47,9 @@ export class TurnTextCollector {
   /** Record a tool_use — new entry, status pending until its result lands. */
   addToolUse(ev: { id?: string; name?: string; input?: unknown }): void {
     if (!ev.id) return;
-    // Duplicate ids are overwritten in place (defensive; parsers dedupe upstream).
-    const existing = this.pendingTools.find((t) => t.id === ev.id);
-    if (existing) return;
-    this.pendingTools.push({
-      id: ev.id!,
+    if (this.pendingTools.has(ev.id)) return;
+    this.pendingTools.set(ev.id, {
+      id: ev.id,
       name: ev.name ?? 'unknown',
       input: ev.input ?? null,
       status: 'running',
@@ -63,10 +62,8 @@ export class TurnTextCollector {
    */
   addToolResult(ev: { toolUseId?: string; content?: string; isError?: boolean }): void {
     if (!ev.toolUseId) return;
-    const target = [...this.pendingTools]
-      .reverse()
-      .find((t) => t.id === ev.toolUseId && t.status === 'running');
-    if (!target) return;
+    const target = this.pendingTools.get(ev.toolUseId);
+    if (!target || target.status !== 'running') return;
     target.status = 'done';
     target.result = ev.content ?? '';
     target.isError = ev.isError === true ? true : undefined;
@@ -87,8 +84,8 @@ export class TurnTextCollector {
   flush(): boolean {
     const text = this.buffer.trim();
     this.buffer = '';
-    const tools = this.pendingTools;
-    this.pendingTools = [];
+    const tools = Array.from(this.pendingTools.values());
+    this.pendingTools.clear();
 
     if ((!text && tools.length === 0) || !this.callback) {
       return false;
@@ -107,6 +104,6 @@ export class TurnTextCollector {
   /** Discard accumulated text and tools without invoking the callback. */
   reset(): void {
     this.buffer = '';
-    this.pendingTools = [];
+    this.pendingTools.clear();
   }
 }

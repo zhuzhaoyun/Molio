@@ -9,7 +9,7 @@ import {
   crashGraphWorkerForTest,
   blockGraphWorkerForTest,
 } from '../../src/core/vault-worker.js';
-import type { GraphData, GraphPositions } from '@molio/contracts';
+import { LARGE_GRAPH_NODES, type GraphData, type GraphPositions } from '@molio/contracts';
 
 /**
  * H3 Task 3 集成：PositionStore + 后台分片预跑（走真实 worker 线程）。
@@ -57,6 +57,18 @@ async function pollPositions(vaultPath: string, timeoutMs: number): Promise<Grap
 describe('PositionStore + 后台分片预跑（真实 worker 线程）', () => {
   after(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('小库扩展到大图阈值时丢弃旧的全局仿真种子', async () => {
+    const vault = makeVault(1, 10);
+    await buildGraphInWorker(vault);
+    assert.ok(await pollPositions(vault, 10_000));
+    for (let i = 10; i < LARGE_GRAPH_NODES; i++) {
+      writeFileSync(join(vault, i + '.md'), '# ' + i + '\n[[d0n000]]');
+    }
+    const graph = await buildGraphInWorker(vault);
+    assert.equal(graph.nodes.length, LARGE_GRAPH_NODES);
+    assert.equal(await getGraphPositions(vault), null);
   });
 
   it('图构建后 positions 最终铺满全部节点键', async () => {

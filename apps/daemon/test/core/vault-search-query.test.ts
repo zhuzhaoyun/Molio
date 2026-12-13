@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../../src/core/db.js';
-import { searchVaultFiles } from '../../src/core/vault-search.js';
+import { searchVaultFiles, indexVaultFile } from '../../src/core/vault-search.js';
+import Database from 'better-sqlite3';
 
 let vaultDir: string;
 let db: ReturnType<typeof openDatabase>;
@@ -21,8 +22,62 @@ function write(rel: string, content: string): void {
 }
 
 describe('searchVaultFiles', () => {
+  test('同连接写入、另一连接提交和事务回滚后都不能沿用旧候选', async () => {
+    write('a.md', '知识图谱');
+    const paths = async () => (await searchVaultFiles(db, V, vaultDir, '知识')).results.map(r => r.filePath);
+    assert.deepEqual(await paths(), ['a.md']);
+    assert.deepEqual(await paths(), ['a.md']);
+    write('b.md', '知识库');
+    indexVaultFile(db, V, vaultDir, 'b.md');
+    assert.deepEqual(await paths(), ['a.md', 'b.md']);
+    const other = new Database(db.name);
+    try {
+      write('c.md', '知识库');
+      indexVaultFile(other, V, vaultDir, 'c.md');
+      assert.deepEqual(await paths(), ['a.md', 'b.md', 'c.md']);
+    } finally {
+      other.close();
+    }
+    db.exec('BEGIN');
+    try {
+      write('d.md', '知识库');
+      indexVaultFile(db, V, vaultDir, 'd.md');
+      assert.deepEqual(await paths(), ['a.md', 'b.md', 'c.md', 'd.md']);
+    } finally {
+      db.exec('ROLLBACK');
+    }
+    assert.deepEqual(await paths(), ['a.md', 'b.md', 'c.md']);
+  });
+
+  test('短词按文件名截断，跳过不匹配的前段，通配符按字面匹配', async () => {
+    for (let i = 299; i >= 0; i--) {
+      write(String(i).padStart(3, '0') + '.md', i >= 290 ? '知识 %_ 笔记' : '知识库');
+    }
+    for (const [q, first] of [['知识', '000.md'], ['%_', '290.md']] as const) {
+      const page = await searchVaultFiles(db, V, vaultDir, q, 3);
+      assert.equal(page.truncated, true);
+      assert.equal(page.results.length, 3);
+      assert.equal(page.results[0]!.filePath, first);
+      assert.ok(page.results.every(r => r.snippet.includes(q)));
+    }
+  });
+
   test('空查询短路', async () => {
     assert.deepEqual(await searchVaultFiles(db, V, vaultDir, '  '), { results: [], truncated: false });
+  });
+
+  test('rank 与原 bm25 查询的并列顺序、不同词频、跨库过滤和摘要一致', async () => {
+    for (let i = 30; i >= 1; i--) {
+      const name = i + '.md';
+      write(name, '知识库'.repeat(1 + i % 4) + '相关内容'.repeat(20));
+      indexVaultFile(db, i % 3 ? V : 'other', vaultDir, name);
+    }
+    const expected = db.prepare(`SELECT file_path, snippet(vault_files_fts, 0, '', '', '…', 24) AS snip
+      FROM vault_files_fts WHERE vault_files_fts MATCH ? AND vault_id = ?
+      ORDER BY bm25(vault_files_fts) LIMIT 12`).all('"知识库"', V);
+    const result = await searchVaultFiles(db, V, vaultDir, '知识库', 12);
+    assert.deepEqual(result.results.map(r => ({ file_path: r.filePath, snip: r.snippet })), expected);
+    assert.equal(result.truncated, true);
   });
 
   test('首搜自动建库：建库前写入的文件可被搜到', async () => {

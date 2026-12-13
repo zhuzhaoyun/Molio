@@ -37,6 +37,18 @@ function graph(nodes: GraphNode[], edges: GraphEdge[]): GraphData {
   return { nodes, edges, deadLinks: [] };
 }
 
+it('多段链并组后每个节点只出现一次，输入顺序不影响簇编号或成员顺序', () => {
+  const nodes = Array.from({ length: 160 }, (_, i) => md(`n${i}.md`));
+  const edges = nodes.slice(1).map((n, i) => ({ source: nodes[i]!.key, target: n.key }));
+  const result = detectCommunities(graph(nodes, edges), { minNodes: 0, recurseCap: 30 });
+  assert.deepEqual(result, detectCommunities(graph([...nodes].reverse(), edges), { minNodes: 0, recurseCap: 30 }));
+  assert.deepEqual(result.clusters.flatMap(c => c.memberIds).sort(), nodes.map(n => n.key).sort());
+  for (const c of result.clusters) {
+    assert.deepEqual(c.memberIds, [...c.memberIds].sort());
+    if (c.children) assert.deepEqual(c.children.flatMap(child => child.memberIds).sort(), c.memberIds);
+  }
+});
+
 /** 两个不相连的团（可指定不同文件夹），返回节点与边 */
 function twoCliques(folderA: string, keysA: string[], folderB: string | null, keysB: string[]) {
   const nodes = [
@@ -325,12 +337,9 @@ describe('detectCommunities', () => {
   });
 
   it('15. 尘埃合并到不动点：链图小段级联合并（平票按字典序最小成员 key）', () => {
-    // 链 20 节点：Louvain 切 9 段（尺寸 2,2,2,2,3,2,2,2,3）。尘埃按组最小 key 序
-    // 扫描、平票取目标组最小成员 key——key 比较是**字典序**：'n12' < 'n7'，所以
-    // 段 [9,10,11] 的左右平票落右侧（n12 侧），n≥10 一侧级联合并；n1~n8 一侧
-    // 级联合并到 ≥5 停止 → 最终 [n1..n8] + [n9..n20] 两簇。
-    // LPA 同图给 2 簇 [13,7]（成员划分不同）——本钉继续充当换核分歧钉。
-    // quality degenerate：最大簇 12/20 = 60% > 50%（巨团触发器，非 cap 折叠）。
+    // 自环不再阻止聚合后的节点移动。多层 Louvain 切出 1..4、5..8、
+    // 9..11、12..15、16..20。前两组先合并，9..11 平票选 n1 侧，
+    // 12..15 再次平票仍选 n1 侧。16..20 恰好达到门槛，无需合并。
     const n = 20;
     const nodes = Array.from({ length: n }, (_, i) => md(`n${i + 1}.md`, { folder: 'dir' }));
     const edges = Array.from({ length: n - 1 }, (_, i) => ({
@@ -340,16 +349,16 @@ describe('detectCommunities', () => {
     const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
 
     assert.equal(c.clusters.length, 2);
-    assert.deepEqual(c.clusters.map((x) => x.size), [8, 12]);
+    assert.deepEqual(c.clusters.map((x) => x.size), [15, 5]);
     assert.deepEqual(
       c.clusters[0]!.memberIds,
-      Array.from({ length: 8 }, (_, i) => `dir/n${i + 1}.md`),
+      Array.from({ length: 15 }, (_, i) => `dir/n${i + 1}.md`).sort(),
     );
     assert.deepEqual(
       c.clusters[1]!.memberIds,
-      [...Array.from({ length: 11 }, (_, i) => `dir/n${i + 10}.md`), 'dir/n9.md'],
+      Array.from({ length: 5 }, (_, i) => `dir/n${i + 16}.md`),
     );
-    assert.deepEqual(c.clusters.map((x) => x.label), ['dir·8', 'dir·12']);
+    assert.deepEqual(c.clusters.map((x) => x.label), ['dir·15', 'dir·5']);
     assert.equal(c.crumbCount, 0);
     assert.equal(c.quality, 'degenerate');
   });
