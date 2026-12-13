@@ -1,74 +1,70 @@
 <div align="center">
 
-# 📚 Molio
+# <img src="apps/landing-page/images/new/main.png" width="36" alt="" align="absmiddle"> Molio
 
-**Give AI your personal knowledge base. Local-first, and every byte stays yours.**
+**Ask your notes. Save answers as Markdown.**
 
-[English](README.md) · [中文](README_zh.md) · [🌐 Official Website](https://molio.cn/)
+Molio is a local-first knowledge base for AI agents. Open your Obsidian vault or a Markdown folder, compare notes and PDFs with Codex or Claude Code, and build a linked wiki.
 
-[![GitHub Release](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/releases)
-[![License](https://img.shields.io/github/license/zhuzhaoyun/Molio?style=flat-square)](LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/stargazers)
-[![Last Commit](https://img.shields.io/github/last-commit/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/commits)
+**[Download](https://github.com/zhuzhaoyun/Molio/releases/latest)** · [Demo](https://molio.cn/videos/zizhitongjian-overview-v2.mp4) · [Agents](#connect-an-agent) · [Docker](#docker) · [中文](README_zh.md)
 
-[![npm: @molio/cli — MCP server & CLI](https://img.shields.io/npm/v/%40molio/cli?style=flat-square&label=MCP%20%40molio%2Fcli&color=blue)](https://www.npmjs.com/package/@molio/cli)
-[![npm: dsh-plugin-molio — DeepSeek Harness plugin](https://img.shields.io/npm/v/dsh-plugin-molio?style=flat-square&label=dsh%20plugin&color=blue)](https://www.npmjs.com/package/dsh-plugin-molio)
+[![Latest release](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square&color=c66442)](https://github.com/zhuzhaoyun/Molio/releases/latest) [![Molio CLI and MCP server](https://img.shields.io/npm/v/%40molio/cli?style=flat-square&label=CLI%20%2B%20MCP&color=475569)](https://www.npmjs.com/package/@molio/cli) [![DeepSeek Harness plugin](https://img.shields.io/npm/v/dsh-plugin-molio?style=flat-square&label=DSH%20plugin&color=475569)](https://www.npmjs.com/package/dsh-plugin-molio)
 
-</div>
+![Molio with a reading note open beside a 15-minute book club agenda that links back to two notes](docs/img/reading-club-en.png)
 
----
-
-What you've accumulated isn't one kind of thing: experience and methods scattered across notes, documents, and chat logs — and also whole books, PDFs full of figures, piles of industry material. Most of it sits in a form AI can't read, so every conversation starts from zero.
-
-Molio turns all of it into a **personal knowledge base** that AI can read and use: Claude Code, Codex, and other agents enter your knowledge space, work on top of everything you've accumulated — researching, writing, answering, analyzing — and write their results back as Markdown, so the base grows thicker with every task. Everything runs on your machine, never through a third-party server.
-
-Starting from zero? The [resource library](https://molio.cn/resources.html) ships ready-made knowledge bases that keep growing — import one and start asking.
-
-<div align="center">
-
-[<img src="docs/img/video-poster.webp" alt="Zizhi Tongjian knowledge base demo" width="100%" style="border-radius: 8px;" />](https://molio.cn/videos/zizhitongjian-overview-v2.mp4)
-
-**▶ Click to watch the demo** — one book, one knowledge universe: 1,362 years of history from the *Zizhi Tongjian*, processed by Molio into an AI-explorable knowledge base
+<sub>Example chat · Two notes, one book club agenda.</sub>
 
 </div>
 
-### 🔁 How It Works
+## Quick start
 
-**01 · Collect & Process — scattered fragments, or a whole book, all become a callable knowledge base**
+1. **[Download Molio](https://github.com/zhuzhaoyun/Molio/releases/latest)** for Windows (`.exe`) or Apple silicon Macs (`arm64.dmg`). In **Settings → Runtimes**, configure an agent such as Codex, Claude Code, Gemini CLI or Qwen Code.
+2. **Open a folder** in **Knowledge Base** or select your existing Obsidian vault. On a fresh install, you can also choose **Try the sample library**.
+3. **Ask a question** using the chat icon in the tab bar. You can start before building a wiki.
 
-Input isn't limited by format: clip pages with one click via the [Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik), open your Obsidian vault directly, or batch-import local documents. Host tools can read Office documents. The desktop app also offers Docling for layout analysis, OCR, and table reconstruction. Images are read by OCR; million-word books run through a chunked preprocessing and digest pipeline with resumable progress. What lands on disk is plain Markdown — zero migration, no lock-in.
+Try this with the bundled notes on [reading](apps/daemon/src/tools/sample-vault/示例/读书笔记·如何阅读一本书.md) and [knowledge management](apps/daemon/src/tools/sample-vault/示例/主题笔记·知识管理.md). The sample notes are in Chinese.
 
-The Wiki engine then extracts entities and concepts from that unified Markdown layer, weaving dense cross-links and layered indexes — data becomes a foundation only after it's processed.
+> Use the notes on *How to Read a Book* and knowledge management to plan a 15-minute book club discussion in English. Give each activity a time limit, link to the note behind it and end with one thing we can try this week.
 
-**02 · Work & Task — agents run on your data**
+Open the links to check the sources. Hover over the reply and click **save** to keep the agenda as a new Markdown file. Next week, add your meeting notes and ask what changed.
 
-Claude Code, Codex, Gemini CLI, Qwen Code — agents work inside your knowledge space, researching, writing, answering, and analyzing. What they see is no blank slate, but everything you've accumulated. Pick an agent in a unified GUI with streaming output; scan a QR code to chat with your base from your phone via WeChat.
+**Local-first storage.** Your files live in the folder you choose. If you use a cloud model, your agent may send prompts and relevant excerpts to that provider.
 
-**03 · Reflow & Deposit — the base grows thicker with use**
+## What you can do with a vault
 
-Every task's output is written back as Markdown — a reusable, long-term asset. The knowledge graph keeps growing, so the next task starts from higher ground. Ready to publish? Typeset with doocs/md and distribute to 30+ platforms in one click.
+| Start with | Try asking |
+| --- | --- |
+| Interview transcripts and a product brief | “Which requests came up in more than one interview? Link each request to the original quotes.” |
+| Books and highlights | “Where do these authors disagree? Show me one passage from each side.” |
+| A draft and last month’s research | “Flag claims in my draft that the research doesn’t support. Suggest a more precise version.” |
 
-### 📥 Supported Inputs
+### Explore a linked wiki
 
-| Input | What happens |
-|-------|--------------|
-| Markdown / TXT / HTML / CSV and other text | Read as-is — the default shape of a knowledge base |
-| PDF | Layout analysis + OCR + table reconstruction → Markdown |
-| Word / PPT / Excel | Same pipeline, heading hierarchy and tables preserved |
-| Images (PNG / JPG / TIFF) | OCR text extraction |
-| Web pages | One-click clip, or article extraction for WeChat posts |
-| Obsidian vault | Opened in place — original files are read-only |
-| Million-word books | Chunked preprocessing + digest pipeline, resumable |
+Choose **Build Wiki** to turn a folder of sources into [an LLM Wiki](docs/llm_wiki.md). Start at `wiki/INDEX.md` in your vault. Follow `[[links]]` between topics or open the graph to see how your notes connect. When you add a new source, ask your agent to update the pages it affects. For book-length texts, Molio can build the wiki in batches and resume interrupted work.
 
-> DSH uses the available Office skills for Word, Excel, and PowerPoint files. Desktop users can opt into Docling for complex files. Its first use may download dependencies and models.
+<p align="center">
+  <img src="apps/landing-page/images/kg-graph.webp" width="49%" alt="A graph of linked research notes in Molio">
+  <a href="https://molio.cn/videos/zizhitongjian-overview-v2.mp4"><img src="docs/img/video-poster.webp" width="49%" alt="Play the Zizhi Tongjian history demo"></a>
+</p>
 
-### 📦 Ready-made Knowledge Bases
+**[Watch the graph in action](https://molio.cn/videos/zizhitongjian-overview-v2.mp4)** · Explore people and events across 1,362 years of Chinese history in the *Zizhi Tongjian* demo.
 
-Beyond the tool itself, Molio offers **ready-made structured knowledge graphs** — entire books and professional domains pre-organized into AI-ready knowledge bases you can import in one click, no building from scratch.
+<details>
+<summary><strong>Import files, ask from your phone and publish a draft</strong></summary>
 
-Covering **literature, history, philosophy, traditional Chinese medicine, medicine, and AI engineering**, with **new resources added regularly**. Highlights include the ontology knowledge base, the *Zizhi Tongjian* knowledge system, and an obstetric-ultrasound knowledge base. See the resource library for the full, always-current catalog.
+- **Collect sources.** Open Markdown directly, import PDFs, Office files and images, or capture articles with the [Web Clipper](https://molio.cn/blog/web-clipper-guide.html). Importing stores the originals. Building a wiki is a separate step.
+- **Read complex documents.** The desktop app offers Docling for OCR, page layout and tables. First use may download dependencies and models. DeepSeek Harness uses its own Office skills for Word, Excel and PowerPoint.
+- **Ask on the go.** Connect WeChat or Feishu to a running Molio instance for text, images and files. Feishu also supports group conversations.
+- **Publish.** Preview a Markdown draft with doocs/md, copy styled text into WeChat or use doocs/cose to send it to connected platforms.
 
-> These are uniquely structured assets that AI cannot conjure on its own. Import one into Molio and instantly run AI Q&A, relationship lookup, and topical research.
+<img src="docs/img/publish.png" width="460" alt="Selecting publishing destinations in Molio">
+
+</details>
+
+<details>
+<summary><strong>Explore ready-made knowledge bases</strong> · Literature, history, engineering and more</summary>
+
+[Browse the resource library](https://molio.cn/resources.html) for downloadable collections and current pricing.
 
 - [*Dream of the Red Chamber*: characters and imagery across all 120 chapters](https://molio.cn/resource/01M110NNMKNWXKBXT01HVJ06ZW.html)
 - [*Jin Ping Mei*: people, commerce and social structure](https://molio.cn/resource/01M2GAA83Q83CMQZPN40T9GQZ8.html)
@@ -88,269 +84,160 @@ Covering **literature, history, philosophy, traditional Chinese medicine, medici
 - [Bar exam criminal law: 131 exam points and subjective-question training](https://molio.cn/resource/01M2QAYVBMH2YCF68BEA393BY4.html)
 - [Chinese classical poetry and prose: a panoramic knowledge base](https://molio.cn/resource/01M3VY2DZXW6KN1X5AFP7PXJ05.html)
 
-**[Browse all resources →](https://molio.cn/resources.html)**
+</details>
 
-### 📡 Channels
+## Connect an agent
 
-A single Molio instance can serve multiple channels in parallel. Most channels can be onboarded right from the Web console.
+### Codex and Claude Code
 
-| Channel | Text | Image | File | Voice | Group |
-|---------|:----:|:-----:|:----:|:-----:|:-----:|
-| **Web Console** *(default)* | ✅ | ✅ | ✅ | ✅ | — |
-| **WeChat** | ✅ | ✅ | ✅ | ⏳ | ⏳ |
-| **Feishu** | ✅ | ✅ | ✅ | ⏳ | ✅ |
-| Telegram | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| Slack | ⏳ | ⏳ | ⏳ | — | ⏳ |
-| Discord | ⏳ | ⏳ | ⏳ | — | ⏳ |
-
-✅ Supported · ⏳ Planned · — N/A
-
-### 🖼️ Screenshots
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/img/main.png" alt="AI Chat" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>Agent Workbench: multi-agent support with streaming responses</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="apps/landing-page/images/wiki_knowledge.webp" alt="Knowledge Space" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>Knowledge Space: vault file tree with Markdown rendering</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="apps/landing-page/images/kg-graph.webp" alt="Knowledge Graph" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>Knowledge Graph: visual map of your knowledge connections</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/img/publish.png" alt="Publishing" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>Publishing: one-click sync to 30+ platforms</sub>
-    </td>
-  </tr>
-</table>
-
-## 🚀 Quick Start
-
-### Installation
-
-Download the latest release from [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases):
-
-- **Windows**: `Molio-Setup-x.x.x.exe`
-- **macOS**: `Molio-x.x.x.dmg`
-
-Install and launch. On first run, you'll be guided to configure an AI runtime CLI (e.g., Claude Code, Codex, Gemini).
-
-### 🐳 Docker / NAS Deployment (self-hosted)
-
-Run Molio as a self-hosted web service on a NAS or server. A single container bundles the daemon, web UI, and Claude Code CLI, and works on both `linux/amd64` and `linux/arm64` — Synology, QNAP, TerraMaster, TrueNAS, Unraid, and most other NAS devices.
-
-> **⚠️ How this differs from the desktop app (read before deploying)**
->
-> - **Browser access only — there is no desktop client for this mode.** The Electron desktop app only ever talks to the daemon it launches locally (`localhost`); it **cannot** connect to a container running on a remote NAS/server.
-> - **The daemon runs inside the container and can only read/write directories mounted into it.** The desktop workflow of "pick any local folder as a knowledge base via a folder picker" does not apply here — the browser has no folder picker, so when you add a knowledge base you **type a container-internal path** (e.g. `/vaults/your-folder`, not the NAS host path).
-> - To expose folders as knowledge bases, mount them under `/vaults` in `docker-compose.yml` `volumes`. Your data still stays entirely yours (on your NAS) — only the access model changes, from "desktop app" to "browser + mounted volumes".
-
-**One-click install** (requires Docker + Docker Compose v2):
+Open or create a vault in Molio once. With Node.js 20 or later, install the `molio-kb` skill for the agent you use.
 
 ```bash
-# China (recommended)
-curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
-# Overseas
-curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
-# Offline (clone the repo first, then run the bundled script)
-bash install.sh
+npx -y @molio/cli setup codex
 ```
-
-The script asks for your knowledge-base directory and port, then pulls the image and starts the service. When it finishes, open `http://<your-server-ip>:3100`, then go to **Settings → Runtimes** to configure your AI model and API key. On first boot Molio **auto-creates a default knowledge base** on the mounted directory, so you land straight inside — no manual setup.
-
-**Manual install** (if you prefer plain `docker compose`):
 
 ```bash
-git clone https://github.com/zhuzhaoyun/Molio.git && cd Molio
-cp .env.example .env      # AI model is configured later in the web UI
-docker compose up -d      # then open http://<your-server-ip>:3100
+npx -y @molio/cli setup claude
 ```
 
-**Everyday commands** (run inside the install directory, default `~/molio`):
+The skill helps your agent choose a vault, search it, import sources and update the wiki. Local search works with the desktop app closed. `kb ask` needs the Molio service running.
+
+<details>
+<summary>Cross-vault search, MCP and Pi</summary>
 
 ```bash
-docker compose logs -f                          # follow logs
-docker compose restart                          # restart
-docker compose pull && docker compose up -d     # update to the latest image
-docker compose down                             # stop
+# Install the skill for Codex, Claude Code and ~/.agents/skills
+npx -y @molio/cli setup all
+
+# Find a phrase across all registered vaults
+npx -y @molio/cli kb search "book club" --all
 ```
 
-> Set `MOLIO_VAULT_PATH` in `.env` to mount your existing documents folder into the container (at `/vaults`). See [`install.sh`](install.sh) and [`.env.example`](.env.example) for every option.
-
-### Development (from source)
-
-If you want to build from source or contribute to development:
-
-**Prerequisites:**
-- **Node.js** >= 22
-- **pnpm** >= 9
-- At least one AI runtime CLI:
-  - [Claude Code](https://claude.ai/claude-code)
-  - [OpenAI Codex CLI](https://github.com/openai/codex)
-  - [Gemini CLI](https://github.com/google-gemini/gemini-cli)
-  - [Qwen Code](https://github.com/QwenLM/qwen-code)
+The CLI supports writing, appending and importing files. Its [MCP server](apps/cli/README.md#mcp-server) exposes seven read-only tools. Choose the command for your client.
 
 ```bash
-# Clone the repository
-git clone https://github.com/zhuzhaoyun/Molio.git
-cd Molio
+# Start the stdio server
+npx -y @molio/cli mcp
 
-# Install dependencies
-pnpm install
+# Register with Claude Code
+claude mcp add molio -- npx -y @molio/cli mcp
 
-# Start development environment (daemon + web)
-pnpm dev
-
-# Or start individually
-pnpm dev:daemon   # Backend only (port 3100)
-pnpm dev:web      # Frontend only (port 5173)
+# Install the Pi package
+pi install npm:@molio/cli
 ```
 
-**Desktop Build:**
+[CLI reference and offline requirements](apps/cli/README.md) · [npm](https://www.npmjs.com/package/@molio/cli)
 
-```bash
-# One-click build + generate unpacked version
-pnpm desktop:run
+</details>
 
-# Or full packaging as installer
-pnpm package
+### DeepSeek Harness
 
-# Generate unpacked directory only (no installer)
-pnpm package:dir
-```
-
-**Testing:**
-
-```bash
-pnpm test         # Run all tests (node:test)
-pnpm typecheck    # Type checking
-pnpm build        # Build all packages
-pnpm test:e2e     # E2E tests (requires pnpm dev running)
-```
-
-### ⚡ Use Molio inside Codex, Claude Code, DSH & MCP Clients
-
-Already live in Codex, Claude Code, DeepSeek Harness (DSH), or Cursor? Connect your local Molio knowledge bases in **one command**:
-
-#### 1. CLI + Agent Skill (Codex / Claude Code — read, cross-vault search & safe write-back)
-
-```bash
-npx -y @molio/cli setup codex      # one-line setup for Codex (installs the molio-kb skill)
-npx -y @molio/cli setup all        # install for Codex + Claude Code + ~/.agents/skills
-```
-
-Or simply tell Codex: *"Run `npx -y @molio/cli setup codex` to connect my Molio knowledge base."*
-
-- **Native Wiki construction & tiered retrieval (single source of truth)**: `molio setup` installs a thin router skill that locates the right vault and delegates directly to the vault's own Molio-managed `wiki-query` (`hot.md → root INDEX.md → dir INDEX.md`), `wiki-ingest`, `wiki-save`, `wiki-build`, and `wiki-lint` skills and deterministic scripts — whenever Molio updates its built-in skills, Codex picks them up automatically.
-- **Remote / CLI fallback**: includes cross-vault `molio kb search "query" --all` and guarded `write / append / import`.
-- **MCP server & Pi package** (read-only 7 tools, published to the official MCP Registry as `io.github.zhuzhaoyun/molio`):
-
-```bash
-npx -y @molio/cli mcp                            # stdio MCP server (7 read-only tools)
-claude mcp add molio -- npx -y @molio/cli mcp    # register in Claude Code
-pi install npm:@molio/cli                        # Pi: auto-registers server + `molio-kb` skill
-```
-
-Details: [`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
-
-#### 2. DeepSeek Harness (DSH) Plugin (native sidebar + Obsidian preview)
-
-One-command install into the official DSH app (adds native **Knowledge · Graph · Resources** sidebar views, `[[wikilink]]` preview, 5 read-only agent tools, and draft-confirmed save-to-vault — bundles and auto-starts its own local service on demand):
+Use Node.js 24+ and DSH 0.2.2-rc.5 or later.
 
 ```sh
 dsh plugin add dsh-plugin-molio
 ```
 
-Details: [`packages/dsh-plugin-molio/README.md`](packages/dsh-plugin-molio/README.md) · [npm: dsh-plugin-molio](https://www.npmjs.com/package/dsh-plugin-molio)
+Open a Markdown folder from the DSH sidebar. Browse the graph, preview `[[links]]` in replies and review a draft before importing files. The plugin starts its own local service on demand.
 
+[Plugin setup and requirements](packages/dsh-plugin-molio/README.md) · [npm](https://www.npmjs.com/package/dsh-plugin-molio)
 
-## 🏗️ Architecture
+## Docker
 
-```
-Molio/
-├── packages/
-│   └── contracts/       @molio/contracts — Shared type definitions
-├── apps/
-│   ├── daemon/          @molio/daemon   — Hono HTTP server (API + SSE)
-│   ├── web/             @molio/web      — Vite + React frontend
-│   └── desktop/         @molio/desktop  — Electron desktop shell
-└── package.json         Monorepo root config
-```
+Run Molio on a NAS or server with Docker Compose v2 (Linux amd64 or arm64). The container includes the web app, daemon and Claude Code CLI.
 
-**Tech Stack:**
-- **Frontend:** React 19 + Vite 6 + TypeScript
-- **Backend:** Hono + Node.js + SQLite (better-sqlite3)
-- **Desktop:** Electron 40 + electron-builder
-- **Build:** pnpm workspace monorepo
-
-## ❓ FAQ
-
-### macOS says the app is "damaged and can't be opened"
-
-This is macOS Gatekeeper's security warning, because Molio is currently **not notarized with Apple** (requires an Apple Developer Program subscription at $99/year). It's not a problem with the app itself. Either:
-
-**Option 1 (recommended)**: Right-click the app → "Open" → click "Open" in the dialog (first launch only).
-
-**Option 2**: Run in Terminal:
 ```bash
-sudo xattr -d com.apple.quarantine /Applications/Molio.app
+curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
 ```
 
-After that, it opens normally with a double-click.
+Open `http://<server-ip>:3100` in a browser and configure **Settings → Runtimes**. The desktop app connects only to its own local service. The container sees the folders you mount, so use paths such as `/vaults/books` when adding a vault.
 
-## 🏢 Custom Services
+<details>
+<summary>Alternative installer, manual setup and updates</summary>
 
-Keep your core knowledge in your own yard — data processing, consulting, and private deployment on demand. One demo says it all.
+```bash
+# Mirror in China
+curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
+```
 
-**[Learn more →](https://molio.cn/enterprise.html)**
+For manual setup, clone the repo and set `MOLIO_VAULT_PATH` in `.env` (see [`.env.example`](.env.example)) to the host folder you want to mount at `/vaults`. On first startup with no existing vaults, Molio opens this directory as the default vault.
 
-## 🤝 Contributing
+```bash
+git clone https://github.com/zhuzhaoyun/Molio.git
+cd Molio
+cp .env.example .env
+# Edit .env before starting the service
+docker compose up -d
+```
 
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Run these from the installation directory (`~/molio` by default for the [installer](install.sh)).
 
-**Key principles:**
-- All changes must go through Pull Request (no direct pushes to `main`)
-- Follow [Conventional Commits](https://www.conventionalcommits.org/): `feat(scope): description`
-- Add tests for bug fixes (unit tests for daemon/desktop, E2E for web)
-- Run smoke tests before submitting PRs
+```bash
+docker compose logs -f                       # follow logs
+docker compose restart                       # restart
+docker compose pull && docker compose up -d  # update
+docker compose down                          # stop
+```
 
-## 💬 Community & Support
+</details>
 
-File an issue on [GitHub](https://github.com/zhuzhaoyun/Molio/issues), or scan the QR code below to join our WeChat community:
+## Development
 
-<img src="apps/landing-page/images/qrcode.png" alt="WeChat Community QR Code" width="200" />
+Use Node.js 24+ and pnpm 11.5.0 as specified in [package.json](package.json).
 
-## ❤️ Acknowledgments
+```bash
+git clone https://github.com/zhuzhaoyun/Molio.git
+cd Molio
+pnpm install
+pnpm dev
+```
 
-Molio is inspired and supported by these excellent open-source projects:
+Open [localhost:5173](http://localhost:5173). The daemon listens on port 3100.
 
-- **[multica](https://github.com/multica-ai/multica)** — Open-source Agent management platform, inspiring Molio's multi-runtime orchestration
-- **[doocs/md](https://github.com/doocs/md)** — WeChat Markdown editor, powering Molio's typesetting engine
-- **[doocs/cose](https://github.com/doocs/cose)** — Multi-platform content distribution extension, powering Molio's publishing capabilities
-- **[WeKnora](https://github.com/Tencent/WeKnora)** — Tencent's open-source knowledge management platform, providing design philosophy reference
+<details>
+<summary>Project structure, desktop builds and tests</summary>
 
-Thanks to the authors and communities of these projects!
+- [Web](apps/web) · React and Vite
+- [Daemon](apps/daemon) · Hono, SQLite and server-sent events
+- [Desktop](apps/desktop) · Electron
+- [CLI](apps/cli) · command line and MCP server
+- [DSH plugin](packages/dsh-plugin-molio) · DeepSeek Harness integration
+- [Contracts](packages/contracts) · shared TypeScript types
 
-## 📄 License
+```bash
+pnpm dev:daemon    # backend only
+pnpm dev:web       # frontend only
+pnpm desktop:run   # build an unpacked desktop app
+pnpm package:dir   # unpacked directory only
+pnpm package       # build installers
+pnpm test
+pnpm typecheck
+pnpm build
+pnpm test:e2e      # with pnpm dev running
+```
 
-[Modified Apache 2.0](LICENSE) — Based on Apache License 2.0 with additional commercial use restrictions. Free for internal and non-commercial use; commercial hosting/embedding requires a commercial license.
+</details>
 
----
+## Help and community
 
-<div align="center">
+[Website](https://molio.cn/) · [Video guides](https://molio.cn/help.html) · [Report a bug or request a feature](https://github.com/zhuzhaoyun/Molio/issues/new/choose) · [Custom services](https://molio.cn/enterprise.html)
 
-**If you find Molio useful, consider giving it a ⭐️ [star on GitHub](https://github.com/zhuzhaoyun/Molio)!**
+<details>
+<summary>Having trouble opening Molio on macOS?</summary>
 
-[⭐ Star](https://github.com/zhuzhaoyun/Molio) · [🐛 Report Bug](https://github.com/zhuzhaoyun/Molio/issues) · [💡 Request Feature](https://github.com/zhuzhaoyun/Molio/issues)
+Check the **macOS** section in the [latest release notes](https://github.com/zhuzhaoyun/Molio/releases/latest) for installation guidance. If it still won’t open, include your macOS version, chip and the exact warning in a [bug report](https://github.com/zhuzhaoyun/Molio/issues/new/choose).
 
-</div>
+</details>
+
+<details>
+<summary>Join the WeChat community</summary>
+
+<img src="apps/landing-page/images/qrcode.png" width="180" alt="WeChat community QR code">
+
+</details>
+
+Contributions are welcome via pull request. See [the contribution guidelines](AGENTS.md#团队贡献规则) for the branch, review and testing workflow.
+
+Thanks to [multica](https://github.com/multica-ai/multica) and [WeKnora](https://github.com/Tencent/WeKnora) for design inspiration, and to [doocs/md](https://github.com/doocs/md) and [doocs/cose](https://github.com/doocs/cose) for formatting and publishing.
+
+**[Modified Apache 2.0 license](LICENSE)** · Includes additional terms for hosted services, commercial embedding and branding.
