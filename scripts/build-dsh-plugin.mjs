@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { cp, mkdir } from 'node:fs/promises';
+import { HARNESS_SKILLS } from '../apps/daemon/src/core/skills/harness-skills.ts';
+import { cp, mkdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,9 +26,13 @@ await build({
   alias: { 'better-sqlite3': join(pkg, 'runtime/sqlite.mjs') }, external: ['trash'], outExtension: { '.js': '.mjs' },
   banner: { js: "import { createRequire as makeMolioRequire } from 'node:module'; const require = makeMolioRequire(import.meta.url);" },
 });
-for (const name of ['skills', 'sample-vault']) {
-  await cp(join(daemon, 'src/tools', name), join(dist, 'service', name), { recursive: true });
+// Clear the generated copy on incremental builds so retired skills don't ship.
+const skills = join(dist, 'service', 'skills');
+await rm(skills, { recursive: true, force: true });
+for (const name of HARNESS_SKILLS) {
+  await cp(join(daemon, 'src/tools/skills', name), join(skills, name), { recursive: true });
 }
+await cp(join(daemon, 'src/tools/sample-vault'), join(dist, 'service/sample-vault'), { recursive: true });
 // Bundle the pinned SDK's schema helpers. Installing a second DSH tools service
 // in the user's profile would override the tools service supplied by their host.
 const requirePlugin = createRequire(join(pkg, 'package.json'));

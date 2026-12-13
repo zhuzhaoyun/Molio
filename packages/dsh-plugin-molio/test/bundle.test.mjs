@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +45,15 @@ test('Chinese note aliases and Windows DSH file addresses', () => {
   assert.equal(fileAddress('s', '/D:/资料/a b.md'), 'dsh-resource://file/session/s/D:/%E8%B5%84%E6%96%99/a%20b.md');
 });
 
+test('product help is available before opening a vault or starting the service', async () => {
+  const { apply } = await import('../dist/host/index.mjs');
+  const tools = new Map();
+  apply({ effect() {}, inject() {}, tools: { register(tool) { tools.set(tool.name, tool); } } });
+  const help = await tools.get('molio_status').execute({ help: true }, { signal: new AbortController().signal });
+  const skill = await readFile(new URL('../dist/service/skills/molio-doc/SKILL.md', import.meta.url), 'utf8');
+  assert.equal(help.skill, skill);
+});
+
 test('bundled service serves all modules, indexes a vault and resolves a wiki link', { timeout: 30000 }, async () => {
   const data = await mkdtemp(join(tmpdir(), 'molio-plugin-test-'));
   const web = fileURLToPath(new URL('../dist/web', import.meta.url));
@@ -71,6 +80,9 @@ test('bundled service serves all modules, indexes a vault and resolves a wiki li
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '演示', path }),
     });
     assert.ok(response.ok, await response.text());
+    const expected = ['molio-doc', 'wechat-article-extractor', 'wiki-build', 'wiki-ingest', 'wiki-lint', 'wiki-query', 'wiki-save'];
+    assert.deepEqual((await readdir(new URL('../dist/service/skills/', import.meta.url))).sort(), expected);
+    assert.deepEqual((await readdir(join(path, '.agents', 'skills'))).sort(), expected);
     const { vaults } = await (await fetch(origin + '/api/knowledge/vaults')).json();
     assert.deepEqual(await (await fetch(origin + '/api/knowledge/vaults/' + vaults[0].id + '/resolve/' + encodeURIComponent('曼行'))).json(), { path: '曼行.md' });
   } finally {

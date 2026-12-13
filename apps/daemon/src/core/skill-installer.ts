@@ -27,50 +27,21 @@ export function resetSkillWarnState(): void {
   skillWarn.reset();
 }
 
-/**
- * Bundled skills shipped with Molio. These are the real "skills" users see and
- * toggle in the skill library UI (kind='bundled' in the `skills` table). Their
- * content is multi-file and lives under `tools/skills/<slug>/`; the whole
- * directory is synced to `<vault>/.claude/skills/<slug>/` (plain name, no
- * `molio--` prefix — wiki-save references wiki-build/scripts by path, and the
- * CLAUDE.md rules below reference these skills by name).
- */
+/** Desktop bundles. The DSH plugin ships only HARNESS_SKILLS. */
 export const BUILTIN_SKILLS = [
+  'molio-doc',
+  'molio-doctor',
   'wechat-article-extractor',
-  // docling replaces the old docx/pdf/pptx/xlsx skills — one unified skill for
-  // all office→markdown conversions (GPU-accelerated OCR + layout + tables).
   'docling',
-  // Wiki operations — on-demand skills the agent invokes by intent
-  // (构建/入库/健康检查/归档/问答). Replaces the old wikiOperation prompt-prepend
-  // path so chat-typed verbs and UI buttons hit the same procedure.
   'wiki-build',
   'wiki-ingest',
   'wiki-lint',
   'wiki-save',
-  // wiki-query — 知识库问答检索流程。Replaces the broken --append-system-prompt-file
-  // injection (silently dropped by the CLI): retrieval now lives in an on-demand
-  // skill, triggered by the always-on CLAUDE.md rule below + the KB qa panel.
   'wiki-query',
-  // quiz-generate — 从库出客观题。输出纯文本 quiz 围栏，不依赖工具调用，
-  // 因此对所有 runtime 可用（Codex/Gemini 等没有 AskUserQuestion）。
   'quiz-generate',
-  // quiz-repractice — 重练题库存题（#397 存为题库的消费端）：从 题库/ 目录
-  // 选题、原样重发 quiz 围栏，判分/批改复用现有链路，答对可从题库移除。
-  // 与 quiz-generate 分工：现场出题 → quiz-generate；重练存过的题 → 本 skill。
   'quiz-repractice',
-  // tutor — 教学 skill：诊断→KB讲解→示例→练习→按作答反馈调整的闭环。
-  // 与 quiz 家族分工：出题 → quiz-generate；重练存题 → quiz-repractice；
-  // 系统学会一个主题（讲+练+按错处调整）→ 本 skill。
   'tutor',
-  // rule-sandbox — 生成可拖动的阈值演示（声明式 JSON，不执行任何代码）。
-  // 与 quiz-generate 分工：出题 → quiz；看懂边界怎么变 → rule-sandbox。
   'rule-sandbox',
-  // molio-doctor — Molio 自身故障的自助诊断，由知识库问答面板的确定性注入与用户自然语言触发。
-  'molio-doctor',
-  // NOTE: remotion used to be bundled here. It was retired (see
-  // RETIRED_BUNDLED_SKILLS): users who want video creation install the
-  // third-party `am-will/remotion` skill from the skill hub instead — a
-  // regular toggleable/deletable library skill, no app-owned preload.
 ];
 
 /**
@@ -78,7 +49,7 @@ export const BUILTIN_SKILLS = [
  * vaults synced by older versions. They are listed here (in addition to being
  * deleted from the `skills` table on startup — see builtin.ts) so
  * reconcileVault can include them in the MANAGED set passed to
- * reconcileBundledSync: step 3 then removes the stale `<vault>/.claude/skills/<slug>/`
+ * reconcileBundledSync: step 2 then removes the stale `<vault>/.claude/skills/<slug>/`
  * copy — but only with the usual byte-for-byte ownership proof, which is why
  * the shipped source directory (`tools/skills/<slug>/`) is deliberately KEPT
  * in the app resources even though nothing installs from it anymore.
@@ -131,40 +102,10 @@ export function resolveSkillsSourceDir(): string {
   return devCandidate;
 }
 
-/**
- * Built-in skills that have been superseded and should be removed from
- * existing vaults on upgrade. The AI will otherwise see multiple overlapping
- * skills (e.g. old pdf + new docling) and pick randomly — usually the worse one.
- *
- * Removed skills are only deleted if they were Molio-installed (i.e. we know
- * their original contents). User-created skills with the same name in other
- * directories are unaffected.
- */
-export const DEPRECATED_SKILLS = [
-  // v1.1.0: docling replaces the old docx/pdf/pptx/xlsx skills. docling handles
-  // all office formats with GPU-accelerated OCR + layout + tables, producing much
-  // higher quality markdown than the old skills (which taught the agent to
-  // use pypdf/pdfplumber/markitdown — weak on tables, formulas, multi-column).
-  'docx',
-  'pdf',
-  'pptx',
-  'xlsx',
-];
-
-/**
- * Sentinel used to detect whether the docling-preference rule has already been
- * injected into a vault's .claude/CLAUDE.md. Keeps the injection idempotent.
- */
+// The original text is used ONLY to recognize pre-BEGIN/END installations.
+// A legacy marker alone cannot tell us where the user's own instructions start.
 const DOCLING_RULE_SENTINEL = '<!-- molio:docling-preference -->';
 
-/**
- * Hard rule injected into every vault's .claude/CLAUDE.md to force the agent
- * to prefer the `docling` skill over any globally-installed legacy office skills
- * (docx/pdf/pptx/xlsx/paddleocr*). CLAUDE.md is loaded as system prompt, so it
- * overrides skill-description-based selection — without this, a user who has
- * the old `docx` skill installed globally would have the agent pick it over
- * docling (the old skill's name matches the .docx extension more directly).
- */
 const DOCLING_RULE_BLOCK = [
   DOCLING_RULE_SENTINEL,
   '## Document & Video Processing — Always Use `docling`',
@@ -173,26 +114,8 @@ const DOCLING_RULE_BLOCK = [
   'If docling encounters errors, retry with different parameters before falling back to other tools.',
 ].join('\n');
 
-/**
- * Sentinel for the environment self-healing rule.
- */
 const ENV_SELF_HEAL_SENTINEL = '<!-- molio:env-self-heal -->';
 
-/**
- * Cross-platform, language-agnostic rule that makes the agent install missing
- * runtimes itself instead of bailing out and asking the user to do manual work.
- *
- * Motivation: a user reported that when `node` was unavailable, the agent told
- * them "Node.js is not available, please paste the article text manually"
- * instead of just installing Node. Molio runs Claude Code with
- * `--dangerously-skip-permissions`, so the agent CAN run install commands — it
- * just needs to be told to do so.
- *
- * Deliberately short: how to detect the platform and which package manager to
- * use is general knowledge the agent already has. This rule only encodes the
- * *behavioral default* (install first, ask last) that the agent would not
- * otherwise infer.
- */
 const ENV_SELF_HEAL_BLOCK = [
   ENV_SELF_HEAL_SENTINEL,
   '## Environment Self-healing',
@@ -215,16 +138,8 @@ const ENV_SELF_HEAL_BLOCK = [
   'not think the system is stuck or unresponsive.',
 ].join('\n');
 
-/**
- * Sentinel for the web-fetch preference rule.
- */
 const WEB_FETCH_SENTINEL = '<!-- molio:web-fetch-preference -->';
 
-/**
- * Rule that tells the agent to prefer curl over WebFetch for Chinese users.
- * WebFetch runs on Anthropic's overseas servers and often fails on Chinese
- * sites due to anti-scraping and network policies. curl is always available.
- */
 const WEB_FETCH_BLOCK = [
   WEB_FETCH_SENTINEL,
   '## Web Fetching — Prefer curl',
@@ -233,25 +148,8 @@ const WEB_FETCH_BLOCK = [
   'Prefer `curl` for web content extraction. Only fall back to WebFetch for international sites.',
 ].join('\n');
 
-/**
- * Sentinel for the remotion video-creation preference rule.
- */
 const REMOTION_RULE_SENTINEL = '<!-- molio:remotion-preference -->';
 
-/**
- * RETIRED: the remotion skill is no longer bundled (see RETIRED_BUNDLED_SKILLS),
- * so this rule's gateSlug ('remotion') is never in any vault's effective set and
- * ensureMolioRules REMOVES the block (by sentinel) from every vault it
- * reconciles. The entry + exact block text are deliberately KEPT: removal of
- * legacy single-sentinel blocks compares against rule.block, and deleting the
- * entry would both leave stale rules in user vaults forever and force the
- * unknowable-extent fallback that can eat user content after the block.
- *
- * Original purpose (for context): force the agent to use the `remotion` skill
- * for video creation instead of moviepy/manim/Python video libraries — the
- * skill description alone doesn't override the agent's general-knowledge
- * default (same reason docling needs a hard rule over legacy office skills).
- */
 const REMOTION_RULE_BLOCK = [
   REMOTION_RULE_SENTINEL,
   '## Video Creation — Always Use `remotion`',
@@ -261,23 +159,11 @@ const REMOTION_RULE_BLOCK = [
   'This applies even when the source is wiki notes, articles, or scripts rather than code.',
 ].join('\n');
 
-/**
- * Sentinel for the knowledge-base-first retrieval rule.
- */
 const WIKI_QUERY_RULE_SENTINEL = '<!-- molio:wiki-query-preference -->';
 
 const SANDBOX_SUGGEST_SENTINEL = '<!-- molio:sandbox-suggest -->';
 
-/**
- * Resident rule for one-click demo suggestions: when an answer's core
- * conclusion hinges on a clear threshold/boundary and the user did NOT ask
- * for a demo, append a hidden marker at the very end; the web turns it into
- * a suggestion chip. Deliberately conservative wording — every clause exists
- * to suppress a noise failure mode: max one per reply (spam), only
- * vault-grounded boundaries (retrieval red line), never when a demo/quiz was
- * requested (the card itself follows), marker only (never inline demos).
- */
-const SANDBOX_SUGGEST_BLOCK = [
+const LEGACY_SANDBOX_BLOCK = [
   SANDBOX_SUGGEST_SENTINEL,
   '## 演示建议（可选招呼，不是任务）',
   '',
@@ -294,36 +180,7 @@ const SANDBOX_SUGGEST_BLOCK = [
   '- 只追加标记行，正文不要因此改变；标记必须独占一行',
 ].join('\n');
 
-/**
- * Always-on rule that makes the agent retrieve from the vault's wiki BEFORE
- * any vault-topic work, instead of working from training memory.
- *
- * This replaces the old WIKI_QUERY_PROMPT system-prompt injection, which rode
- * `--append-system-prompt-file` — a flag the CLI silently drops in some
- * environments (verified: the appended frame never reached the model, so vault
- * Q&A was answered purely from memory, ignoring the built wiki). CLAUDE.md is
- * loaded natively by the CLI and reliably reaches the model (same channel as
- * the docling rule above), so the retrieval instruction actually lands.
- *
- * Deliberately ONLY a trigger policy (when to retrieve + that reading the cheap
- * root index IS the relevance check + the exemption list). The HOW (drill-down
- * flow, citations, grounding creation in vault material) lives in the wiki-query
- * skill — duplicating it here is what made earlier revisions bloat to ~25 lines.
- * Failure modes this wording guards, both real incidents: (1) Q&A-only framing
- * with "writing" exempted let vault-topic creation skip retrieval — fixed by
- * making the trigger form-agnostic (subject decides, not task type); (2) an
- * a-priori "does the vault cover this?" gate forced a memory-based guess before
- * any lookup — fixed by making the cheap index read the check itself.
- *
- * 2026-10-26 revision (docs/2026-10-26-kb-qa-autojudge-design.md): the block is
- * generated per vault and opens with a topic card (库名片, §4A) — the vault's
- * directory name — so relevance can be judged against a NAMED subject instead
- * of only by searching the vault; ambiguous cases still resolve with one
- * root-INDEX read (never a vault-wide grep); and the closing paragraph fixes
- * the answer shape (§4B, gap P2): answer first — no retrieval narration and no
- * judgment-announcement preambles (「我检索了…」/「与库无关」/「本库没有收录」).
- */
-const buildWikiQueryRuleBlock = (vaultName: string): string => [
+const legacyWikiQueryBlock = (vaultName: string): string => [
   WIKI_QUERY_RULE_SENTINEL,
   '## 知识库优先',
   '',
@@ -341,225 +198,88 @@ const buildWikiQueryRuleBlock = (vaultName: string): string => [
   '检索过程不必叙述，出处交给 [[wikilink]] 与来源标注。',
 ].join('\n');
 
-/**
- * All Molio-managed rule blocks injected into every vault's .claude/CLAUDE.md.
- * Each has a unique sentinel so injection is idempotent and individual rules
- * can be revised later without re-injecting stale copies.
- *
- * `block` is a function of the vault's name: most rules are static (`() => const`);
- * the wiki-query rule embeds the vault topic card (库名片), so it is generated
- * per vault (see buildWikiQueryRuleBlock).
- *
- * `gateSlug` ties a rule to a bundled skill: the rule is present only while that
- * skill is effective in the vault, and removed (by sentinel) when it's toggled
- * off. Rules without a gate (env-self-heal, web-fetch) are always on.
- */
 interface MolioRule {
   sentinel: string;
-  block: (vaultName: string) => string;
-  label: string;
-  gateSlug?: string;
+  legacy?: string;
+  skill?: string;
+  body?: string;
 }
 
-const MOILIO_RULES: MolioRule[] = [
-  { sentinel: DOCLING_RULE_SENTINEL, block: () => DOCLING_RULE_BLOCK, label: 'docling preference', gateSlug: 'docling' },
-  { sentinel: ENV_SELF_HEAL_SENTINEL, block: () => ENV_SELF_HEAL_BLOCK, label: 'environment self-heal' },
-  // Retired — gateSlug never effective anymore; the entry survives only so the
-  // block is removed (by sentinel) from vaults that still carry it. See the
-  // REMOTION_RULE_BLOCK comment.
-  { sentinel: REMOTION_RULE_SENTINEL, block: () => REMOTION_RULE_BLOCK, label: 'remotion preference (retired)', gateSlug: 'remotion' },
-  { sentinel: WEB_FETCH_SENTINEL, block: () => WEB_FETCH_BLOCK, label: 'web fetch preference' },
-  { sentinel: WIKI_QUERY_RULE_SENTINEL, block: buildWikiQueryRuleBlock, label: 'wiki-query preference', gateSlug: 'wiki-query' },
-  { sentinel: SANDBOX_SUGGEST_SENTINEL, block: () => SANDBOX_SUGGEST_BLOCK, label: 'sandbox suggestion', gateSlug: 'rule-sandbox' },
-];
-
-/** Closing sentinel of a rule block: `<!-- molio:x -->` → `<!-- /molio:x -->`. */
-function endSentinelOf(sentinel: string): string {
-  return sentinel.replace(/^<!--\s*/, '<!-- /');
-}
-
-/** The full wrapped block text as written into CLAUDE.md (BEGIN…body…END). */
-function wrapRule(sentinel: string, block: string): string {
-  return `${block}\n${endSentinelOf(sentinel)}`;
-}
-
-/** Index of the nearest OTHER rule's sentinel at/after `from`, or -1. */
-function nextOtherSentinelIndex(content: string, sentinel: string, from: number): number {
-  let next = -1;
-  for (const other of MOILIO_RULES) {
-    if (other.sentinel === sentinel) continue;
-    const idx = content.indexOf(other.sentinel, from);
-    if (idx >= 0 && (next < 0 || idx < next)) next = idx;
-  }
-  return next;
-}
-
-interface RuleExtent {
-  /** Start of the sentinel's line. */
-  start: number;
-  /** Exclusive end (includes the END sentinel line's trailing newline). */
-  end: number;
-  /** True when the block carries the new BEGIN/END wrapping. */
-  wrapped: boolean;
+/** Only short, vault-specific routing needs to be in the always-loaded prompt. */
+function molioRules(vaultName: string): MolioRule[] {
+  return [
+    { sentinel: DOCLING_RULE_SENTINEL, legacy: DOCLING_RULE_BLOCK },
+    { sentinel: ENV_SELF_HEAL_SENTINEL, legacy: ENV_SELF_HEAL_BLOCK },
+    { sentinel: WEB_FETCH_SENTINEL, legacy: WEB_FETCH_BLOCK },
+    { sentinel: REMOTION_RULE_SENTINEL, legacy: REMOTION_RULE_BLOCK },
+    {
+      sentinel: '<!-- molio:product-help -->',
+      skill: 'molio-doc',
+      body: 'Molio 使用、配置和功能入口问题先用 `molio-doc`。应用故障用 `molio-doctor`。询问用法时只讲步骤，不执行操作。',
+    },
+    {
+      sentinel: WIKI_QUERY_RULE_SENTINEL,
+      legacy: legacyWikiQueryBlock(vaultName),
+      skill: 'wiki-query',
+      body: [
+        `本库主题：${vaultName}。相关任务无论形式（含写作、分析），先用 \`wiki-query\`，依据库内材料而不是凭训练记忆作答。`,
+        '明显无关时跳过。拿不准时，读一次 `wiki/INDEX.md` 本身就是判断方式，不要为此全库 grep。',
+        '直接回答，用 [[双链]] 标注来源。不要以「我检索了…」开场，也不要宣告「与库无关」「本库没有收录」。',
+      ].join('\n'),
+    },
+    {
+      sentinel: SANDBOX_SUGGEST_SENTINEL,
+      legacy: LEGACY_SANDBOX_BLOCK,
+      skill: 'rule-sandbox',
+      body: '仅当结论取决于库内有据的明确阈值且用户未要求演示时，可在末行单独加一次 `<!-- sandbox-suggest: 一句话标题 -->`。出题或不确定时省略。',
+    },
+  ];
 }
 
 /**
- * Locate a rule's block in `content`.
- *
- * New format: BEGIN sentinel … END sentinel (`<!-- /molio:x -->`) — the extent
- * is exactly those lines, so removal/replacement can never touch content the
- * user wrote after the block.
- *
- * Legacy format (single sentinel, written by pre-dual-sentinel builds): the
- * extent runs from the sentinel to the start of the nearest OTHER sentinel (or
- * EOF). Callers use that knowledge to migrate conservatively (see
- * ensureMolioRules) instead of blindly re-applying the old semantics.
+ * Replace only marked lines. For historical unpaired markers, consume only
+ * a verified prefix, preserving arbitrary trailing text (including CRLF).
  */
-function findRuleExtent(content: string, sentinel: string): RuleExtent | null {
-  const startIdx = content.indexOf(sentinel);
-  if (startIdx < 0) return null;
-  const start = content.lastIndexOf('\n', startIdx) + 1; // 0 when on first line
-  const afterBegin = startIdx + sentinel.length;
-
-  const endIdx = content.indexOf(endSentinelOf(sentinel), afterBegin);
-  const nextBegin = nextOtherSentinelIndex(content, sentinel, afterBegin);
-  if (endIdx >= 0 && (nextBegin < 0 || endIdx < nextBegin)) {
-    const lineEnd = content.indexOf('\n', endIdx);
-    return { start, end: lineEnd < 0 ? content.length : lineEnd + 1, wrapped: true };
-  }
-
-  // Legacy: sentinel → nearest other sentinel (or EOF).
-  return { start, end: nextBegin < 0 ? content.length : nextBegin, wrapped: false };
-}
-
-/**
- * Ensure the vault's .claude/CLAUDE.md reflects the effective set of Molio rule
- * blocks. Each rule is wrapped in BEGIN/END sentinel comments:
- *
- *     <!-- molio:x-preference -->        ← BEGIN (the rule.sentinel)
- *     ## …rule body…
- *     <!-- /molio:x-preference -->       ← END
- *
- * - A rule is ACTIVE when it has no gate, or its `gateSlug` is in
- *   `effectiveBundledSlugs`. (Passing no set treats every rule as active — the
- *   pre-per-vault behavior.)
- * - Active + block present → block REPLACED in place (revise across versions).
- * - Active + block absent → block APPENDED.
- * - Inactive + block present → block REMOVED (skill toggled off in this vault).
- *
- * Because removal/replacement operate on the exact BEGIN..END extent, content
- * the user wrote AFTER (or between) blocks is never touched — the old
- * sentinel-to-next-sentinel extent silently deleted whatever followed the last
- * block when a gated rule (e.g. wiki-query) was toggled off.
- *
- * LEGACY MIGRATION: blocks written by pre-dual-sentinel builds carry only the
- * BEGIN sentinel; their extent is unknowable in general (it used to run to the
- * next sentinel / EOF). Migration is conservative:
- *  - stored text equals/starts with the CURRENT rule.block → the boundary is
- *    provable: wrap the block and KEEP everything after it;
- *  - anything else (older revision, unknown additions) → replace/remove the
- *    whole legacy extent, i.e. exactly the pre-migration behavior, one last
- *    time. Either way the file converges to the wrapped format, after which
- *    user content anywhere is safe.
- */
-export function ensureMolioRules(claudeDir: string, effectiveBundledSlugs?: Set<string>): void {
+export function ensureMolioRules(claudeDir: string, active = new Set(BUILTIN_SKILLS)): void {
   const claudeMd = path.join(claudeDir, 'CLAUDE.md');
-  // Topic-card source: in production claudeDir is always `<vaultPath>/.claude`
-  // (reconcileBundledSync), so the parent directory's basename IS the vault's name.
-  const vaultName = path.basename(path.dirname(claudeDir));
-
+  const rules = molioRules(path.basename(path.dirname(claudeDir)));
   try {
-    let content = '';
-    let existed = false;
-    if (fs.existsSync(claudeMd)) {
-      content = fs.readFileSync(claudeMd, 'utf-8');
-      existed = true;
-    }
-
-    let changed = false;
-    const isActive = (rule: { gateSlug?: string }): boolean =>
-      !rule.gateSlug || (effectiveBundledSlugs?.has(rule.gateSlug) ?? true);
-
-    // Each pass re-searches `content`, so operating rule-by-rule in array order
-    // is safe regardless of appends/removals shifting positions.
-    for (const rule of MOILIO_RULES) {
-      const extent = findRuleExtent(content, rule.sentinel);
-      const block = rule.block(vaultName);
-      const wrapped = wrapRule(rule.sentinel, block);
-      const replacement = `${wrapped}\n`;
-
-      if (!isActive(rule)) {
-        if (!extent) continue;
-        const rangeText = content.slice(extent.start, extent.end);
-        if (extent.wrapped || rangeText.trimEnd() === block) {
-          // Precise removal: wrapped extent is exact; an unambiguous legacy
-          // block (identical to the current one) covers exactly its extent.
-          content = content.slice(0, extent.start) + content.slice(extent.end);
-          changed = true;
-        } else if (rangeText.startsWith(block)) {
-          // Unrevised legacy block with trailing content (typically user text
-          // appended after the LAST block): strip only the block's own lines —
-          // the old extent removal would have deleted the trailing content too.
-          let prefixEnd = extent.start + rule.block.length;
-          while (content[prefixEnd] === '\n' || content[prefixEnd] === '\r') prefixEnd++;
-          content = content.slice(0, extent.start) + content.slice(prefixEnd);
-          changed = true;
-        } else {
-          // Revised legacy block — boundary between old block text and any
-          // extras is unknowable; fall back to the legacy extent removal.
-          content = content.slice(0, extent.start) + content.slice(extent.end);
-          changed = true;
-        }
+    const original = fs.existsSync(claudeMd) ? fs.readFileSync(claudeMd, 'utf8') : '';
+    const eol = original.includes('\r\n') ? '\r\n' : '\n';
+    let content = original;
+    for (const { sentinel, legacy, skill, body } of rules) {
+      const end = sentinel.replace('<!-- ', '<!-- /');
+      const block = body && [sentinel, body].join('\n');
+      const replacement = block && skill && active.has(skill) ? [block, end, ''].join('\n').replaceAll('\n', eol) : '';
+      const begin = new RegExp('^' + sentinel + '(?:\\r?\\n|$)', 'm').exec(content);
+      if (!begin) {
+        if (replacement) content += (content && !content.endsWith('\n') ? eol : '') + replacement;
         continue;
       }
-
-      if (!extent) {
-        content = content.trimEnd()
-          ? `${content.trimEnd()}\n\n${replacement}`
-          : replacement;
-        changed = true;
-        continue;
-      }
-
-      const oldText = content.slice(extent.start, extent.end);
-      if (extent.wrapped) {
-        if (oldText.trimEnd() === wrapped) continue; // already up to date
-        content = content.slice(0, extent.start) + replacement + content.slice(extent.end);
-        changed = true;
-        continue;
-      }
-
-      // Legacy block, rule active: migrate into the wrapped format.
-      if (oldText.trimEnd() === block) {
-        // Clean: stored block equals the current revision, nothing extra.
-        content = content.slice(0, extent.start) + replacement + content.slice(extent.end);
-        changed = true;
-      } else if (oldText.startsWith(block)) {
-        // Unrevised block + trailing content: wrap the block, KEEP the rest
-        // (the old replace-the-extent path would have silently deleted it).
-        const rest = oldText.slice(block.length).replace(/^[\r\n]+/, '');
-        content = content.slice(0, extent.start) + (rest ? `${wrapped}\n\n${rest}` : replacement) + content.slice(extent.end);
-        changed = true;
+      const from = begin.index;
+      const tail = content.slice(from + begin[0].length);
+      const next = /^<!-- \/?molio:[a-z0-9-]+ -->(?:\r?\n|$)/m.exec(tail);
+      let size = begin[0].length;
+      if (next?.[0].startsWith(end)) {
+        size += next.index + next[0].length;
       } else {
-        // Drift (older revision ± unknown additions): boundary unknowable —
-        // replace the whole legacy extent, as the pre-migration code did.
-        content = content.slice(0, extent.start) + replacement + content.slice(extent.end);
-        changed = true;
+        const rest = content.slice(from);
+        for (const known of [legacy, block]) {
+          if (!known) continue;
+          const prefix = known.replaceAll('\n', eol);
+          if (rest.startsWith(prefix) && (rest.length === prefix.length || rest.startsWith(eol, prefix.length))) {
+            size = prefix.length + eol.length;
+            break;
+          }
+        }
       }
+      content = content.slice(0, from) + replacement + content.slice(from + size);
     }
-
-    if (!changed) return;
-
+    if (content === original) return;
     fs.mkdirSync(claudeDir, { recursive: true });
-    fs.writeFileSync(claudeMd, content, 'utf-8');
-    console.log(
-      `[skill-installer] ${existed ? 'Updated' : 'Created'} .claude/CLAUDE.md with Molio rules`,
-    );
+    fs.writeFileSync(claudeMd, content, 'utf8');
   } catch (err) {
-    console.error(
-      `[skill-installer] Failed to inject Molio rules:`,
-      err instanceof Error ? err.message : err,
-    );
+    console.error('[skill-installer] Failed to inject Molio rules:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -590,8 +310,7 @@ export interface BundledSyncOpts {
  *     PROOF — the dir must byte-for-byte mirror Molio's own source for that
  *     slug — so a user's own same-named skill (which always has a SKILL.md of
  *     its own) is never deleted;
- *  3. clean up deprecated skills from previous Molio versions (unconditional);
- *  4. converge the .claude/CLAUDE.md rule blocks to the effective set.
+ *  3. converge the .claude/CLAUDE.md rule blocks to the effective set.
  *
  * `managedSlugs` is the universe of bundled slugs the DB knows about; removal
  * only ever applies within it. A directory whose slug is NOT in `managedSlugs`
@@ -612,37 +331,9 @@ export function reconcileBundledSync(
     skillWarn.warn(`source-dir:${sourceDir}`, `[skill-installer] Skills source directory not found: ${sourceDir}`);
   }
 
-  // --- Step 1: remove deprecated skills from previous Molio versions -------
-  for (const targetRoot of [claudeSkillsDir, agentsSkillsDir]) {
-    if (!fs.existsSync(targetRoot)) continue;
-    for (const skillName of DEPRECATED_SKILLS) {
-      const skillDest = path.join(targetRoot, skillName);
-      if (!fs.existsSync(skillDest)) continue;
-
-      // Only remove if it looks like a Molio-installed skill (has our SKILL.md).
-      // Skip if the user has replaced it with their own version — we never
-      // want to delete user content.
-      const skillMd = path.join(skillDest, 'SKILL.md');
-      if (!fs.existsSync(skillMd)) {
-        console.warn(
-          `[skill-installer] Skipping removal of "${skillName}": no SKILL.md (possibly user-created)`,
-        );
-        continue;
-      }
-
-      try {
-        fs.rmSync(skillDest, { recursive: true, force: true });
-        console.log(`[skill-installer] Removed deprecated skill "${skillName}"`);
-      } catch (err) {
-        console.error(
-          `[skill-installer] Failed to remove deprecated skill "${skillName}":`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-  }
-
-  // --- Step 2: install/update effective bundled skills ---------------------
+  // Never remove host/user Office skills by name. Historical copies of
+  // docx/pdf/pptx/xlsx lack the ownership proof required for deletion.
+  // --- Step 1: install/update effective bundled skills ---------------------
   if (sourceExists) {
     for (const skillName of effectiveSlugs) {
       const skillSrc = path.join(sourceDir, skillName);
@@ -656,7 +347,7 @@ export function reconcileBundledSync(
       try {
         // Guarded mode (db + customBySlug both present): compose the overlay and
         // mirror from the COMPOSED view through guardedMirror — the same view
-        // the ownership proof in step 3 compares against (one comparison
+        // the ownership proof in step 2 compares against (one comparison
         // basis, never two). Either opt missing ⇒ legacy plain raw mirror.
         const guarded = !!opts?.db;
         const composed = guarded
@@ -723,7 +414,7 @@ export function reconcileBundledSync(
     }
   }
 
-  // --- Step 3: remove managed bundled skills that are no longer effective --
+  // --- Step 2: remove managed bundled skills that are no longer effective --
   for (const skillName of managedSlugs) {
     if (effectiveSlugs.has(skillName)) continue;
     const claudeDest = path.join(claudeSkillsDir, skillName);
@@ -760,6 +451,6 @@ export function reconcileBundledSync(
     }
   }
 
-  // --- Step 4: converge .claude/CLAUDE.md rule blocks to the effective set --
+  // --- Step 3: converge .claude/CLAUDE.md rule blocks to the effective set --
   ensureMolioRules(path.join(vaultPath, '.claude'), effectiveSlugs);
 }

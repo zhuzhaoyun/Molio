@@ -31,151 +31,42 @@ describe('skill-installer migration', () => {
     }
   });
 
-  it('should remove deprecated skills (docx, pdf, pptx, xlsx) and install docling', () => {
-    // Create deprecated skills (old versions with SKILL.md)
-    const deprecatedSkills = ['docx', 'pdf', 'pptx', 'xlsx'];
-    for (const skill of deprecatedSkills) {
-      const skillDir = path.join(skillsDir, skill);
-      fs.mkdirSync(skillDir);
-      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `# Old ${skill} skill`);
+  it('keeps Office skills provided by the user or host in both discovery roots', () => {
+    for (const home of ['.claude', '.agents']) {
+      for (const name of ['docx', 'pdf', 'pptx', 'xlsx']) {
+        const dir = path.join(tmpVault, home, 'skills', name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'SKILL.md'), 'My Office skill');
+      }
     }
-
-    // Create a non-deprecated skill that should remain
-    const wikiDir = path.join(skillsDir, 'wiki-build');
-    fs.mkdirSync(wikiDir);
-    fs.writeFileSync(path.join(wikiDir, 'SKILL.md'), '# Wiki build skill');
-
-    // Run the installer
     installAll(tmpVault);
-
-    // Verify deprecated skills are removed
-    for (const skill of deprecatedSkills) {
-      const skillDir = path.join(skillsDir, skill);
-      assert.strictEqual(
-        fs.existsSync(skillDir),
-        false,
-        `Deprecated skill "${skill}" should be removed`,
-      );
+    for (const home of ['.claude', '.agents']) {
+      for (const name of ['docx', 'pdf', 'pptx', 'xlsx']) {
+        assert.equal(fs.readFileSync(path.join(tmpVault, home, 'skills', name, 'SKILL.md'), 'utf8'), 'My Office skill');
+      }
+      for (const name of ['docling', 'molio-doc', 'molio-doctor']) {
+        assert.ok(fs.existsSync(path.join(tmpVault, home, 'skills', name, 'SKILL.md')));
+      }
     }
-
-    // Verify non-deprecated skill remains
-    assert.strictEqual(
-      fs.existsSync(wikiDir),
-      true,
-      'Non-deprecated skill should remain',
-    );
-
-    // Verify docling (new skill) is installed
-    const doclingDir = path.join(skillsDir, 'docling');
-    assert.strictEqual(
-      fs.existsSync(doclingDir),
-      true,
-      'New docling skill should be installed',
-    );
-    assert.strictEqual(
-      fs.existsSync(path.join(doclingDir, 'SKILL.md')),
-      true,
-      'docling should have SKILL.md',
-    );
   });
 
-  it('should not remove user-created skills with deprecated names (no SKILL.md)', () => {
-    // Create a skill with deprecated name but no SKILL.md (user-created)
-    const userPdfDir = path.join(skillsDir, 'pdf');
-    fs.mkdirSync(userPdfDir);
-    fs.writeFileSync(path.join(userPdfDir, 'custom-script.py'), '# User script');
-
-    // Run the installer
+  it('keeps the vault prompt short and leaves root AGENTS.md alone', () => {
+    const agents = path.join(tmpVault, 'AGENTS.md');
+    fs.writeFileSync(agents, 'Local project notes');
     installAll(tmpVault);
-
-    // Verify user-created skill is preserved
-    assert.strictEqual(
-      fs.existsSync(userPdfDir),
-      true,
-      'User-created skill without SKILL.md should be preserved',
-    );
-    assert.strictEqual(
-      fs.existsSync(path.join(userPdfDir, 'custom-script.py')),
-      true,
-      'User content should not be deleted',
-    );
-  });
-
-  it('should inject docling-preference rule into .claude/CLAUDE.md', () => {
-    installAll(tmpVault);
-
-    const claudeMd = path.join(tmpVault, '.claude', 'CLAUDE.md');
-    assert.strictEqual(fs.existsSync(claudeMd), true, '.claude/CLAUDE.md should exist');
-
-    const content = fs.readFileSync(claudeMd, 'utf-8');
-    assert.ok(content.includes('docling'), 'CLAUDE.md should mention docling');
-    assert.ok(
-      content.includes('Always') || content.includes('always'),
-      'CLAUDE.md should instruct to always use docling',
-    );
-  });
-
-  it('should inject environment self-healing rule into .claude/CLAUDE.md', () => {
-    installAll(tmpVault);
-
-    const content = fs.readFileSync(
-      path.join(tmpVault, '.claude', 'CLAUDE.md'),
-      'utf-8',
-    );
-    // Core behavioral directive: install automatically, don't bail out
-    assert.ok(
-      content.includes('install it automatically'),
-      'should instruct to install automatically before asking user',
-    );
-    assert.ok(
-      content.includes('before asking the user'),
-      'should emphasize installing before asking the user',
-    );
-    // Should NOT contain the removed general-knowledge install commands —
-    // the agent already knows how to detect platform & install; the rule only
-    // encodes the behavioral default.
-    assert.ok(
-      !content.includes('winget'),
-      'should not spell out winget (general knowledge, removed to keep rule short)',
-    );
-  });
-
-  it('should inject web-fetch preference rule into .claude/CLAUDE.md', () => {
-    installAll(tmpVault);
-
-    const content = fs.readFileSync(
-      path.join(tmpVault, '.claude', 'CLAUDE.md'),
-      'utf-8',
-    );
-    // Core directive: prefer curl over WebFetch for Chinese sites
-    assert.ok(
-      content.includes('Prefer curl') || content.includes('prefer curl'),
-      'should instruct to prefer curl',
-    );
-    assert.ok(
-      content.includes('curl'),
-      'should mention curl as the preferred alternative',
-    );
-    assert.ok(
-      content.includes('WebFetch'),
-      'should mention WebFetch limitations',
-    );
-    // Should NOT mention browser-mcp or kimi-webbridge (simplified rule)
-    assert.ok(
-      !content.includes('browser-mcp'),
-      'should not mention browser-mcp (simplified to curl only)',
-    );
-    assert.ok(
-      !content.includes('kimi-webbridge'),
-      'should not mention kimi-webbridge (simplified to curl only)',
-    );
+    assert.equal(fs.readFileSync(agents, 'utf8'), 'Local project notes');
+    const md = fs.readFileSync(path.join(tmpVault, '.claude', 'CLAUDE.md'), 'utf8');
+    assert.ok(md.length < 650, `unexpected prompt length: ${md.length}`);
+    assert.match(md, /molio-doc\b/);
+    assert.match(md, /molio-doctor/);
+    assert.doesNotMatch(md, /docling|env-self-heal|web-fetch-preference|skip-permissions/);
   });
 
   it('retired remotion rule: never injected, and any legacy block is removed', () => {
     // remotion is no longer a bundled skill (video creation moved to the skill
     // hub's am-will/remotion), so its gateSlug is never in the effective set
     // and ensureMolioRules must REMOVE the block instead of injecting it. The
-    // MOILIO_RULES entry survives precisely so legacy vaults get cleaned up.
+    // molioRules entry survives precisely so legacy vaults get cleaned up.
     const claudeDir = path.join(tmpVault, '.claude');
     fs.mkdirSync(claudeDir, { recursive: true });
     const claudeMd = path.join(claudeDir, 'CLAUDE.md');
@@ -206,8 +97,7 @@ describe('skill-installer migration', () => {
       !content.includes('Video Creation — Always Use'),
       'legacy remotion block body must not linger',
     );
-    // Only remotion was retired — everything else keeps working.
-    assert.ok(content.includes('docling'), 'docling rule must still be injected');
+    assert.ok(content.includes('molio-doc'), 'product help remains available');
     assert.ok(content.includes('My Vault Rules'), 'user content before the block must be preserved');
     assert.ok(
       content.includes('User notes written after the block.'),
@@ -288,7 +178,7 @@ describe('skill-installer migration', () => {
   });
 
   it('wiki-query rule is generated per vault — each vault gets its own topic card', () => {
-    // MOILIO_RULES 的 wiki-query block 按 vault 生成（库名片嵌 vault 目录名），
+    // molioRules 的 wiki-query block 按 vault 生成（库名片嵌 vault 目录名），
     // 两个不同目录名的库注入的规则块必须各自携带自己的库名，不得串库。
     const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-rule-topic-'));
     try {
@@ -328,8 +218,7 @@ describe('skill-installer migration', () => {
     // User content must be preserved
     assert.ok(content.includes('My Vault Rules'), 'User content should be preserved');
     assert.ok(content.includes('personal vault'), 'User content should be preserved');
-    // Docling rule should be appended
-    assert.ok(content.includes('docling'), 'Docling rule should be appended');
+    assert.ok(content.includes('molio-doc'), 'help rule should be appended');
   });
 
   it('should be idempotent — running twice does not duplicate the rule', () => {
@@ -348,57 +237,26 @@ describe('skill-installer migration', () => {
     assert.strictEqual(afterFirst, afterSecond, 'Second run should not change CLAUDE.md');
   });
 
-  it('should replace outdated rule blocks in place when content changes', () => {
-    // First pass: inject current rules
+  it('removes retired wrapped rules and only the known prefix of an unwrapped legacy rule', () => {
+    const md = path.join(tmpVault, '.claude', 'CLAUDE.md');
+    fs.writeFileSync(md, [
+      'Keep before.',
+      '<!-- molio:env-self-heal -->', 'OLD VERBOSE VERSION', '<!-- /molio:env-self-heal -->',
+      'Keep between.',
+      '<!-- molio:web-fetch-preference -->', 'Prefer curl', '<!-- /molio:web-fetch-preference -->',
+      '<!-- molio:docling-preference -->',
+      '## Document & Video Processing — Always Use `docling`',
+      '',
+      '**Always use the `docling` skill** for documents (PDF, Office, images) and videos (MP4, MOV, etc.).',
+      'If docling encounters errors, retry with different parameters before falling back to other tools.',
+      'Keep after.',
+    ].join('\r\n'));
     installAll(tmpVault);
-    const claudeMd = path.join(tmpVault, '.claude', 'CLAUDE.md');
-    const original = fs.readFileSync(claudeMd, 'utf-8');
-
-    // Simulate an older version of the env-self-heal rule with more verbose content
-    const oldVerbose = [
-      '<!-- molio:env-self-heal -->',
-      '## Environment Self-healing (OLD VERBOSE VERSION)',
-      '',
-      '### Detect platform',
-      '- `echo $OS` → `Windows_NT` means Windows',
-      '- `uname -s` → `Darwin` / `Linux`',
-      '',
-      '### Install commands',
-      '- Windows: `winget install Python.Python.3.12`',
-      '- macOS: `brew install python`',
-      '',
-      '### PATH refresh',
-      'After install, PATH may not update immediately...',
-    ].join('\n');
-
-    // Manually write the old verbose version
-    const updated = original.replace(
-      /<!-- molio:env-self-heal -->[\s\S]*?(?=<!-- molio:|$)/,
-      oldVerbose + '\n',
-    );
-    fs.writeFileSync(claudeMd, updated, 'utf-8');
-    const withOld = fs.readFileSync(claudeMd, 'utf-8');
-    assert.ok(withOld.includes('OLD VERBOSE VERSION'), 'old version should be present');
-
-    // Second pass: should replace the old verbose block with current version
+    const updated = fs.readFileSync(md, 'utf8');
+    assert.doesNotMatch(updated, /docling|OLD VERBOSE|Prefer curl|env-self-heal|web-fetch-preference/);
+    assert.match(updated, /Keep before\.[\s\S]*Keep between\.[\s\S]*Keep after\./);
     installAll(tmpVault);
-    const afterUpdate = fs.readFileSync(claudeMd, 'utf-8');
-
-    // Old content should be gone
-    assert.ok(
-      !afterUpdate.includes('OLD VERBOSE VERSION'),
-      'old verbose version should be replaced',
-    );
-    // Current short version should be present
-    assert.ok(
-      afterUpdate.includes('install it automatically before asking the user'),
-      'current short version should be in place',
-    );
-    // User content should be preserved
-    assert.ok(
-      afterUpdate.includes('My Vault Rules'),
-      'user content should be preserved',
-    );
+    assert.equal(fs.readFileSync(md, 'utf8'), updated);
   });
 
   it('should update a version-less dest when the source gains a version', () => {

@@ -36,7 +36,7 @@ Molio 把它们统一加工成 AI 可读、可调用的**个人知识底座**：
 
 **01 · 收集与加工 — 从散落碎片，到一整本书，都变成可调用的知识底座**
 
-输入不被格式限制：Chrome 一键剪藏（[Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik)）、Obsidian 目录直接打开、本地文档批量导入；扫描版 PDF 与 Word / PPT / Excel 由内置的 docling 做版面解析、OCR 与表格还原，图片直接取字；百万字级的长书走分层预处理与分块摘要，可断点续传。落盘的是纯 Markdown，零迁移、无锁定，随时切回。
+输入不被格式限制：Chrome 一键剪藏（[Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik)）、Obsidian 目录直接打开、本地文档批量导入；Word、PPT、Excel 优先使用宿主已有的 Office 技能。扫描版 PDF 和复杂表格可用 Docling 做版面解析、OCR 与表格还原；百万字级的长书走分层预处理与分块摘要，可断点续传。落盘的是纯 Markdown，零迁移、无锁定，随时切回。
 
 Wiki 再从这个统一的 Markdown 层里提取实体与概念、建立密集交叉链接与分层索引——数据被加工，才开始成为底座。
 
@@ -60,7 +60,7 @@ Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里�
 | Obsidian 目录 | 直接打开，原文件只读、不改写 |
 | 百万字级长书 | 分层预处理 + 分块摘要，可断点续传 |
 
-> PDF / Office 的转换由内置的 docling 完成。首次转换需要下载 docling 与约 500MB 的模型，之后复用缓存。
+> DSH 插件处理常规 Office 文件无需额外下载 Docling。桌面端保留可选的 Docling 技能，首次使用可能需要下载依赖和模型。
 
 ### 📦 知识图谱资源库
 
