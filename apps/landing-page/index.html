@@ -22,7 +22,7 @@
 
 <!-- Styles：styles.css（全站基底）→ home.css（首页专属） -->
 <link rel="stylesheet" href="styles.css?v=20261214d">
-<link rel="stylesheet" href="home.css?v=20261214f">
+<link rel="stylesheet" href="home.css?v=20261214g">
 
 <!-- Open Graph -->
 <meta property="og:title" content="Molio 墨流 — 让你的积累，在 AI 时代持续产生价值">
@@ -234,12 +234,19 @@
 
     <!-- 连线仅作装饰，名称和图标对应桌面端的运行时列表。 -->
     <figure class="home-agent-map" aria-label="可连接同一知识库的桌面助手">
+      <figcaption>
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 6C9 4 5.5 4 2 4.8v14C5.5 18 9 18 12 20c3-2 6.5-2 10-1.2v-14C18.5 4 15 4 12 6Zm0 0v14"/>
+        </svg>
+        你的知识库
+      </figcaption>
       <svg class="home-agent-lines" aria-hidden="true" viewBox="0 0 600 320" preserveAspectRatio="none" fill="none">
+        <path d="M300 80V160" stroke-dasharray="3 4"/>
         <path d="M144 48C232 48 206 160 300 160S368 48 456 48M60 160H540M144 272C232 272 206 160 300 160S368 272 456 272"/>
       </svg>
       <div class="home-agent-hub">
-        <img src="images/home/logo-mark.png" width="58" height="58" alt="Molio">
-        <span>你的知识库</span>
+        <img src="images/home/logo-mark.png" width="58" height="58" alt="">
+        <span>Molio</span>
       </div>
       <ul>
         <li><img src="images/agents/claude.svg" width="36" height="36" alt="" loading="lazy"><span>Claude Code</span></li>

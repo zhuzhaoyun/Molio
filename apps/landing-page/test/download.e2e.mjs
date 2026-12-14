@@ -236,6 +236,10 @@ test('助手区展示六个运行时，并可按工具展开和复制接入命�
   const page = await open(t, { width: 1114 });
   const section = page.locator('#assistants');
   const details = section.locator('details');
+  const wordmark = section.locator('.home-agent-hub span');
+  const vault = section.locator('figcaption');
+  assert.equal(await wordmark.innerText(), 'Molio');
+  assert.equal((await vault.innerText()).trim(), '你的知识库');
   const capture = async name => {
     if (process.env.SITE_SCREENSHOTS) {
       await section.screenshot({ path: resolve(process.env.SITE_SCREENSHOTS, name + '.png') });
@@ -255,9 +259,16 @@ test('助手区展示六个运行时，并可按工具展开和复制接入命�
     const logos = section.locator('li img');
     assert.equal(await logos.count(), 6);
     await logos.evaluateAll(items => Promise.all(items.map(img => img.decode())));
-    const boxes = await section.locator('li, .home-agent-hub, figure span').evaluateAll(items =>
+    const mark = await section.locator('.home-agent-hub img').boundingBox();
+    const name = await wordmark.boundingBox();
+    const label = await vault.boundingBox();
+    assert.ok(label.y + label.height < mark.y && name.y > mark.y + mark.height);
+    for (const box of [label, name]) {
+      assert.ok(Math.abs(box.x + box.width / 2 - mark.x - mark.width / 2) < 1);
+    }
+    const boxes = await section.locator('li, .home-agent-hub, figure span, figcaption').evaluateAll(items =>
       items.map(item => item.getBoundingClientRect().toJSON()));
-    assert.equal(boxes.length, 14);
+    assert.equal(boxes.length, 15);
     for (const [i, rect] of boxes.entries()) {
       assert.ok(rect.left >= 0 && rect.right <= width, '超出屏宽 ' + width);
       for (const other of boxes.slice(i + 1)) {
