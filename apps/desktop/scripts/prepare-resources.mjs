@@ -11,7 +11,7 @@
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 打包守卫（trash-binaries.test.js）与本脚本共用同一份扫描实现——拷贝什么、查什么不许分叉。
@@ -504,6 +504,10 @@ function downloadElectronPrebuilds() {
 
   const sqliteDest = join(resourcesDir, 'daemon', 'node_modules', 'better-sqlite3');
 
+  // The temporary cwd has no node_modules. Resolve the pinned CLI from its
+  // consumer before switching cwd so offline builds never ask npx to fetch it.
+  const prebuildInstall = createRequire(join(sqliteSrc, 'package.json')).resolve('prebuild-install/bin.js');
+
   // Download Electron prebuild to a TEMP directory to avoid overwriting the
   // Node.js .node binary in the shared pnpm store. Previously, running
   // prebuild-install in the pnpm store directory replaced the Node.js ABI
@@ -529,14 +533,16 @@ function downloadElectronPrebuilds() {
     let ok = false;
     for (let attempt = 1; attempt <= source.tries; attempt++) {
       try {
-        execSync('npx prebuild-install --runtime electron --target ' + electronVersion + ' --arch ' + process.arch, {
+        execFileSync(process.execPath, [
+          prebuildInstall, '--runtime', 'electron', '--target', electronVersion, '--arch', process.arch,
+        ], {
+          timeout: 120_000,
+          windowsHide: true,
           cwd: tempDir,
           stdio: 'pipe',
           encoding: 'utf-8',
           env: {
             ...process.env,
-            // Support npm registry mirror via environment variable
-            ...(process.env.NPM_REGISTRY ? { npm_config_registry: process.env.NPM_REGISTRY } : {}),
             ...(source.host ? { npm_config_better_sqlite3_binary_host: source.host } : {}),
           },
         });
@@ -564,7 +570,7 @@ function downloadElectronPrebuilds() {
       `Tips:\n` +
       `  1. 设置代理再重试: export https_proxy=http://127.0.0.1:7890 && export http_proxy=http://127.0.0.1:7890\n` +
       `  2. 显式指定下载源: export MOLIO_PREBUILD_HOST=https://registry.npmmirror.com/-/binary/better-sqlite3\n` +
-      `  3. 手动确认 prebuild-install 可用: npx prebuild-install`
+      `  3. 确认本地依赖完整: pnpm install --frozen-lockfile`
     );
   }
 

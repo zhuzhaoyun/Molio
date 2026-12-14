@@ -37,3 +37,9 @@ test('支持 MOLIO_PREBUILD_HOST 显式指定下载源并在报错提示中说�
   assert.ok(script.includes('MOLIO_PREBUILD_HOST'), '缺少 MOLIO_PREBUILD_HOST 显式指定入口');
   assert.match(script, /Tips:[\s\S]*MOLIO_PREBUILD_HOST/, '报错 Tips 必须告诉用户这个环境变量');
 });
+
+test('临时目录打包直接调用 better-sqlite3 的锁定依赖，离线时不经 npx 解析', () => {
+  assert.doesNotMatch(script, /execSync\(['"]npx prebuild-install/);
+  assert.match(script, /\.resolve\('prebuild-install\/bin\.js'\)/);
+  assert.match(script, /execFileSync\(process\.execPath,\s*\[\s*prebuildInstall,\s*'--runtime',\s*'electron'/);
+});
