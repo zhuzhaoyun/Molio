@@ -87,7 +87,8 @@ body.home .home-split-menu[hidden] { display: none; }
 
 body.home .home-split-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr);
+  text-align: left;
   align-items: center;
   gap: 12px;
   padding: 9px 12px;
@@ -99,10 +100,8 @@ body.home .home-split-item {
 
 body.home .home-split-item:hover { background: var(--home-paper-2); }
 
-body.home .home-split-item .ic { font-size: 15px; font-weight: 600; }
 body.home .home-split-item b { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.3; }
 body.home .home-split-item small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--home-ink-3); }
-body.home .home-split-item .tag { font-size: 12px; font-weight: 500; color: var(--home-link); }
 body.home .home-split-sep { height: 1px; margin: 6px 12px; background: var(--home-hair); }
 
 /* ---------- 首屏 ---------- */
@@ -677,11 +676,9 @@ body.home .home-dl-ic {
   height: 38px;
   border-radius: 10px;
   background: var(--home-paper-2);
-  font-size: 17px;
-  font-weight: 600;
 }
 
-body.home .home-dl-ic svg { width: 18px; height: 18px; }
+body.home .home-dl-ic svg { width: 20px; height: 20px; }
 
 body.home .home-dl-row b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
 

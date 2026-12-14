@@ -120,6 +120,32 @@ for (const [device, options, target, active] of [
   });
 }
 
+test('导航和首屏的下载菜单使用与下载区相同的矢量图标，文字左对齐', async t => {
+  const page = await open(t, { width: 1280, hints: { platform: 'macOS', architecture: 'arm' } });
+  const platforms = ['win', 'mac-arm64', 'mac-intel', 'linux'];
+  for (const area of ['.top-nav', '#hero']) {
+    const root = page.locator(area);
+    await root.locator('[data-split-toggle]').click();
+    const menu = root.locator('[data-split-items]');
+    const rows = await menu.locator('a').evaluateAll(items => items.map(item => ({
+      icon: item.querySelector('svg[aria-hidden="true"] use')?.getAttribute('href'),
+      width: item.querySelector('use')?.getBoundingClientRect().width,
+      label: item.querySelector('b').getBoundingClientRect().left,
+      alignment: getComputedStyle(item).textAlign,
+    })));
+    assert.deepEqual(rows.map(row => row.icon), platforms.map(id => '#platform-' + id));
+    assert.ok(rows.every(row => row.width > 12 && row.label === rows[0].label && row.alignment === 'left'));
+    if (process.env.SITE_SCREENSHOTS) {
+      await menu.screenshot({ path: resolve(process.env.SITE_SCREENSHOTS, area.slice(1) + '-menu.png') });
+    }
+    await page.keyboard.press('Escape');
+  }
+  for (const id of platforms) {
+    const icon = page.locator('[data-dl-row="' + id + '"] svg[aria-hidden="true"] use');
+    assert.equal(await icon.getAttribute('href'), '#platform-' + id);
+  }
+});
+
 for (const fail of ['network', 'http', 'invalid']) {
   test('GitHub fallback on ' + fail, async t => {
     const page = await open(t, { fail, ua: 'Windows NT 10.0' });
