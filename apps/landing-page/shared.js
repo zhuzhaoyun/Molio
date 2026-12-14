@@ -74,7 +74,9 @@
 
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
-        setOpen(!isOpen());
+        // 桌面鼠标：hover 已展开，点击只保持打开（避免「hover 开 → 点击关」的抖动）；
+        // 触屏 / 键盘 Enter：点击展开。收起走外部点击、Esc、pointerleave。
+        setOpen(true);
       });
       trigger.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && isOpen()) { setOpen(false); trigger.focus(); }

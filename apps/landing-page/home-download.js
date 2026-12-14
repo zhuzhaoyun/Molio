@@ -221,7 +221,8 @@
   function applyViewModel(doc, vm, release) {
     var primary = doc.querySelector('[data-dl-primary]');
     if (primary) {
-      primary.textContent = vm.primaryLabel;
+      var labelEl = primary.querySelector('[data-dl-label]') || primary;
+      labelEl.textContent = vm.primaryLabel;
       if (isFragment(vm.primaryAction)) {
         primary.removeAttribute('href');
         primary.setAttribute('data-scroll-target', vm.primaryAction);
@@ -396,6 +397,14 @@
     Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary][data-platform]'), function (a) {
       a.addEventListener('click', function () {
         trackDownload(win, a.getAttribute('data-platform'), 'hero');
+      });
+    });
+    // mac-intel / linux / mobile / unknown 状态：主按钮变页内滚动
+    Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary][data-scroll-target]'), function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        var target = doc.querySelector(a.getAttribute('data-scroll-target'));
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }
