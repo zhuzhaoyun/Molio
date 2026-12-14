@@ -15,7 +15,8 @@ const downloaded = { version: '2.0.0', downloadedFile: '/fake/update.zip' };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 // Run the production IPC handlers with controlled Electron events, timers and subprocesses.
-function controller(killDaemon) {
+function controller(killDaemon, platform = 'darwin') {
+  const launches = [];
   const updater = new EventEmitter();
   const handlers = new Map();
   const timers = new Map();
@@ -28,20 +29,20 @@ function controller(killDaemon) {
       ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     },
     'electron-updater': { autoUpdater: updater },
-    'node:child_process': { spawn: () => child },
+    'node:child_process': { spawn: file => { launches.push(file); return child; } },
     'node:path': path, 'node:os': { tmpdir },
     'node:fs': { writeFileSync: (_, body) => { script = body; }, chmodSync() {} },
     './logger.js': { log() {} }, './retry.js': retry,
   };
   const sandbox = {
-    module: {}, require: name => modules[name], process: { platform: 'darwin', pid: 123 },
+    module: {}, require: name => modules[name], process: { platform, pid: 123 },
     setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; },
     clearTimeout: fn => timers.delete(fn), setInterval() {}, clearInterval() {},
   };
   runInNewContext(code, sandbox);
   sandbox.module.exports.setupAutoUpdater(() => null, killDaemon);
   return {
-    updater, child, timers, get script() { return script; }, get quits() { return quits; },
+    updater, child, timers, launches, get script() { return script; }, get quits() { return quits; },
     check: handlers.get('updater:check'), state: handlers.get('updater:get-state'), install: handlers.get('updater:install'),
     async fire(ms) {
       const fn = [...timers.keys()].find(key => timers.get(key) === ms);
@@ -86,6 +87,30 @@ test('检查成功但连续下载失败时退避递增，手动恢复后清除�
   await flush();
   assert.equal(c.state().status, 'downloaded');
   assert.equal(c.timers.size, 0);
+});
+
+// A source-length check missed spawn() on CRLF checkouts and could not
+// distinguish awaiting shutdown from merely calling the shutdown hook.
+test('Windows 安装须等 daemon 退出，重复请求只启动一次，收到 spawn 后才退出', { timeout: 5000 }, async () => {
+  const shutdown = Promise.withResolvers();
+  let stops = 0;
+  const c = controller(() => { stops++; return shutdown.promise; }, 'win32');
+  const installer = 'C:/Program Files/Molio/Setup.exe';
+  c.updater.emit('update-downloaded', { ...downloaded, downloadedFile: installer });
+  const installing = c.install();
+  await flush();
+  assert.equal((await c.install()).status, 'installing');
+  assert.equal(stops, 1);
+  assert.deepEqual(c.launches, []);
+  assert.equal(c.quits, 0);
+
+  shutdown.resolve();
+  await flush();
+  assert.deepEqual(c.launches, [installer]);
+  assert.equal(c.quits, 0);
+  c.child.emit('spawn');
+  await installing;
+  assert.equal(c.quits, 1);
 });
 
 test('停止 daemon 失败可恢复，再次安装等待 macOS 脚本启动，异步启动失败不退出', async () => {

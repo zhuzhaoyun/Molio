@@ -190,26 +190,6 @@ describe('updater.js: must kill daemon before spawning installer', () => {
     );
   });
 
-  it('updater:install handler must call killDaemon before spawning installer', () => {
-    // Extract the install helper block. The IPC handler delegates to this
-    // helper so the sequencing stays testable without coupling to IPC shape.
-    const installStart = updaterJs.indexOf('function installDownloadedUpdate');
-    assert.ok(installStart !== -1, 'installDownloadedUpdate helper must exist');
-
-    // Get enough chars to capture the full handler
-    const handlerBlock = updaterJs.slice(installStart, installStart + 3500);
-
-    const killPos = handlerBlock.indexOf('killDaemon');
-    const spawnPos = handlerBlock.indexOf('spawn(');
-
-    assert.ok(killPos !== -1, 'updater:install must call killDaemon');
-    assert.ok(spawnPos !== -1, 'updater:install must spawn installer');
-    assert.ok(
-      killPos < spawnPos,
-      `killDaemon (pos ${killPos}) must be called BEFORE spawn (pos ${spawnPos})`
-    );
-  });
-
   it('main.js should pass killDaemon to setupAutoUpdater', () => {
     assert.ok(
       mainJs.includes('setupAutoUpdater(') && mainJs.includes('killDaemon'),
