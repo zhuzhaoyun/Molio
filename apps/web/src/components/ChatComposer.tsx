@@ -83,6 +83,7 @@ interface Props {
   disabledPlaceholder?: string;
   /** Pre-populated inline @ refs (e.g. "ask about this file" shortcut). */
   initialFileRefs?: FileRef[];
+  suggestFirstQuestion?: boolean;
   /** Callback when user selects a conversation from history. */
   onOpenConversation?: (conversationId: string) => void;
   /** Callback when a conversation is deleted from the history menu. */
@@ -101,6 +102,7 @@ export function ChatComposer({
   disabled,
   disabledPlaceholder,
   initialFileRefs,
+  suggestFirstQuestion,
   onOpenConversation,
   onDeleteConversations,
   composerKey,
@@ -529,6 +531,19 @@ export function ChatComposer({
 
   return (
     <div className="composer">
+      {suggestFirstQuestion && !disabled && !isRunning && !text && fileRefs.length > 0 && (
+        <button
+          type="button"
+          className="kb-first-question"
+          data-testid="kb-first-question"
+          onClick={() => {
+            setText(t('kb.onboarding.question'));
+            textareaRef.current?.focus();
+          }}
+        >
+          {t('kb.onboarding.suggest')}
+        </button>
+      )}
       <div className="composer-shell">
         {/* Pasted image thumbnails (file refs are inline `@path` text now) */}
         {pastedImages.length > 0 && (

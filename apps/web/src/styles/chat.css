@@ -1653,6 +1653,10 @@
 /* First-run onboarding's save step: the next action lives in this bar, so
  * hover-revealing it would hide the instruction. Keep it up with a soft accent. */
 .message-toolbar--highlight {
+  /* 首次问答时常显，留出实际行高，避免遮住可点击出处和核对提示。 */
+  position: static;
+  align-self: flex-end;
+  margin-top: 6px;
   opacity: 1;
   pointer-events: auto;
   border-color: var(--accent-soft);

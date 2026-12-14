@@ -373,7 +373,16 @@ export function useKnowledge(): UseKnowledgeReturn {
 
   // Load tree when vault changes
   useEffect(() => {
-    if (!activeVaultId) return;
+    if (!activeVaultId) {
+      // 旧库失效时，迟到的 404 或旧文件树不能盖过「重新选择」入口。
+      treeSeqRef.current++;
+      setLoading(false);
+      setTree([]);
+      setTreeVaultId(null);
+      setTreeError(null);
+      setSelectedFile(null);
+      return;
+    }
     const isVaultSwitch = prevVaultIdRef.current !== null && prevVaultIdRef.current !== activeVaultId;
     prevVaultIdRef.current = activeVaultId;
 

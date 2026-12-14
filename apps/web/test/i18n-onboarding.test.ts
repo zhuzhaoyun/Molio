@@ -26,6 +26,8 @@ describe('onboarding failure copy', () => {
 
   it('localises every five-step checklist and feature-map string', () => {
     const keys = [
+      'chooseVault', 'askCurrent', 'loading', 'failed', 'unavailable', 'changeAi', 'retry',
+      'suggest', 'question', 'checkSource', 'noSource',
       'nextImport', 'nextAsk', 'nextSave', 'nextRuntime',
       'step1', 'step2', 'step3', 'step4', 'step5',
       'step1How', 'step2How', 'step3How', 'step4How', 'step5How',

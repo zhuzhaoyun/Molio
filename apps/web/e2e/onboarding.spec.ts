@@ -3,10 +3,10 @@
  * @priority P0
  */
 import { test, expect, type Page } from '@playwright/test';
-import { rmSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTempVault, cleanupTempVault } from './helpers/cleanup';
-import { mockAgent, mockChatRun, mockUnavailableAgents } from './helpers/mock-sse';
+import { mockAgent, mockChatRun, mockUnavailableAgents, SCRIPTS } from './helpers/mock-sse';
 
 const DAEMON = `http://localhost:${Number(process.env.MOLIO_E2E_DAEMON_PORT ?? 3100)}`;
 const SAMPLE_PATH = join(process.env.MOLIO_E2E_DATA_DIR!, 'sample-vault');
@@ -45,11 +45,14 @@ test.afterEach(async () => {
 });
 
 test('零库首启展示两个对等动作', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
   await mockZeroVaultsUntilSampleCreated(page);
   await page.goto('/knowledge');
 
   await expect(page.locator('[data-testid="kb-empty-sample-vault-cta"]')).toBeVisible();
   await expect(page.locator('[data-testid="kb-empty-create-vault-cta"]')).toBeVisible();
+  expect(errors).toEqual([]);
 
   // 欢迎区必须落在主内容区的水平中线上：它是 flex 列里的一个 max-width 块，
   // 少了 auto 外边距会被钉在左边缘（用户 2026-10-19 验收截图即此）。
@@ -157,7 +160,7 @@ test('checklist 1/5 → 5/5：打开、导入、提问、存回都走通', async
       }
       await route.continue();
     });
-    await mockChatRun(page);
+    await mockChatRun(page, { script: sourcedReply('own-material.md') });
     await page.goto('/knowledge');
     await page.evaluate(() => localStorage.removeItem('molio.onboarding.v1'));
     serveZero = true;
@@ -203,9 +206,23 @@ test('checklist 1/5 → 5/5：打开、导入、提问、存回都走通', async
     await expect(askBtn).toHaveCSS('animation-iteration-count', 'infinite');
     await askBtn.click();
     const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
-    await input.fill('这份资料讲了什么？');
+    const panel = page.getByTestId('kb-chat-panel');
+    await expect(panel.getByTestId('composer-file-ref')).toContainText('own-material.md');
+    await panel.getByTestId('kb-first-question').click();
+    await expect(input).toHaveValue(/原文/);
+    const request = page.waitForRequest(r => r.url().endsWith('/api/runs') && r.method() === 'POST');
     await page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-send"]').click();
+    const payload = (await request).postDataJSON();
+    expect(payload.cwd).toBe(vault.path);
+    expect(payload.message).toContain('own-material.md');
+    expect(payload.message).not.toContain('test.md');
     await expect(checklist).toContainText('4/5');
+
+    // 先切走，再点引用，防止原本就在该页造成假绿。
+    await page.locator('.kb-tree-item').filter({ hasText: 'test.md' }).first().click();
+    await expect(page.locator('.kb-header-filename-center').first()).toContainText('test.md');
+    await panel.getByTestId('source-chip').click();
+    await expect(page.locator('.kb-main')).toContainText('这是一份用于验收导入步骤的文件');
 
     // 5. 把 AI 的回答存回知识库
     await expect(checklist).toContainText('保存到知识库');
@@ -214,6 +231,11 @@ test('checklist 1/5 → 5/5：打开、导入、提问、存回都走通', async
     const lastMessage = page.locator('[data-testid="assistant-message"]').last();
     const toolbar = lastMessage.locator('[data-testid="message-toolbar"]');
     await expect(toolbar).toHaveCSS('opacity', '1');
+    const guidance = panel.getByTestId('kb-source-guidance');
+    await expect(guidance).toContainText('核对');
+    // 引导中的工具条常显，不能覆盖引用或核对说明。
+    const hintBox = (await guidance.boundingBox())!;
+    expect((await toolbar.boundingBox())!.y).toBeGreaterThanOrEqual(hintBox.y + hintBox.height);
     const saveBtn = lastMessage.locator('[data-testid="msg-save-kb-btn"]');
     await expect(saveBtn).toContainText('保存到知识库');
     // 保存步的真实点击目标是工具条按钮，不是 checklist 的 CTA；呼吸环必须
@@ -223,6 +245,9 @@ test('checklist 1/5 → 5/5：打开、导入、提问、存回都走通', async
 
     await expect(page.locator('[data-testid="kb-onboarding-done"]')).toBeVisible();
     await expect(page.locator('[data-testid="kb-onboarding-done"]')).toContainText('主流程已跑通');
+    const saved = readdirSync(vault.path).filter(name => name.startsWith('验收答案'));
+    expect(saved).toHaveLength(1);
+    expect(readFileSync(join(vault.path, saved[0]!), 'utf8')).toContain('own-material.md');
   } finally {
     await cleanupTempVault(vault);
   }
@@ -411,6 +436,12 @@ test('没有可用运行时时，提问步先引导配置 AI', async ({ page }) 
 
     const cta = page.locator('[data-testid="kb-onboarding-cta"]');
     await expect(cta).toContainText('先配置 AI');
+    // 用户也可能直接点问答，面板应当提供同一出口，不能显示「已就绪」。
+    await page.getByTestId('kb-btn-ask-tab').click();
+    const panel = page.getByTestId('kb-chat-panel');
+    await expect(panel.getByTestId('composer-input')).toBeDisabled();
+    await expect(panel.getByTestId('kb-chat-runtime-settings')).toHaveAttribute('href', '/settings?tab=runtimes');
+    await page.getByTestId('kb-chat-close').click();
     // 没有运行时是唯一一个「真实目标不在本页」的步骤：此时中转按钮就是
     // 用户真正该点的东西，呼吸环留在它身上（实心底只用扩散环）。
     await expect(cta).toHaveCSS('animation-name', 'kb-guide-pulse-solid');
@@ -490,6 +521,199 @@ test('已有库的用户升级后不出现 checklist', async ({ page }) => {
     const raw = await page.evaluate(() => localStorage.getItem('molio.onboarding.v1'));
     expect(JSON.parse(raw!).status).toBe('done');
   } finally {
+    await cleanupTempVault(vault);
+  }
+});
+
+function sourcedReply(path: string) {
+  return [
+    { type: 'status', label: 'running' },
+    { type: 'tool_use', id: 'read1', name: 'Read', input: { file_path: path } },
+    { type: 'tool_result', toolUseId: 'read1', content: '这是一份用于验收导入步骤的文件。', isError: false },
+    { type: 'text_delta', delta: '验收答案\n\n文件用于验收导入步骤。\n\n出处 ' + path },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ];
+}
+
+async function seedAskStep(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('molio.onboarding.v1', JSON.stringify({
+    status: 'active', startedAt: 1,
+    steps: { vault: true, openOrImport: true, import: true, ask: false, save: false },
+  })));
+}
+
+test('首次问答收到流式错误后停在提问步，重新提问成功才提示保存', async ({ page }) => {
+  const vault = await createTempVault('e2e-first-stream-error');
+  try {
+    await seedAskStep(page);
+    await mockChatRun(page, { script: [...SCRIPTS.withError, { type: 'status', label: 'failed' }] });
+    await page.goto('/knowledge?vault=' + vault.id + '&file=test.md');
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible();
+    await page.getByTestId('kb-onboarding-cta').click();
+    const panel = page.getByTestId('kb-chat-panel');
+    await panel.getByTestId('composer-input').fill('请读这篇笔记');
+    await panel.getByTestId('composer-send').click();
+    await expect(panel.getByTestId('assistant-error')).toBeVisible();
+    await expect(page.getByTestId('kb-onboarding')).toContainText('3/5');
+    await expect(panel.getByTestId('msg-save-kb-btn')).not.toHaveClass(/icon-btn--labeled/);
+    await mockChatRun(page, { runId: 'retry-run', script: sourcedReply('test.md') });
+    await panel.getByTestId('composer-input').fill('请再读一次 test.md 并附上原文');
+    await panel.getByTestId('composer-send').click();
+    await expect(panel.getByTestId('source-chip')).toBeVisible();
+    await expect(page.getByTestId('kb-onboarding')).toContainText('4/5');
+  } finally {
+    await cleanupTempVault(vault);
+  }
+});
+
+test('首次问答等待慢配置，已失效的默认 AI 不被其他可用运行时覆盖', async ({ page }) => {
+  const vault = await createTempVault('e2e-first-preference');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const writes: string[] = [];
+  try {
+    await seedAskStep(page);
+    await mockAgent(page);
+    await page.route('**/api/config', async route => {
+      if (route.request().method() === 'PUT') {
+        const id = route.request().postDataJSON().defaultAgentId;
+        if (id) writes.push(id);
+        return route.fulfill({ json: {} });
+      }
+      await gate;
+      await route.fulfill({ json: { defaultAgentId: 'codex', defaultCwd: vault.path } });
+    });
+    const agents = page.waitForResponse('**/api/agents');
+    await page.goto('/knowledge?vault=' + vault.id);
+    await agents;
+    await expect(page.getByTestId('kb-onboarding')).toBeVisible();
+    release();
+    await expect(page.getByTestId('kb-onboarding')).toContainText('默认 AI 不可用');
+    expect(writes).toEqual([]);
+    await page.getByTestId('kb-onboarding-cta').click();
+    await expect(page).toHaveURL(/\/settings\?tab=runtimes/);
+  } finally {
+    release();
+    await cleanupTempVault(vault);
+  }
+});
+
+test('示例库可直接用当前笔记开始问答，草稿和移除引用的选择受保留', async ({ page }) => {
+  await mockZeroVaultsUntilSampleCreated(page);
+  await mockChatRun(page);
+  await page.goto('/knowledge');
+  await page.getByTestId('kb-empty-sample-vault-cta').click();
+  await expect(page.locator('.kb-header-filename-center').first()).toContainText('开始使用');
+  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('用当前笔记提问');
+  await page.getByTestId('kb-onboarding-cta').click();
+  const panel = page.getByTestId('kb-chat-panel');
+  const prompt = panel.getByTestId('kb-first-question');
+  await expect(prompt).toBeVisible();
+  await panel.getByTestId('composer-input').fill('我的问题');
+  await expect(prompt).toHaveCount(0);
+  await panel.getByTestId('composer-input').clear();
+  await panel.getByTestId('composer-file-ref-remove').click();
+  await expect(prompt).toHaveCount(0);
+  await panel.getByTestId('composer-input').fill('我自己来问');
+  await panel.getByTestId('composer-send').click();
+  await expect(panel.getByTestId('kb-source-guidance')).toContainText('未提供');
+});
+
+test('上次使用的库已失效时不自动换库，显式选择后可恢复', async ({ page }) => {
+  const vault = await createTempVault('e2e-first-restore');
+  try {
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('molio.activeVaultId')) localStorage.setItem('molio.activeVaultId', 'no-longer-available');
+    });
+    await page.goto('/knowledge');
+    await expect(page.getByTestId('kb-select-existing')).toBeVisible();
+    await expect(page.getByTestId('kb-btn-ask-tab')).toBeDisabled();
+    await expect(page.getByTestId('kb-onboarding')).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('molio.activeVaultId'))).toBe('no-longer-available');
+    await page.getByTestId('kb-select-existing').click();
+    await page.locator('.vm-vault-item').filter({ hasText: vault.name }).first().click();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('molio.activeVaultId'))).toBe(vault.id);
+    await page.reload();
+    await expect(page.locator('.kb-tree-item').first()).toBeVisible();
+    await expect(page.getByTestId('kb-onboarding')).toHaveCount(0);
+  } finally {
+    await cleanupTempVault(vault);
+  }
+});
+
+test('读取 AI 列表失败可重试，恢复后使用已有默认值且不重写偏好', async ({ page }) => {
+  const vault = await createTempVault('e2e-first-retry');
+  try {
+    await seedAskStep(page);
+    await mockChatRun(page, { extraAgents: [{ id: 'codex', name: 'Codex' }] });
+    let failed = true;
+    const writes: string[] = [];
+    await page.route('**/api/agents', route => failed ? route.fulfill({ status: 503 }) : route.fallback());
+    await page.route('**/api/config', route => {
+      if (route.request().method() === 'PUT') {
+        const id = route.request().postDataJSON().defaultAgentId;
+        if (id) writes.push(id);
+      }
+      return route.fulfill({ json: { defaultAgentId: 'codex' } });
+    });
+    await page.goto('/knowledge?vault=' + vault.id + '&file=test.md');
+    const cta = page.getByTestId('kb-onboarding-cta');
+    await expect(cta).toContainText('重试');
+    failed = false;
+    await cta.click();
+    await expect(cta).toContainText('去提问');
+    await cta.click();
+    const panel = page.getByTestId('kb-chat-panel');
+    await expect(panel.getByTestId('composer-model-pill')).toContainText('Codex');
+    const sent = page.waitForRequest(r => r.url().endsWith('/api/runs') && r.method() === 'POST');
+    await panel.getByTestId('composer-input').fill('请概括');
+    await panel.getByTestId('composer-send').click();
+    expect((await sent).postDataJSON().agentId).toBe('codex');
+    expect(writes).toEqual([]);
+  } finally {
+    await cleanupTempVault(vault);
+  }
+});
+
+test('首次只持久化一次首个可用 AI，迟到的写入响应不撤销会话内切换', async ({ page }) => {
+  const vault = await createTempVault('e2e-first-default');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await seedAskStep(page);
+    await mockChatRun(page, { extraAgents: [{ id: 'codex', name: 'Codex' }] });
+    const writes: string[] = [];
+    let saved: string | undefined;
+    await page.route('**/api/config', async route => {
+      if (route.request().method() === 'PUT') {
+        const id = route.request().postDataJSON().defaultAgentId;
+        if (id) {
+          writes.push(id);
+          await gate;
+          saved = id;
+        }
+      }
+      await route.fulfill({ json: { defaultAgentId: saved, defaultCwd: vault.path } });
+    });
+    const write = page.waitForResponse(r => r.url().endsWith('/api/config') && r.request().method() === 'PUT');
+    await page.goto('/knowledge?vault=' + vault.id);
+    await expect.poll(() => writes).toEqual(['claude']);
+    await page.getByTestId('kb-onboarding-cta').click();
+    const panel = page.getByTestId('kb-chat-panel');
+    await panel.getByTestId('composer-model-pill').click();
+    await panel.getByTestId('composer-runtime-option').filter({ hasText: 'Codex' }).click();
+    await expect(panel.getByTestId('composer-model-pill')).toContainText('Codex');
+    release();
+    await (await write).finished();
+    await panel.getByTestId('composer-input').fill('我的问题');
+    const sent = page.waitForRequest(r => r.url().endsWith('/api/runs') && r.method() === 'POST');
+    await panel.getByTestId('composer-send').click();
+    expect((await sent).postDataJSON().agentId).toBe('codex');
+    await page.reload();
+    await expect(page.getByTestId('kb-onboarding-cta')).toContainText('去提问');
+    expect(writes).toEqual(['claude']);
+  } finally {
+    release();
     await cleanupTempVault(vault);
   }
 });

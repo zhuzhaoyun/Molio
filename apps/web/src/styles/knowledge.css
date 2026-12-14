@@ -4446,7 +4446,32 @@
   position: relative;
 }
 
+.kb-first-question {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  background: var(--bg-panel);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.kb-first-question:hover {
+  background: var(--accent-tint);
+}
+
+.kb-source-guidance {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0;
+}
+
 .kb-onboarding__bar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;
