@@ -75,15 +75,22 @@ test('首页图谱屏：浅色真图 + 点击播放（不再自动播放视频�
   assert.doesNotMatch(html, /heroVideoStack/, '旧的自动播放视频注入脚本已删除');
 });
 
-test('首页助手区：六个助手名 + 三条生态命令（DSH 插件 / CLI / Docker）', () => {
+test('首页助手区：运行时与外部工具分开，Codex 和 Claude Code 分别安装', () => {
   const ag = section('assistants');
-  for (const name of ['Claude Code', 'Codex', 'Gemini CLI', 'Qwen Code', 'WorkBuddy', '豆包工作']) {
+  for (const name of ['Claude Code', 'Codex', 'Gemini CLI', 'Qwen Code', 'DeepSeek Harness', 'Hermes Agent']) {
     assert.match(ag, new RegExp(name));
   }
-  for (const cmd of ['dsh plugin add dsh-plugin-molio', 'npx -y @molio/cli setup claude', 'curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash']) {
+  for (const cmd of ['dsh plugin add dsh-plugin-molio', 'npx -y @molio/cli setup claude', 'npx -y @molio/cli setup codex', 'npx -y @molio/cli mcp']) {
     assert.match(ag, new RegExp(cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `缺少命令：${cmd}`);
   }
-  assert.match(ag, /data-copy-cmd/, '命令必须可一键复制');
+  assert.match(ag, /问同一个知识库/);
+  assert.match(ag, /<summary>开发者接入命令<\/summary>/);
+  assert.match(ag, /WorkBuddy/);
+  assert.doesNotMatch(ag, /home-agent-names/);
+  assert.ok(section('download').includes('curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash'));
+  assert.match(ag, /href="#download-docker"/);
+  assert.equal(ag.match(/data-copy-cmd/g)?.length, 4);
+  assert.doesNotMatch(ag, /setup all|Claude Code 或 Codex 技能/);
 });
 
 test('首页资源区：四张跨领域卡片 + 链接正确 + 不硬编码数量', () => {
@@ -150,7 +157,7 @@ test('首页降噪：删除旧淡线框世界、右侧四点导航与 extensions
 test('脚本装载顺序：styles.css → home.css → auth.js → shared.js → home-download.js，全部带新版本查询串', () => {
   const at = (s) => html.indexOf(s);
   const stylesAt = at('styles.css?v=20261214d');
-  const homeAt = at('home.css?v=20261214e');
+  const homeAt = at('home.css?v=20261214f');
   const sharedAt = at('shared.js?v=20261214c');
   const dlAt = at('home-download.js?v=20261214c');
   assert.ok(stylesAt > -1, 'styles.css 带新查询串');

@@ -232,6 +232,59 @@ test('all blog articles fit a phone viewport', async t => {
   }
 });
 
+test('助手区展示六个运行时，并可按工具展开和复制接入命令', async t => {
+  const page = await open(t, { width: 1114 });
+  const section = page.locator('#assistants');
+  const details = section.locator('details');
+  const capture = async name => {
+    if (process.env.SITE_SCREENSHOTS) {
+      await section.screenshot({ path: resolve(process.env.SITE_SCREENSHOTS, name + '.png') });
+    }
+  };
+  await section.scrollIntoViewIfNeeded();
+  assert.equal(await details.count(), 1);
+  assert.equal(await details.locator('code').first().isVisible(), false);
+  await page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.copied.push(text); },
+    } });
+  });
+  for (const width of [1440, 1114, 901, 768, 375, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const logos = section.locator('li img');
+    assert.equal(await logos.count(), 6);
+    await logos.evaluateAll(items => Promise.all(items.map(img => img.decode())));
+    const boxes = await section.locator('li, .home-agent-hub, figure span').evaluateAll(items =>
+      items.map(item => item.getBoundingClientRect().toJSON()));
+    assert.equal(boxes.length, 14);
+    for (const [i, rect] of boxes.entries()) {
+      assert.ok(rect.left >= 0 && rect.right <= width, '超出屏宽 ' + width);
+      for (const other of boxes.slice(i + 1)) {
+        assert.ok(rect.right <= other.left || rect.left >= other.right ||
+          rect.bottom <= other.top || rect.top >= other.bottom, '图标或名称重叠 ' + width);
+      }
+    }
+    const intro = await section.locator('header').boundingBox();
+    const diagram = await section.locator('figure').boundingBox();
+    const tips = await section.locator('.home-agent-tips').boundingBox();
+    if (width > 900) assert.ok(diagram.x >= intro.x + intro.width);
+    else assert.ok(diagram.y >= intro.y + intro.height && tips.y > diagram.y + diagram.height);
+    assert.equal(await section.locator('figure :is(a, button)').count(), 0);
+    await capture('assistants-' + width);
+    await details.locator('summary').click();
+    assert.ok(await details.locator('code').first().isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (width === 1114 || width === 375) await capture('expanded-' + width);
+    if (width === 375) {
+      const commands = await details.locator('code').allTextContents();
+      for (const btn of await details.locator('[data-copy-cmd]').all()) await btn.click();
+      assert.deepEqual(await page.evaluate(() => window.copied), commands);
+    }
+    await details.locator('summary').click();
+  }
+});
+
 for (const motion of ['no-preference', 'reduce']) {
   test('section entrance respects ' + motion, async t => {
     const page = await open(t, { motion });

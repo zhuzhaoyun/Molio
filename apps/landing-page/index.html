@@ -22,7 +22,7 @@
 
 <!-- Styles：styles.css（全站基底）→ home.css（首页专属） -->
 <link rel="stylesheet" href="styles.css?v=20261214d">
-<link rel="stylesheet" href="home.css?v=20261214e">
+<link rel="stylesheet" href="home.css?v=20261214f">
 
 <!-- Open Graph -->
 <meta property="og:title" content="Molio 墨流 — 让你的积累，在 AI 时代持续产生价值">
@@ -224,41 +224,79 @@
   </div>
 </section>
 
-<!-- ======== 接入你已经在用的 AI 助手 ======== -->
+<!-- ======== 用不同的 AI 助手，问同一个知识库 ======== -->
 <section class="home-section reveal" id="assistants">
   <div class="home-container home-agents-grid">
-    <div>
-      <header class="home-section-head">
-        <h2>接入你已经在用的 AI 助手</h2>
-        <p class="lead">桌面端在「设置 → 运行时」里配置一次，同一个知识库可以换着助手问。</p>
-      </header>
-      <ul class="home-agent-names">
-        <li>Claude Code</li><li>Codex</li><li>Gemini CLI</li><li>Qwen Code</li><li>WorkBuddy</li><li>豆包工作</li>
+    <header class="home-section-head">
+      <h2>用不同的 AI 助手，<br><span>问同一个知识库</span></h2>
+      <p class="lead"><span>让 Claude Code 整理笔记，</span><span>再请 Codex 查找原文。</span><br>换个助手，不用重新导入资料。</p>
+    </header>
+
+    <!-- 连线仅作装饰，名称和图标对应桌面端的运行时列表。 -->
+    <figure class="home-agent-map" aria-label="可连接同一知识库的桌面助手">
+      <svg class="home-agent-lines" aria-hidden="true" viewBox="0 0 600 320" preserveAspectRatio="none" fill="none">
+        <path d="M144 48C232 48 206 160 300 160S368 48 456 48M60 160H540M144 272C232 272 206 160 300 160S368 272 456 272"/>
+      </svg>
+      <div class="home-agent-hub">
+        <img src="images/home/logo-mark.png" width="58" height="58" alt="Molio">
+        <span>你的知识库</span>
+      </div>
+      <ul>
+        <li><img src="images/agents/claude.svg" width="36" height="36" alt="" loading="lazy"><span>Claude Code</span></li>
+        <li><img src="images/agents/codex.png" width="36" height="36" alt="" loading="lazy"><span>Codex</span></li>
+        <li><img src="images/agents/googlegemini.svg" width="36" height="36" alt="" loading="lazy"><span>Gemini CLI</span></li>
+        <li><img src="images/agents/qwen.svg" width="36" height="36" alt="" loading="lazy"><span>Qwen Code</span></li>
+        <li><img src="images/agents/dsh.svg" width="36" height="36" alt="" loading="lazy"><span>DeepSeek Harness</span></li>
+        <li><img src="images/agents/hermes.svg" width="36" height="36" alt="" loading="lazy"><span>Hermes Agent</span></li>
       </ul>
-      <p class="lead">手机上也能问：接入微信或飞书后，发文字、图片和文件就行。</p>
-    </div>
-    <div class="home-term">
-      <div class="home-term-row">
-        <div>
-          <div class="home-term-label">DeepSeek Harness 插件</div>
-          <code>dsh plugin add dsh-plugin-molio</code>
+    </figure>
+
+    <div class="home-agent-tips">
+      <p>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/>
+        </svg>
+        <span>在电脑端「设置 → 运行时」配置助手。</span>
+      </p>
+      <p>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18.5h2"/>
+        </svg>
+        <span>接入微信或飞书，手机上也能提问。</span>
+      </p>
+      <details class="home-agent-setup">
+        <summary>开发者接入命令</summary>
+        <p>在终端安装对应的技能或插件。使用 MCP 时，请将启动命令填入工具的本地 MCP 配置。</p>
+        <div class="home-term-row">
+          <div>
+            <b>Codex 技能</b>
+            <code>npx -y @molio/cli setup codex</code>
+          </div>
+          <button type="button" class="home-term-copy" data-copy-cmd aria-label="复制 Codex 技能命令">复制</button>
         </div>
-        <button type="button" class="home-term-copy" data-copy-cmd>复制</button>
-      </div>
-      <div class="home-term-row">
-        <div>
-          <div class="home-term-label">Claude Code 或 Codex 技能</div>
-          <code>npx -y @molio/cli setup claude</code>
+        <div class="home-term-row">
+          <div>
+            <b>Claude Code 技能</b>
+            <code>npx -y @molio/cli setup claude</code>
+          </div>
+          <button type="button" class="home-term-copy" data-copy-cmd aria-label="复制 Claude Code 技能命令">复制</button>
         </div>
-        <button type="button" class="home-term-copy" data-copy-cmd>复制</button>
-      </div>
-      <div class="home-term-row">
-        <div>
-          <div class="home-term-label">NAS 或服务器，用 Docker 部署</div>
-          <code>curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash</code>
+        <div class="home-term-row">
+          <div>
+            <b>DeepSeek Harness 插件</b>
+            <code>dsh plugin add dsh-plugin-molio</code>
+          </div>
+          <button type="button" class="home-term-copy" data-copy-cmd aria-label="复制 DeepSeek Harness 插件命令">复制</button>
         </div>
-        <button type="button" class="home-term-copy" data-copy-cmd>复制</button>
-      </div>
+        <div class="home-term-row">
+          <div>
+            <b>WorkBuddy 等工具的本地 MCP 启动命令</b>
+            <code>npx -y @molio/cli mcp</code>
+          </div>
+          <button type="button" class="home-term-copy" data-copy-cmd aria-label="复制 WorkBuddy 等工具的本地 MCP 启动命令">复制</button>
+        </div>
+        <a href="#download-docker">在 NAS 或服务器上部署 Docker 版 ↓</a>
+      </details>
     </div>
   </div>
 </section>
