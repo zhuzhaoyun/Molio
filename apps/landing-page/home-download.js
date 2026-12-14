@@ -13,29 +13,29 @@
 (function () {
   'use strict';
 
-  var GITHUB_RELEASES_LATEST = 'https://github.com/zhuzhaoyun/Molio/releases/latest';
-  var OSS_BASE = 'https://molio-releases.oss-cn-guangzhou.aliyuncs.com/releases';
+  const GITHUB_RELEASES_LATEST = 'https://github.com/zhuzhaoyun/Molio/releases/latest';
+  const OSS_BASE = 'https://molio-releases.oss-cn-guangzhou.aliyuncs.com/releases';
 
-  var OS_WHITELIST = ['win', 'mac-arm64', 'mac-intel', 'linux', 'mobile'];
-  var VERSION_RE = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/;
-  var OS_OVERRIDE_RE = /(?:^|[?&])os=([^&#]*)/i;
-  var DISCRETE_GPU_WORDS = ['intel', 'amd', 'radeon', 'nvidia'];
-  var VIRTUAL_GPU_WORDS = ['paravirtual', 'swiftshader'];
+  const OS_WHITELIST = ['win', 'mac-arm64', 'mac-intel', 'linux', 'mobile'];
+  const VERSION_RE = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/;
+  const OS_OVERRIDE_RE = /(?:^|[?&])os=([^&#]*)/i;
+  const DISCRETE_GPU_WORDS = ['intel', 'amd', 'radeon', 'nvidia'];
+  const VIRTUAL_GPU_WORDS = ['paravirtual', 'swiftshader'];
 
   // 面板默认行序快照：UA-CH 二次重渲染时能复位（WeakMap 按面板节点缓存）
-  var panelBaseOrder = typeof WeakMap === 'function' ? new WeakMap() : null;
+  const panelBaseOrder = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   /* ---------- 识别 ---------- */
 
   // WebGL 渲染器探针：任何异常都吞掉，返回字符串或 null。
   function probeWebglRenderer(doc) {
     try {
-      var canvas = doc.createElement('canvas');
-      var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+      const canvas = doc.createElement('canvas');
+      const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
       if (!gl) return null;
-      var ext = gl.getExtension('WEBGL_debug_renderer_info');
-      var renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
-      var lose = gl.getExtension('WEBGL_lose_context');
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+      const lose = gl.getExtension('WEBGL_lose_context');
       if (lose) lose.loseContext();
       return renderer || null;
     } catch (e) {
@@ -44,14 +44,14 @@
   }
 
   function classifyMacGpu(renderer) {
-    var s = String(renderer || '');
+    const s = String(renderer || '');
     if (!s) return 'mac-unknown';
-    var sLower = s.toLowerCase();
-    for (var i = 0; i < VIRTUAL_GPU_WORDS.length; i++) {
+    const sLower = s.toLowerCase();
+    for (let i = 0; i < VIRTUAL_GPU_WORDS.length; i++) {
       if (sLower.indexOf(VIRTUAL_GPU_WORDS[i]) !== -1) return 'mac-unknown';
     }
-    var looksApple = s.indexOf('Apple M') !== -1 || s.indexOf('Apple GPU') !== -1;
-    var discrete = DISCRETE_GPU_WORDS.some(function (w) { return sLower.indexOf(w) !== -1; });
+    const looksApple = s.indexOf('Apple M') !== -1 || s.indexOf('Apple GPU') !== -1;
+    const discrete = DISCRETE_GPU_WORDS.some(function (w) { return sLower.indexOf(w) !== -1; });
     if (looksApple && !discrete) return 'mac-arm64';
     if (discrete) return 'mac-intel';
     return 'mac-unknown';
@@ -59,9 +59,9 @@
 
   // ?os= 覆盖：整段参数必须严格命中白名单（?os=win<script> 之类一律拒绝）
   function parseOsOverride(search) {
-    var m = OS_OVERRIDE_RE.exec(String(search || ''));
+    const m = OS_OVERRIDE_RE.exec(String(search || ''));
     if (!m) return null;
-    var v = String(m[1]).toLowerCase();
+    const v = String(m[1]).toLowerCase();
     return OS_WHITELIST.indexOf(v) !== -1 ? v : null;
   }
 
@@ -71,12 +71,12 @@
    */
   function detectOsSync(env) {
     env = env || {};
-    var override = parseOsOverride(env.search);
+    const override = parseOsOverride(env.search);
     if (override) return override;
 
-    var ua = String(env.userAgent || '');
-    var platform = String(env.platform || '');
-    var touch = typeof env.maxTouchPoints === 'number' ? env.maxTouchPoints : 0;
+    const ua = String(env.userAgent || '');
+    const platform = String(env.platform || '');
+    const touch = typeof env.maxTouchPoints === 'number' ? env.maxTouchPoints : 0;
 
     if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return 'mobile';
     // iPadOS 桌面模式：UA 报 Macintosh（platform 可能被冻结/缺失），带多点触控
@@ -92,8 +92,8 @@
    */
   function refineOsFromUach(syncOs, uach) {
     if (!uach) return syncOs;
-    var platform = String(uach.platform || '');
-    var arch = String(uach.architecture || '');
+    const platform = String(uach.platform || '');
+    const arch = String(uach.architecture || '');
     if (uach.mobile === true) return 'mobile';
     if (platform === 'Windows') return 'win';
     if (platform === 'macOS') {
@@ -108,10 +108,10 @@
   /* ---------- 版本与链接 ---------- */
 
   function buildReleaseUrls(version, ossBase) {
-    var m = VERSION_RE.exec(String(version == null ? '' : version).trim());
+    const m = VERSION_RE.exec(String(version === null || version === undefined ? '' : version).trim());
     if (!m) return null;
-    var v = m[1];
-    var base = ossBase || OSS_BASE;
+    const v = m[1];
+    const base = ossBase || OSS_BASE;
     return {
       version: v,
       win: base + '/v' + v + '/Molio-Setup-' + v + '-windows.exe',
@@ -121,23 +121,23 @@
 
   // updatedAt（ISO UTC）→ 上海时区「YYYY 年 M 月 D 日」；无法解析返回 ''。
   function formatShanghaiDate(isoString) {
-    var ts = Date.parse(isoString);
+    const ts = Date.parse(isoString);
     if (isNaN(ts)) return '';
-    var shifted = new Date(ts + 8 * 3600 * 1000); // UTC+8，无夏令时
+    const shifted = new Date(ts + 8 * 3600 * 1000); // UTC+8，无夏令时
     return shifted.getUTCFullYear() + ' 年 ' + (shifted.getUTCMonth() + 1) + ' 月 ' + shifted.getUTCDate() + ' 日';
   }
 
   // 下载区版本前缀：许可句在 HTML 静态文本里，这里只拼「 vX.Y.Z，日期更新。」
   function buildVerCopy(release, updatedAt) {
     if (!release) return '';
-    var dateStr = updatedAt ? formatShanghaiDate(updatedAt) : '';
+    const dateStr = updatedAt ? formatShanghaiDate(updatedAt) : '';
     return 'v' + release.version + (dateStr ? '，' + dateStr + '更新。' : '。');
   }
 
   /* ---------- §6.2 状态视图 ---------- */
 
   function getOsViewModel(os, release) {
-    var dl = release || { win: GITHUB_RELEASES_LATEST, mac: GITHUB_RELEASES_LATEST };
+    const dl = release || { win: GITHUB_RELEASES_LATEST, mac: GITHUB_RELEASES_LATEST };
     switch (os) {
       case 'win':
         return { os: os, primaryLabel: '下载 Windows 版', primaryAction: dl.win, primaryPlatform: 'win', hintPrefix: '已识别你的系统：Windows（64 位）。', topRowKey: 'win', highlightRow: true };
@@ -191,33 +191,33 @@
   }
 
   function reorderPanel(doc, vm) {
-    var panel = doc.querySelector('[data-dl-panel]');
+    const panel = doc.querySelector('[data-dl-panel]');
     if (!panel) return;
-    var rows = Array.prototype.slice.call(panel.querySelectorAll('[data-dl-row]'));
+    const rows = Array.prototype.slice.call(panel.querySelectorAll('[data-dl-row]'));
     if (!rows.length) return;
 
-    var noticeCard = panel.querySelector('[data-dl-notice]');
-    var byKey = {};
+    const noticeCard = panel.querySelector('[data-dl-notice]');
+    const byKey = {};
     rows.forEach(function (row) { byKey[row.getAttribute('data-dl-row')] = row; });
 
     // 复位：非活动元素按快照顺序；置顶行随后插到最前
-    var ordered = baseRowsOf(panel).filter(function (n) {
+    let ordered = baseRowsOf(panel).filter(function (n) {
       return rows.indexOf(n) !== -1 || n === noticeCard;
     });
 
     rows.forEach(function (row) {
       row.classList.remove('is-current', 'is-notice');
-      var tag = row.querySelector('[data-dl-tag]');
+      const tag = row.querySelector('[data-dl-tag]');
       if (tag) tag.setAttribute('hidden', '');
     });
     if (noticeCard) noticeCard.hidden = true;
 
-    var anchor = vm.topRowKey ? byKey[vm.topRowKey] : null;
+    const anchor = vm.topRowKey ? byKey[vm.topRowKey] : null;
     if (anchor) {
       ordered = [anchor].concat(ordered.filter(function (n) { return n !== anchor; }));
       if (vm.highlightRow) {
         anchor.classList.add('is-current');
-        var tag = anchor.querySelector('[data-dl-tag]');
+        const tag = anchor.querySelector('[data-dl-tag]');
         if (tag) tag.removeAttribute('hidden');
       }
     }
@@ -238,16 +238,16 @@
   // 导航 + 首屏两个主按钮同步更新；fragment 动作保留原生锚点 href（键盘可达）
   function applyViewModel(doc, vm, release) {
     Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary]'), function (primary) {
-      var labelEl = primary.querySelector('[data-dl-label]') || primary;
+      const labelEl = primary.querySelector('[data-dl-label]') || primary;
       labelEl.textContent = vm.primaryLabel;
       primary.setAttribute('href', vm.primaryAction);
       if (vm.primaryPlatform) primary.setAttribute('data-platform', vm.primaryPlatform);
       else primary.removeAttribute('data-platform');
     });
 
-    var hint = doc.querySelector('[data-dl-hint]');
+    const hint = doc.querySelector('[data-dl-hint]');
     if (hint) {
-      var suffix = release ? 'v' + release.version + '，免费开源。' : '';
+      const suffix = release ? 'v' + release.version + '，免费开源。' : '';
       hint.textContent = vm.hintPrefix + suffix;
     }
 
@@ -255,15 +255,15 @@
   }
 
   function fetchLatestRelease(win, cb) {
-    var timer = null;
-    var options = {};
+    let timer = null;
+    const options = {};
     if (typeof win.AbortController === 'function') {
-      var controller = new win.AbortController();
+      const controller = new win.AbortController();
       options.signal = controller.signal;
       timer = win.setTimeout(function () { controller.abort(); }, 6000);
     }
-    var done = false;
-    var finish = function (release, updatedAt) {
+    let done = false;
+    const finish = function (release, updatedAt) {
       if (done) return;
       done = true;
       if (timer !== null && typeof win.clearTimeout === 'function') win.clearTimeout(timer);
@@ -281,8 +281,8 @@
 
   function wireSplitMenus(doc) {
     Array.prototype.forEach.call(doc.querySelectorAll('[data-split-toggle]'), function (toggle) {
-      var holder = toggle.closest('[data-split-menu]') || toggle.parentElement;
-      var menu = holder && holder.querySelector('[data-split-items]');
+      const holder = toggle.closest('[data-split-menu]') || toggle.parentElement;
+      const menu = holder && holder.querySelector('[data-split-items]');
       if (!menu) return;
 
       function setOpen(open) {
@@ -313,9 +313,9 @@
 
   function wireCopyButtons(doc, win) {
     Array.prototype.forEach.call(doc.querySelectorAll('[data-copy-cmd]'), function (btn) {
-      var targetSel = btn.getAttribute('data-copy-target');
-      var source = targetSel ? doc.querySelector(targetSel) : btn.parentElement.querySelector('code');
-      var label = btn.textContent;
+      const targetSel = btn.getAttribute('data-copy-target');
+      const source = targetSel ? doc.querySelector(targetSel) : btn.parentElement.querySelector('code');
+      const label = btn.textContent;
       btn.addEventListener('click', function () {
         if (!source) return;
         copyTextSafe(source.textContent, win.navigator).then(function (ok) {
@@ -332,13 +332,13 @@
   }
 
   function wireGraphPlay(doc) {
-    var plays = doc.querySelectorAll('[data-graph-play]');
-    var stage = doc.querySelector('[data-graph-stage]');
+    const plays = doc.querySelectorAll('[data-graph-play]');
+    const stage = doc.querySelector('[data-graph-stage]');
     if (!plays.length || !stage) return;
     Array.prototype.forEach.call(plays, function (play) {
       play.addEventListener('click', function () {
         if (stage.querySelector('video')) return; // 已在播放
-        var video = doc.createElement('video');
+        const video = doc.createElement('video');
         video.controls = true;
         video.autoplay = true;
         video.playsInline = true;
@@ -349,7 +349,7 @@
         stage.innerHTML = '';
         stage.appendChild(video);
         Array.prototype.forEach.call(plays, function (p2) { p2.hidden = true; });
-        var p = video.play();
+        const p = video.play();
         if (p && p.catch) p.catch(function () { /* 自动播放被拦时保持控件可手动播 */ });
       });
     });
@@ -380,11 +380,11 @@
   function initHomeDownload(doc, win) {
     if (!doc || !doc.documentElement) return;
 
-    var override = parseOsOverride(win.location.search);
-    var hasOverride = !!override;
+    const override = parseOsOverride(win.location.search);
+    const hasOverride = !!override;
 
-    var webgl = hasOverride ? null : probeWebglRenderer(doc);
-    var os = detectOsSync({
+    const webgl = hasOverride ? null : probeWebglRenderer(doc);
+    let os = detectOsSync({
       search: win.location.search,
       userAgent: win.navigator.userAgent,
       platform: win.navigator.platform,
@@ -392,7 +392,7 @@
       webglRenderer: webgl
     });
 
-    var currentRelease = null; // 全局只拉一次 latest.json，细化/重渲染共用
+    let currentRelease = null; // 全局只拉一次 latest.json，细化/重渲染共用
     applyViewModel(doc, getOsViewModel(os, null), null);
     wireSplitMenus(doc);
     wireCopyButtons(doc, win);
@@ -400,10 +400,10 @@
     wireDownloadTracking(doc, win);
 
     // 移动端说明卡：复制官网链接按钮
-    var copySite = doc.querySelector('[data-copy-site-url]');
+    const copySite = doc.querySelector('[data-copy-site-url]');
     if (copySite) {
       copySite.addEventListener('click', function () {
-        var origin = win.location && win.location.origin && win.location.origin !== 'null'
+        const origin = win.location && win.location.origin && win.location.origin !== 'null'
           ? win.location.origin
           : 'https://molio.cn';
         copyTextSafe(origin + '/', win.navigator).then(function (ok) {
@@ -418,7 +418,7 @@
     // UA-CH 异步细化：用缓存的 release 立即重渲染，不重复请求
     if (!hasOverride && win.navigator.userAgentData && typeof win.navigator.userAgentData.getHighEntropyValues === 'function') {
       win.navigator.userAgentData.getHighEntropyValues(['platform', 'architecture', 'mobile']).then(function (uach) {
-        var refined = refineOsFromUach(os, uach);
+        const refined = refineOsFromUach(os, uach);
         if (refined !== os) {
           os = refined;
           applyViewModel(doc, getOsViewModel(os, currentRelease), currentRelease);
@@ -432,7 +432,7 @@
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="win"]'), function (a) { a.setAttribute('href', release.win); });
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="mac"]'), function (a) { a.setAttribute('href', release.mac); });
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-meta="ver"]'), function (el) { el.textContent = 'v' + release.version; });
-      var verCopy = buildVerCopy(release, updatedAt);
+      const verCopy = buildVerCopy(release, updatedAt);
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-ver-copy]'), function (el) {
         el.textContent = verCopy;
       });
@@ -442,7 +442,7 @@
 
   /* ---------- 导出与自启 ---------- */
 
-  var api = {
+  const api = {
     GITHUB_RELEASES_LATEST: GITHUB_RELEASES_LATEST,
     OSS_BASE: OSS_BASE,
     probeWebglRenderer: probeWebglRenderer,
