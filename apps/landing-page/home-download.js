@@ -356,23 +356,26 @@
   }
 
   function wireGraphPlay(doc) {
-    var play = doc.querySelector('[data-graph-play]');
+    var plays = doc.querySelectorAll('[data-graph-play]');
     var stage = doc.querySelector('[data-graph-stage]');
-    if (!play || !stage) return;
-    play.addEventListener('click', function () {
-      var video = doc.createElement('video');
-      video.controls = true;
-      video.autoplay = true;
-      video.playsInline = true;
-      video.setAttribute('playsinline', '');
-      video.src = 'videos/zizhitongjian-overview-v2.mp4';
-      video.setAttribute('aria-label', '《资治通鉴》知识库演示视频');
-      video.className = 'home-graph-video';
-      stage.innerHTML = '';
-      stage.appendChild(video);
-      play.hidden = true;
-      var p = video.play();
-      if (p && p.catch) p.catch(function () { /* 自动播放被拦时保持控件可手动播 */ });
+    if (!plays.length || !stage) return;
+    Array.prototype.forEach.call(plays, function (play) {
+      play.addEventListener('click', function () {
+        if (stage.querySelector('video')) return; // 已在播放
+        var video = doc.createElement('video');
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute('playsinline', '');
+        video.src = 'videos/zizhitongjian-overview-v2.mp4';
+        video.setAttribute('aria-label', '《资治通鉴》知识库演示视频');
+        video.className = 'home-graph-video';
+        stage.innerHTML = '';
+        stage.appendChild(video);
+        Array.prototype.forEach.call(plays, function (p2) { p2.hidden = true; });
+        var p = video.play();
+        if (p && p.catch) p.catch(function () { /* 自动播放被拦时保持控件可手动播 */ });
+      });
     });
   }
 
