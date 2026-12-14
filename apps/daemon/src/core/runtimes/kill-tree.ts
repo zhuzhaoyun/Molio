@@ -29,7 +29,7 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
  * tree-kills on Windows, matching how RunManager spawns agents.
  */
 export function killAgentProcessTree(child: ChildProcess | null | undefined): void {
-  if (!child || child.killed || child.exitCode !== null) return;
+  if (!child || child.killed || child.exitCode !== null || child.signalCode !== null) return;
 
   if (process.platform === 'win32') {
     if (child.pid) {

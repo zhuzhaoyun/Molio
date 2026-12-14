@@ -106,3 +106,18 @@ it('escalates a delivered SIGTERM if the child has not exited', {skip:process.pl
   killAgentProcessTree(child);
   assert.ok(await waitFor(()=>child.signalCode==='SIGKILL', 6500));
 });
+
+it('POSIX 正常退出后立即撤销强杀定时器，重复取消不重复发送信号', { skip: process.platform === 'win32' }, async (t) => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  const kill = t.mock.method(child, 'kill');
+  const clear = t.mock.method(globalThis, 'clearTimeout');
+  const schedule = t.mock.method(globalThis, 'setTimeout');
+  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()));
+  killAgentProcessTree(child);
+  killAgentProcessTree(child);
+  const timer = schedule.mock.calls.find(call => call.arguments[1] === 5000)?.result;
+  await exited;
+  assert.ok(timer);
+  assert.ok(clear.mock.calls.some(call => call.arguments[0] === timer), 'grace timer should be released on exit');
+  assert.equal(kill.mock.callCount(), 1);
+});
