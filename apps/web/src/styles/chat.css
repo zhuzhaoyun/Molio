@@ -138,6 +138,23 @@
   width: fit-content;
 }
 
+.user-file-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.user-file-refs > span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgb(255 255 255 / 16%);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
 /* Assistant message */
 .msg.assistant {
   max-width: 100%;
@@ -777,6 +794,12 @@
   align-items: center;
   gap: 6px;
   padding-top: 4px;
+}
+.composer-row--multi { flex-wrap: wrap; }
+.composer-row--multi .composer-file-refs {
+  flex: 1 0 100%;
+  max-width: 100%;
+  padding: 0;
 }
 .composer-spacer { flex: 1; }
 .composer-send {

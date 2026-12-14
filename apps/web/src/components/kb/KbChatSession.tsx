@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { ChatIcon, RobotIcon } from '../icons';
 import { ChatSessionView } from '../ChatSessionView';
 import { messageSelectionStore } from '../../stores/messageSelectionStore';
+import { useCurrentContext } from '../../stores/currentContextStore';
 import { useChatAgentId } from '../../stores/chatRuntimeStore';
 import { onboardingStore } from '../../stores/onboardingStore';
 import { type FileRef } from '../ChatComposer';
@@ -43,10 +44,24 @@ export function KbChatSession({
     onboardingStore.getState,
   );
   const agentId = useChatAgentId();
+  const context = useCurrentContext();
   const guiding = onboarding?.status === 'active' && session.mode === 'qa';
   const latest = state?.messages.at(-1);
   const saveHint = guiding && onboarding.steps.ask && !onboarding.steps.save
     && latest?.role === 'assistant' && !!latest.turnSucceeded && !latest.error;
+
+  const vaultId = session.vaultId;
+  const sampleFiles = vaultId && context.vault?.id === vaultId && context.filePath === session.filePath
+    ? context.sampleFiles : null;
+  const firstQuestion = guiding && !onboarding.steps.ask && agentId && !selectedText
+    ? sampleFiles && vaultId
+      ? {
+          label: t('kb.onboarding.sampleSuggest'),
+          text: t('kb.onboarding.sampleQuestion'),
+          refs: sampleFiles.map(filePath => ({ vaultId, filePath })),
+        }
+      : { label: t('kb.onboarding.suggest'), text: t('kb.onboarding.question') }
+    : undefined;
 
   const initialFileRefs: FileRef[] =
     session.mode === 'qa' && session.filePath && session.vaultId
@@ -82,7 +97,7 @@ export function KbChatSession({
           // 草稿则无论怎么切都不吞没发送前的文字。缓存不得比对话界面活得久——否则在 A
           // 摘掉 chip 后关掉对话再回来会永远没有 chip。
           saveHint={saveHint}
-          suggestFirstQuestion={guiding && !onboarding.steps.ask && !!agentId && !selectedText}
+          firstQuestion={firstQuestion}
           composerDisabled={!agentId}
           // 两个 key 与全屏态（HomePage）共用同一真值源（见 kbChatSessionsStore）——R5 要求逐字一致。
           composerMountKey={sessionComposerMountKey(session.id, session.filePath)}

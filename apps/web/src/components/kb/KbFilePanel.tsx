@@ -8,7 +8,6 @@ import type { ReactNode } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useCallback } from 'react';
 import type { TreeNode } from '@molio/contracts';
 import { useI18n } from '../../i18n';
-import { useOnboardingHint } from '../../hooks/useOnboardingHint';
 import { KbFileTree } from './KbFileTree';
 import { VaultMissingCard } from './VaultMissingCard';
 import { OpenNewWindowIcon } from '../icons';
@@ -56,6 +55,7 @@ interface KbFilePanelProps {
   onRenameCancel?: () => void;
   /** Called when files are dropped from the OS file manager. */
   onImportFiles?: (files: File[], targetDir: string) => void;
+  guideImport?: boolean;
   /** Open the import dialog. Kept separate from `onImportFiles` (which runs the
    *  ingest itself) — this one is the explicit, visible entry point. */
   onImportClick?: () => void;
@@ -111,6 +111,7 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   onRenameComplete,
   onRenameCancel,
   onImportFiles,
+  guideImport,
   onImportClick,
   onMoveFile,
   treeError,
@@ -125,9 +126,6 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   children,
 }, ref) {
   const { t } = useI18n();
-  // 引导要指向真实入口，而不是 checklist 上的中转按钮：引导消失后，
-  // 用户日常用的就是这颗「导入」。
-  const guideImport = useOnboardingHint() === 'import';
   // Expansion state is scoped per vault so switching Vault A → Vault B doesn't
   // leak A's expanded folders into B (and switching back restores A's state).
   const [expandedByVault, setExpandedByVault] = useState<Map<string, Set<string>>>(() => new Map());

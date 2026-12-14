@@ -8,6 +8,8 @@ export interface CurrentContext {
   vault: Vault | null;
   /** 当前在知识库页选中的文件（相对 vault 根）。非 KB 页为 null。 */
   filePath: string | null;
+  /** 仅示例库入口可用，供用户主动选择整组问答资料。 */
+  sampleFiles: readonly string[] | null;
   /** 当前所在页面 */
   page: 'knowledge' | 'home' | 'history' | 'graph' | 'settings' | 'other';
 }
@@ -15,6 +17,7 @@ export interface CurrentContext {
 let context: CurrentContext = {
   vault: null,
   filePath: null,
+  sampleFiles: null,
   page: 'other',
 };
 const listeners = new Set<() => void>();
@@ -27,7 +30,7 @@ function refreshVaultFromStore() {
   // vault 是 vaultStore 的全局单例，这里同步它，保证悬浮层总能拿到当前 vault
   const v = vaultStore.getActiveVault();
   if (v !== context.vault) {
-    context = { ...context, vault: v };
+    context = { ...context, vault: v, sampleFiles: v?.id === context.vault?.id ? context.sampleFiles : null };
     emit();
   }
 }
@@ -44,7 +47,10 @@ export const currentContextStore = {
   /** 写入当前上下文。filePath/page 由各页面在路由/选中变化时调用。 */
   set(partial: Partial<Omit<CurrentContext, 'vault'>>) {
     const next = { ...context, ...partial };
-    if (next.filePath !== context.filePath || next.page !== context.page) {
+    if (next.page !== 'knowledge' || !next.filePath || (next.filePath !== context.filePath && !partial.sampleFiles)) {
+      next.sampleFiles = null;
+    }
+    if (next.filePath !== context.filePath || next.page !== context.page || next.sampleFiles !== context.sampleFiles) {
       context = next;
       emit();
     }

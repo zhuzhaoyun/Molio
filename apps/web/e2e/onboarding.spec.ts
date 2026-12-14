@@ -97,7 +97,7 @@ test('点示例库 → 入口文档自动打开', async ({ page }) => {
   await expect(page.locator('.kb-wtab-title').filter({ hasText: '开始使用' })).toBeVisible();
   await expect(page.locator('.kb-workspace-tabs')).toContainText('开始使用');
   // 文件真的从磁盘读出来了（不是空标签）
-  await expect(page.locator('body')).toContainText('三个动作，跑通一次闭环');
+  await expect(page.locator('body')).toContainText('夜读会');
 });
 
 test('全新安装点示例库后 checklist 紧接着出现', async ({ page }) => {
@@ -604,7 +604,7 @@ test('示例库可直接用当前笔记开始问答，草稿和移除引用的�
   await page.goto('/knowledge');
   await page.getByTestId('kb-empty-sample-vault-cta').click();
   await expect(page.locator('.kb-header-filename-center').first()).toContainText('开始使用');
-  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('用当前笔记提问');
+  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('跨文档');
   await page.getByTestId('kb-onboarding-cta').click();
   const panel = page.getByTestId('kb-chat-panel');
   const prompt = panel.getByTestId('kb-first-question');
@@ -716,4 +716,133 @@ test('首次只持久化一次首个可用 AI，迟到的写入响应不撤销�
     release();
     await cleanupTempVault(vault);
   }
+});
+
+const eventNotes = [
+  ['夜读会/活动方案.md', '19:00 在河畔草坪集合'],
+  ['夜读会/场地踏勘.md', '草坪照明将在 19:30 关闭'],
+  ['夜读会/会议纪要.md', '第 25 位起按报名顺序候补'],
+] as const;
+
+test('夜读会示例：提问前确认三份资料，逐份核对原文并存回带出处的回复', async ({ page }) => {
+  await mockZeroVaultsUntilSampleCreated(page);
+  await mockAgent(page);
+  await page.goto('/');
+  await page.getByTestId('kb-empty-sample-vault-cta').click();
+  await expect(page.locator('.kb-main')).toContainText('第 25 位');
+  const cta = page.getByTestId('kb-onboarding-cta');
+  await expect(cta).toContainText('跨文档');
+  await expect(page.getByTestId('kb-btn-import')).not.toHaveClass(/kb-guide-pulse/);
+  await cta.click();
+  const panel = page.getByTestId('kb-chat-panel');
+  const suggestion = panel.getByTestId('kb-first-question');
+  await expect(suggestion).toContainText('第 25 位');
+  await expect(cta).toHaveCount(0);
+  await expect(page.getByTestId('kb-onboarding')).toContainText('发送');
+  const refs = panel.getByTestId('composer-file-ref');
+  await expect(refs).toHaveCount(1);
+  await suggestion.click();
+  await expect(refs).toHaveCount(3);
+  await expect(panel.getByTestId('composer-input')).toHaveValue(/第 25 位.*原文/);
+  await expect(panel.getByTestId('assistant-message')).toHaveCount(0);
+
+  const reads = eventNotes.flatMap(([path, quote], i) => {
+    const content = readFileSync(join(SAMPLE_PATH, path), 'utf8');
+    expect(content).toContain(quote);
+    return [
+      { type: 'tool_use', name: 'Read', id: 'r' + i, input: { file_path: path } },
+      { type: 'tool_result', toolUseId: 'r' + i, content, isError: false },
+    ];
+  });
+  const answer = '夜读会报名回复\n\n您好！因草坪将提前关灯，10 月 17 日的夜读会从原定的 19:00 改到 18:30，地点改为玻璃书房。您排在候补第一位，请收到补位确认后再来。能否带朋友还在等场地方答复。\n\n'
+    + eventNotes.map(([path, quote]) => quote + ' [' + path + '](' + path + ')').join('\n\n');
+  await mockChatRun(page, { script: [
+    { type: 'status', label: 'running' }, ...reads,
+    { type: 'text_delta', delta: answer }, { type: 'turn_end', stopReason: 'end_turn' },
+    { type: 'status', label: 'completed' },
+  ] });
+  const request = page.waitForRequest(r => r.url().endsWith('/api/runs') && r.method() === 'POST');
+  await panel.getByTestId('composer-send').click();
+  const payload = (await request).postDataJSON();
+  expect(payload.cwd).toBe(SAMPLE_PATH);
+  expect(payload.message).not.toContain('开始使用.md');
+  const bubble = panel.getByTestId('user-message');
+  await expect(bubble.getByTestId('message-file-ref')).toHaveCount(3);
+  await expect(bubble).not.toContainText('[📄');
+  await expect(bubble).toContainText('第 25 位');
+  for (const [path, quote] of eventNotes) {
+    expect(payload.message).toContain(path);
+    await panel.locator(`[data-testid="source-chip"][title="${path}"]`).click();
+    await expect(page.locator('.kb-main')).toContainText(quote);
+  }
+  await panel.getByTestId('msg-save-kb-btn').click();
+  await expect(page.getByTestId('kb-onboarding-done')).toBeVisible();
+  const saved = readdirSync(SAMPLE_PATH).filter(name => name.startsWith('夜读会报名回复'));
+  expect(saved).toHaveLength(1);
+  const result = readFileSync(join(SAMPLE_PATH, saved[0]!), 'utf8');
+  for (const [path] of eventNotes) expect(result).toContain(path);
+});
+
+test('夜读会示例：摘除一份资料后清空问题也不会重新绑定', async ({ page }) => {
+  await mockZeroVaultsUntilSampleCreated(page);
+  await mockChatRun(page);
+  await page.goto('/knowledge');
+  await page.getByTestId('kb-empty-sample-vault-cta').click();
+  const cta = page.getByTestId('kb-onboarding-cta');
+  await expect(cta).toContainText('跨文档');
+  await cta.click();
+  const panel = page.getByTestId('kb-chat-panel');
+  await panel.getByTestId('kb-first-question').click();
+  await panel.getByTestId('composer-file-ref-remove').first().click();
+  await panel.getByTestId('composer-input').clear();
+  await expect(panel.getByTestId('kb-first-question')).toHaveCount(0);
+  await panel.getByTestId('composer-input').fill('只看剩下的资料');
+  const request = page.waitForRequest(r => r.url().endsWith('/api/runs') && r.method() === 'POST');
+  await panel.getByTestId('composer-send').click();
+  const message = (await request).postDataJSON().message;
+  expect(message).not.toContain(eventNotes[0][0]);
+  expect(message).toContain(eventNotes[1][0]);
+  expect(message).toContain(eventNotes[2][0]);
+  const bubble = panel.getByTestId('user-message');
+  await expect(bubble.getByTestId('message-file-ref')).toHaveCount(2);
+  await bubble.hover();
+  await bubble.getByTestId('msg-edit-btn').click();
+  await expect(bubble.getByTestId('msg-edit-textarea')).toHaveValue(message.slice(message.indexOf('[📄')));
+});
+
+test('示例库缺少一份活动资料时仅建议当前笔记，不重建已删除的资料', async ({ page }) => {
+  await mockZeroVaultsUntilSampleCreated(page);
+  await mockAgent(page);
+  await page.goto('/knowledge');
+  await page.getByTestId('kb-empty-sample-vault-cta').click();
+  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('跨文档');
+  rmSync(join(SAMPLE_PATH, eventNotes[1][0]));
+  await page.reload();
+  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('用当前笔记提问');
+  await page.getByTestId('kb-onboarding-cta').click();
+  const panel = page.getByTestId('kb-chat-panel');
+  await panel.getByTestId('kb-first-question').click();
+  await expect(panel.getByTestId('composer-file-ref')).toHaveCount(1);
+  await expect(panel.getByTestId('composer-file-ref')).toContainText('开始使用.md');
+  expect(readdirSync(join(SAMPLE_PATH, '夜读会'))).not.toContain('场地踏勘.md');
+});
+
+test('已编辑的示例库再次登记后保留入口和笔记，通用提问不带入示例资料', async ({ page }) => {
+  const { writeFileSync } = await import('node:fs');
+  await mockZeroVaultsUntilSampleCreated(page);
+  await mockAgent(page);
+  await page.goto('/knowledge');
+  const first = await page.request.post(DAEMON + '/api/knowledge/sample-vault');
+  expect(first.ok()).toBeTruthy();
+  writeFileSync(join(SAMPLE_PATH, '开始使用.md'), '# 我的读书记录');
+  writeFileSync(join(SAMPLE_PATH, eventNotes[0][0]), '我的新方案');
+  await page.getByTestId('kb-empty-sample-vault-cta').click();
+  await expect(page.locator('.kb-main')).toContainText('我的读书记录');
+  expect(readFileSync(join(SAMPLE_PATH, eventNotes[0][0]), 'utf8')).toBe('我的新方案');
+  await expect(page.getByTestId('kb-onboarding-cta')).toContainText('用当前笔记提问');
+  await page.getByTestId('kb-onboarding-cta').click();
+  const panel = page.getByTestId('kb-chat-panel');
+  await panel.getByTestId('kb-first-question').click();
+  await expect(panel.getByTestId('composer-file-ref')).toHaveCount(1);
+  await expect(panel.getByTestId('composer-input')).not.toHaveValue(/夜读会/);
 });

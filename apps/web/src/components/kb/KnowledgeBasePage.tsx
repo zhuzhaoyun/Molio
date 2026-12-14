@@ -45,6 +45,8 @@ import { BookIcon, ChatIcon, StethoscopeIcon } from '../icons';
 import { openInNewWindow } from '../../utils/openWindow';
 import { shouldReuseWindowOnVaultSwitch } from '../../utils/vaultSwitchWindow';
 
+const SAMPLE_FILES = ['夜读会/活动方案.md', '夜读会/场地踏勘.md', '夜读会/会议纪要.md'] as const;
+
 interface KnowledgeBasePageProps {
   runtimeStatus?: RuntimeStatus;
   onRetryRuntime?: () => void;
@@ -405,6 +407,12 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
   const currentNote = tabs.activeTabId !== GRAPH_TAB_ID && tabs.activeTabId !== PUBLISH_TAB_ID
     && !!kb.selectedFile && !kb.fileLoadError;
   const onboardingHint = useOnboardingHint();
+  // 旧版、定制版或用户改过的示例库未必含有这组材料。只认入口中的链接和当前库实际存在的文件。
+  const entry = kb.fileContent;
+  const hasSampleFiles = !!onboardingHint && currentNote && kb.selectedFile === '开始使用.md'
+    && entry?.path === kb.selectedFile && kb.treeVaultId === kb.activeVault?.id
+    && SAMPLE_FILES.every(path => entry.content.includes(`[[${path.slice(0, -3)}]]`)
+      && findNodeByPath(kb.tree, path)?.type === 'file');
 
   // 只在库列表首次取回时初始化：0 库 → 激活，老用户 → 直接 done。
   useEffect(() => {
@@ -1620,8 +1628,9 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
     currentContextStore.set({
       filePath: graphActive || publishActive ? null : kb.selectedFile,
       page: 'knowledge',
+      sampleFiles: hasSampleFiles ? SAMPLE_FILES : null,
     });
-  }, [graphActive, publishActive, kb.selectedFile]);
+  }, [graphActive, publishActive, kb.selectedFile, hasSampleFiles, kb.activeVault?.id]);
 
   return (
     <div className="kb-shell">
@@ -1647,6 +1656,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
         onRenameComplete={handleRenameComplete}
         onRenameCancel={handleRenameCancel}
         onImportFiles={handleImportFiles}
+        guideImport={onboardingHint === 'import' && !hasSampleFiles}
         onImportClick={usableVault ? () => kb.setShowImport(true) : undefined}
         onMoveFile={handleMoveFile}
         treeError={usableVault ? kb.treeError : null}
@@ -1667,6 +1677,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
         {!harnessMode && <OnboardingChecklist
           hasVault={usableVault}
           hasNote={currentNote}
+          hasSampleFiles={hasSampleFiles}
           runtimeStatus={runtimeStatus}
           onRetryRuntime={onRetryRuntime}
           onImport={() => kb.setShowImport(true)}

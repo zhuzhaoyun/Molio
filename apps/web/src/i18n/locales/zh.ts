@@ -986,6 +986,11 @@ const zh: Record<string, string> = {
   // 首次激活 checklist（仅全新安装、0 库时出现；老用户直接 done 不显示）
   'kb.onboarding.title': '开始使用',
   'kb.onboarding.chooseVault': '上次使用的知识库不可用。请选择要打开的知识库，或重新定位文件夹。',
+  'kb.onboarding.askSample': '试试跨文档提问',
+  'kb.onboarding.sampleSend': '确认问题和引用的资料后发送',
+  'kb.onboarding.sampleHint': '对照三份资料，写一条夜读会回复',
+  'kb.onboarding.sampleSuggest': '用 3 份资料回复第 25 位报名者',
+  'kb.onboarding.sampleQuestion': '请对照所附资料，给夜读会第 25 位报名者写一条简短回复。原计划有什么变化，为什么？现在几点、在哪里举办？这位读者能参加吗？能带朋友吗？未确认的事请明确说明。回复后另列依据，逐条附上原文和文件路径。',
   'kb.onboarding.askCurrent': '用当前笔记提问',
   'kb.onboarding.loading': '正在检查 AI 设置…',
   'kb.onboarding.failed': '暂时无法读取 AI 设置',

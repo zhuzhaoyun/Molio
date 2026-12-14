@@ -17,6 +17,7 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import { useI18n } from '../../i18n';
+import { kbChatSessionsStore } from '../../stores/kbChatSessionsStore';
 import { onboardingStore, type OnboardingSteps } from '../../stores/onboardingStore';
 
 export type RuntimeStatus = 'loading' | 'failed' | 'missing' | 'unavailable' | 'ready';
@@ -24,6 +25,7 @@ export type RuntimeStatus = 'loading' | 'failed' | 'missing' | 'unavailable' | '
 interface Props {
   hasVault: boolean;
   hasNote: boolean;
+  hasSampleFiles: boolean;
   runtimeStatus: RuntimeStatus;
   onRetryRuntime?: () => void;
   onImport: () => void;
@@ -45,6 +47,7 @@ const STEPS = [
 export function OnboardingChecklist({
   hasVault,
   hasNote,
+  hasSampleFiles,
   runtimeStatus,
   onRetryRuntime,
   onImport,
@@ -61,6 +64,9 @@ export function OnboardingChecklist({
     onboardingStore.getState,
   );
   const [expanded, setExpanded] = useState(false);
+  const sampleOpen = useSyncExternalStore(kbChatSessionsStore.subscribe, () =>
+    hasSampleFiles && kbChatSessionsStore.isPanelOpen()
+    && kbChatSessionsStore.getActiveSession()?.filePath === '开始使用.md');
 
   if (!state || !hasVault) return null;
   if (state.status === 'dismissed') return null;
@@ -137,7 +143,8 @@ export function OnboardingChecklist({
     : !steps.ask ? runtimeStatus : 'save';
   const hintKey = {
     import: 'kb.onboarding.nextImport',
-    ready: 'kb.onboarding.nextAsk',
+    ready: sampleOpen ? 'kb.onboarding.sampleSend'
+      : hasSampleFiles ? 'kb.onboarding.sampleHint' : 'kb.onboarding.nextAsk',
     loading: 'kb.onboarding.loading',
     failed: 'kb.onboarding.failed',
     missing: 'kb.onboarding.nextRuntime',
@@ -147,7 +154,11 @@ export function OnboardingChecklist({
 
   const cta = {
     import: { label: 'kb.onboarding.actionImport', action: onImport },
-    ready: { label: canUseNote ? 'kb.onboarding.askCurrent' : 'kb.onboarding.actionAsk', action: onAsk },
+    ready: sampleOpen ? null : {
+      label: hasSampleFiles ? 'kb.onboarding.askSample'
+        : canUseNote ? 'kb.onboarding.askCurrent' : 'kb.onboarding.actionAsk',
+      action: onAsk,
+    },
     missing: { label: 'kb.onboarding.actionConfigureAi', action: onOpenRuntimeSettings },
     unavailable: { label: 'kb.onboarding.changeAi', action: onOpenRuntimeSettings },
     failed: { label: 'kb.onboarding.retry', action: onRetryRuntime },
