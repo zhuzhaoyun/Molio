@@ -54,3 +54,15 @@ test('styles.css 清理：旧 body.home 首屏样式块已删除，其余区块�
   assert.match(styles, /\.res-facts/, '商品页内容块样式必须保留');
   assert.match(styles, /\.float-qr-wrap/, '悬浮二维码卡样式（其余 25 页在用）必须保留');
 });
+
+test('带 height 属性的宽图必须设 height:auto（用户报告：首屏窗口图纵向拉伸）', () => {
+  const css = readFileSync(homeCssPath, 'utf8');
+  // .home-hero-window 规则块内必须有 height:auto，否则 HTML height 属性按原像素渲染
+  const heroRule = css.match(/body\.home \.home-hero-window \{[^}]*\}/);
+  assert.ok(heroRule, '缺少 .home-hero-window 规则');
+  assert.match(heroRule[0], /height:\s*auto/, '首屏窗口图必须 height:auto 压掉属性提示');
+  // 资源卡缩略图同理（卡片实际宽 ~295px，height=400 属性会把图拉高）
+  const resRule = css.match(/body\.home \.home-res-card img \{[^}]*\}/);
+  assert.ok(resRule, '缺少 .home-res-card img 规则');
+  assert.match(resRule[0], /height:\s*auto/, '资源卡缩略图必须 height:auto');
+});
