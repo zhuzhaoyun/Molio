@@ -72,27 +72,46 @@
       };
       const isOpen = () => !popover.hasAttribute('hidden');
 
+      let openedByHover = false; // 桌面 hover 展开后，同一次悬停内的 click 不应再收起
+      let pointerPressed = false; // 指针按下引发的聚焦不计入 focusin（开合交给 click）
+
+      trigger.addEventListener('pointerdown', () => { pointerPressed = true; });
+
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
-        // 桌面鼠标：hover 已展开，点击只保持打开（避免「hover 开 → 点击关」的抖动）；
-        // 触屏 / 键盘 Enter：点击展开。收起走外部点击、Esc、pointerleave。
-        setOpen(true);
+        pointerPressed = false;
+        if (openedByHover) {
+          openedByHover = false; // hover 已展开：这次点击只确认，不翻转
+          return;
+        }
+        setOpen(!isOpen()); // 触屏 / 键盘 Enter：正常开合
       });
       trigger.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && isOpen()) { setOpen(false); trigger.focus(); }
+        if (e.key === 'Escape' && isOpen()) { setOpen(false); openedByHover = false; trigger.focus(); }
       });
       document.addEventListener('click', (e) => {
-        if (isOpen() && !holder.contains(e.target)) setOpen(false);
+        if (isOpen() && !holder.contains(e.target)) { setOpen(false); openedByHover = false; }
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && isOpen()) setOpen(false);
+        if (e.key === 'Escape' && isOpen()) { setOpen(false); openedByHover = false; }
       });
-      // 桌面指针设备：悬停展开，移开收起（移动端纯点击不受影响，CSS 侧还有 (hover:hover) 门控）
+      // 键盘 Tab 聚焦展开；焦点移出收起。指针按下引发的聚焦交给 click 处理，
+      // 否则触屏 tap 的「聚焦→click」序列会变成开了又关。
+      holder.addEventListener('focusin', () => {
+        if (!pointerPressed) setOpen(true);
+      });
+      holder.addEventListener('focusout', (e) => {
+        if (!holder.contains(e.relatedTarget)) { setOpen(false); openedByHover = false; }
+      });
+      // 桌面指针设备：悬停展开，移开收起（移动端纯点击不受影响）
       holder.addEventListener('pointerenter', (e) => {
-        if (e.pointerType === 'mouse') setOpen(true);
+        if (e.pointerType === 'mouse') { openedByHover = true; setOpen(true); }
       });
       holder.addEventListener('pointerleave', (e) => {
-        if (e.pointerType === 'mouse') setOpen(false);
+        if (e.pointerType === 'mouse' && !holder.contains(document.activeElement)) {
+          openedByHover = false;
+          setOpen(false);
+        }
       });
       return;
     }

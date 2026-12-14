@@ -97,3 +97,217 @@ test('copyTextSafe: resolves false without throwing when navigator.clipboard is 
   assert.equal(ok, true);
   assert.equal(copied, 'abc');
 });
+
+/* ---------- DOM 桩测试：装配层（评审 #1/#2/#4/#6/#7/#10 的回归） ---------- */
+
+// 最小 DOM 桩：只实现 home-download.js 用到的操作。
+function makeEl(tag = 'div') {
+  const el = {
+    tag,
+    attrs: {},
+    children: [],
+    parentNode: null,
+    listeners: {},
+    textContent: '',
+    innerHTML: '',
+    classList: {
+      _set: new Set(),
+      add(...c) { c.forEach((x) => this._set.add(x)); },
+      remove(...c) { c.forEach((x) => this._set.delete(x)); },
+      contains(c) { return this._set.has(c); },
+    },
+    setAttribute(k, v) { el.attrs[k] = String(v); },
+    getAttribute(k) { return k in el.attrs ? el.attrs[k] : null; },
+    removeAttribute(k) { delete el.attrs[k]; },
+    hasAttribute(k) { return k in el.attrs; },
+    appendChild(n) {
+      // 真实 DOM 的 appendChild 是「移动」：先从原父节点移除，再挂到末尾
+      if (n.parentNode) {
+        const siblings = n.parentNode.children;
+        const at = siblings.indexOf(n);
+        if (at !== -1) siblings.splice(at, 1);
+      }
+      n.parentNode = el;
+      el.children.push(n);
+      return n;
+    },
+    addEventListener(type, fn) { (el.listeners[type] = el.listeners[type] || []).push(fn); },
+    querySelector(sel) {
+      const all = [];
+      const walk = (n) => (n.children || []).forEach((c) => { all.push(c); walk(c); });
+      walk(el);
+      return all.find((n) => sel.split(',').map((s) => s.trim()).some((s) => matchesSel(n, s))) || null;
+    },
+    querySelectorAll(sel) {
+      const all = [];
+      const walk = (n) => (n.children || []).forEach((c) => { all.push(c); walk(c); });
+      walk(el);
+      return all.filter((n) => sel.split(',').map((s) => s.trim()).some((s) => matchesSel(n, s)));
+    },
+    focus() {},
+  };
+  return el;
+}
+
+function findByAttr(root, attr, value) {
+  const hits = [];
+  const walk = (n) => {
+    if (n.attrs && attr in n.attrs && (value === undefined || n.attrs[attr] === value)) hits.push(n);
+    (n.children || []).forEach(walk);
+  };
+  walk(root);
+  return hits;
+}
+
+function matchesSel(n, sel) {
+  if (!n.attrs) return false;
+  if (sel.startsWith('[') && sel.endsWith(']')) {
+    const inner = sel.slice(1, -1);
+    const eq = inner.indexOf('=');
+    if (eq === -1) return inner in n.attrs;
+    const [k, v] = [inner.slice(0, eq), inner.slice(eq + 1).replace(/"/g, '')];
+    return n.attrs[k] === v;
+  }
+  if (sel.startsWith('.')) return n.classList.contains(sel.slice(1));
+  if (sel === 'code') return n.tag === 'code';
+  return false;
+}
+
+function querySelectorIn(root, sel) {
+  const all = [];
+  const walk = (n) => { (n.children || []).forEach((c) => { all.push(c); walk(c); }); };
+  walk(root);
+  return all.find((n) => sel.split(',').map((s) => s.trim()).some((s) => matchesSel(n, s))) || null;
+}
+
+function makeDoc() {
+  const doc = {
+    children: [],
+    addEventListener() {},
+    createElement: (t) => makeEl(t),
+    documentElement: makeEl('html'),
+  };
+  doc.querySelector = (sel) => querySelectorIn(doc, sel);
+  doc.querySelectorAll = (sel) => {
+    const all = [];
+    const walk = (n) => { (n.children || []).forEach((c) => { all.push(c); walk(c); }); };
+    walk(doc);
+    return all.filter((n) => sel.split(',').map((s) => s.trim()).some((s) => matchesSel(n, s)));
+  };
+  return doc;
+}
+
+function buildPageDom() {
+  const doc = makeDoc();
+  const primaryNav = makeEl('a');
+  primaryNav.setAttribute('data-dl-primary', '');
+  primaryNav.setAttribute('href', 'https://github.com/zhuzhaoyun/Molio/releases/latest');
+  primaryNav.appendChild(Object.assign(makeEl('span'), { attrs: { 'data-dl-label': '' } }));
+  const primaryHero = makeEl('a');
+  primaryHero.setAttribute('data-dl-primary', '');
+  primaryHero.setAttribute('href', 'https://github.com/zhuzhaoyun/Molio/releases/latest');
+  primaryHero.appendChild(Object.assign(makeEl('span'), { attrs: { 'data-dl-label': '' } }));
+  const hint = makeEl('p');
+  hint.setAttribute('data-dl-hint', '');
+  const panel = makeEl('div');
+  panel.setAttribute('data-dl-panel', '');
+  const rowWin = makeEl('div'); rowWin.setAttribute('data-dl-row', 'win');
+  const rowMac = makeEl('div'); rowMac.setAttribute('data-dl-row', 'mac-arm64');
+  const rowIntel = makeEl('div'); rowIntel.setAttribute('data-dl-row', 'mac-intel');
+  const rowLinux = makeEl('div'); rowLinux.setAttribute('data-dl-row', 'linux');
+  const rowMobile = makeEl('div'); rowMobile.setAttribute('data-dl-row', 'mobile');
+  // 真实页面结构：docker-cmd 在 linux 行容器内部（评审 Critical #2 的修复结构）
+  const dockerCmd = makeEl('div'); dockerCmd.classList.add('home-dl-docker-cmd');
+  rowLinux.appendChild(dockerCmd);
+  [rowWin, rowMac, rowIntel, rowLinux, rowMobile].forEach((n) => panel.appendChild(n));
+  doc.children.push(primaryNav, primaryHero, hint, panel);
+  return { doc, primaryNav, primaryHero, hint, panel, rowWin, rowMac, rowIntel, rowLinux, rowMobile, dockerCmd };
+}
+
+test('装配：两个 data-dl-primary（导航 + 首屏）同步更新（评审 Critical #1）', () => {
+  const { doc, primaryNav, primaryHero } = buildPageDom();
+  const release = mod.buildReleaseUrls('0.4.11');
+  mod.applyViewModel(doc, mod.getOsViewModel('win', release), release);
+  for (const p of [primaryNav, primaryHero]) {
+    const label = p.children.find((c) => c.attrs['data-dl-label'] !== undefined);
+    assert.equal(label.textContent, '下载 Windows 版', '两个主按钮都要更新文案');
+    assert.equal(p.attrs.href, release.win, '两个主按钮都要换 OSS 直链');
+    assert.equal(p.attrs['data-platform'], 'win');
+  }
+});
+
+test('装配：mac-intel 状态保留锚点 href（不裸 a），并清掉 data-platform（评审 Important #5）', () => {
+  const { doc, primaryNav } = buildPageDom();
+  mod.applyViewModel(doc, mod.getOsViewModel('mac-intel', null), null);
+  assert.equal(primaryNav.attrs.href, '#download', 'fragment 动作也要有 href（键盘可达 + 原生滚动）');
+  assert.ok(!('data-platform' in primaryNav.attrs), '不残留 data-platform（避免误报埋点）');
+});
+
+test('装配：reorderPanel 不把 docker-cmd 顶到面板最前，且重复调用能复位默认顺序（评审 Critical #2）', () => {
+  const { doc, panel, rowLinux, dockerCmd } = buildPageDom();
+  const release = mod.buildReleaseUrls('0.4.11');
+  mod.applyViewModel(doc, mod.getOsViewModel('mac-arm64', release), release);
+  const kids = panel.children.map((c) => c.attrs['data-dl-row']);
+  assert.equal(kids[0], 'mac-arm64', '置顶的是 mac 行');
+  assert.equal(kids[kids.indexOf('linux')], 'linux');
+  assert.ok(rowLinux.children.includes(dockerCmd), 'docker-cmd 始终在 linux 行容器内');
+  // 第二次调用（unknown）→ 回到默认顺序
+  mod.applyViewModel(doc, mod.getOsViewModel('unknown', release), release);
+  const kids2 = panel.children.map((c) => c.attrs['data-dl-row']);
+  assert.deepEqual(kids2, ['win', 'mac-arm64', 'mac-intel', 'linux', 'mobile'], 'unknown 状态恢复默认顺序: ' + JSON.stringify(kids2));
+});
+
+test('装配：is-current 行带「你的系统」标签（评审 Important #7）', () => {
+  const { doc, panel } = buildPageDom();
+  // 行内预置标签节点（与 index.html 结构一致）
+  findByAttr(doc, 'data-dl-row').forEach((row) => {
+    const tag = makeEl('span');
+    tag.setAttribute('data-dl-tag', '');
+    tag.setAttribute('hidden', '');
+    row.appendChild(tag);
+  });
+  const release = mod.buildReleaseUrls('0.4.11');
+  mod.applyViewModel(doc, mod.getOsViewModel('win', release), release);
+  const winRow = findByAttr(doc, 'data-dl-row', 'win')[0];
+  const macRow = findByAttr(doc, 'data-dl-row', 'mac-arm64')[0];
+  const winTag = winRow.children.find((c) => c.hasAttribute('data-dl-tag'));
+  const macTag = macRow.children.find((c) => c.hasAttribute('data-dl-tag'));
+  assert.ok(winTag && !winTag.hasAttribute('hidden'), 'win 行标签可见');
+  assert.ok(macTag && macTag.hasAttribute('hidden'), '非当前行标签隐藏');
+});
+
+test('UA-CH 细化不重复拉 latest.json，且用已缓存的 release 立即重渲染（评审 Important #6）', async () => {
+  const { doc } = buildPageDom();
+  let fetchCount = 0;
+  const win = {
+    location: { search: '' },
+    navigator: {
+      userAgent: 'Mozilla/5.0 Macintosh',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      userAgentData: { getHighEntropyValues: async () => ({ platform: 'macOS', architecture: 'x86', mobile: false }) },
+    },
+    fetch: async () => { fetchCount++; return { ok: true, json: async () => ({ version: '0.4.11', updatedAt: '2026-12-11T04:46:45Z' }) }; },
+    setTimeout,
+    AbortController: typeof AbortController === 'function' ? AbortController : undefined,
+  };
+  doc.createElement = (t) => { const e = makeEl(t); e.getContext = () => null; return e; };
+  mod.initHomeDownload(doc, win);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fetchCount, 1, 'latest.json 只拉一次，UA-CH 细化用缓存重渲染');
+  const primary = doc.querySelector('[data-dl-primary]');
+  assert.equal(primary.attrs.href, '#download', 'Intel Mac 细化后立即切到查看安装方式');
+});
+
+test('?os= 带尾随垃圾不生效；iPad 仅凭 UA 也能识别（评审 Important #10）', () => {
+  // search 是 '?os=win<script>'，UA 是 Linux：若 os= 被错误匹配成 win 就会返回 win
+  assert.equal(mod.detectOsSync({ search: '?os=win<script>', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 'linux', '非法 ?os= 值必须整段拒绝');
+  assert.equal(mod.detectOsSync({ search: '?os=win_bad', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 'linux');
+  // iPadOS 桌面模式：platform 缺失/冻结时仅凭 UA + touch 判定
+  assert.equal(mod.detectOsSync({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: '', maxTouchPoints: 5 }), 'mobile');
+});
+
+test('buildVerCopy：版本前缀独立拼装，不吞许可句（评审 Critical #4 的纯函数面）', () => {
+  assert.equal(mod.buildVerCopy(mod.buildReleaseUrls('0.4.11'), '2026-12-11T04:46:45Z'), 'v0.4.11，2026 年 12 月 11 日更新。');
+  assert.equal(mod.buildVerCopy(null, ''), '');
+});

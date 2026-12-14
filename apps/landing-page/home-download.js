@@ -3,12 +3,12 @@
  *
  * 职责（设计稿 docs/2026-12-14-homepage-redesign-design.md §6–§7）：
  *   1. 识别访客系统/芯片（?os= 覆盖 → UA-CH → UA 字符串 → WebGL 启发式）
- *   2. 按 §6.2 状态视图更新首屏主按钮、提示行与下载面板行序/高亮
+ *   2. 按 §6.2 状态视图更新首屏与导航主按钮、提示行、下载面板行序/高亮/标签
  *   3. 拉取 latest.json 刷新版本号与 OSS 直链；失败时保持 GitHub Releases 兜底
  *   4. 分体按钮下拉菜单、命令复制按钮、图谱视频点击播放、GA4 埋点
  *
- * 纯函数可被 node:test 直接加载（module.exports 守卫）；浏览器中自动初始化。
- * 无任何第三方依赖，不写存储，不做服务端嗅探。
+ * 纯函数可被 node:test 直接加载（读源码 + Function 包装，见 home-download.test.mjs）；
+ * 浏览器中自动初始化。无第三方依赖，不写存储，不做服务端嗅探。
  */
 (function () {
   'use strict';
@@ -18,8 +18,12 @@
 
   var OS_WHITELIST = ['win', 'mac-arm64', 'mac-intel', 'linux', 'mobile'];
   var VERSION_RE = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/;
+  var OS_OVERRIDE_RE = /(?:^|[?&])os=([^&#]*)/i;
   var DISCRETE_GPU_WORDS = ['intel', 'amd', 'radeon', 'nvidia'];
   var VIRTUAL_GPU_WORDS = ['paravirtual', 'swiftshader'];
+
+  // 面板默认行序快照：UA-CH 二次重渲染时能复位（WeakMap 按面板节点缓存）
+  var panelBaseOrder = typeof WeakMap === 'function' ? new WeakMap() : null;
 
   /* ---------- 识别 ---------- */
 
@@ -31,7 +35,8 @@
       if (!gl) return null;
       var ext = gl.getExtension('WEBGL_debug_renderer_info');
       var renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
-      if (gl.getExtension('WEBGL_lose_context')) gl.getExtension('WEBGL_lose_context').loseContext();
+      var lose = gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
       return renderer || null;
     } catch (e) {
       return null;
@@ -52,23 +57,30 @@
     return 'mac-unknown';
   }
 
+  // ?os= 覆盖：整段参数必须严格命中白名单（?os=win<script> 之类一律拒绝）
+  function parseOsOverride(search) {
+    var m = OS_OVERRIDE_RE.exec(String(search || ''));
+    if (!m) return null;
+    var v = String(m[1]).toLowerCase();
+    return OS_WHITELIST.indexOf(v) !== -1 ? v : null;
+  }
+
   /**
    * 同步识别。入参全部可注入，便于测试：
    *   { search, userAgent, platform, maxTouchPoints, webglRenderer }
    */
   function detectOsSync(env) {
     env = env || {};
-    var search = env.search || '';
-    var override = /(?:^|[?&])os=([a-z0-9-]*)/i.exec(search);
-    if (override && OS_WHITELIST.indexOf(override[1]) !== -1) return override[1];
+    var override = parseOsOverride(env.search);
+    if (override) return override;
 
     var ua = String(env.userAgent || '');
     var platform = String(env.platform || '');
     var touch = typeof env.maxTouchPoints === 'number' ? env.maxTouchPoints : 0;
 
     if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return 'mobile';
-    // iPadOS 桌面模式：UA 报 Macintosh，但带多点触控
-    if (platform === 'MacIntel' && touch > 1) return 'mobile';
+    // iPadOS 桌面模式：UA 报 Macintosh（platform 可能被冻结/缺失），带多点触控
+    if (touch > 1 && (platform === 'MacIntel' || /Macintosh/i.test(ua))) return 'mobile';
     if (/Win/i.test(ua)) return 'win';
     if (/Linux|X11/i.test(ua)) return 'linux';
     if (/Mac/i.test(ua) || platform === 'MacIntel') return classifyMacGpu(env.webglRenderer);
@@ -115,81 +127,32 @@
     return shifted.getUTCFullYear() + ' 年 ' + (shifted.getUTCMonth() + 1) + ' 月 ' + shifted.getUTCDate() + ' 日';
   }
 
+  // 下载区版本前缀：许可句在 HTML 静态文本里，这里只拼「 vX.Y.Z，日期更新。」
+  function buildVerCopy(release, updatedAt) {
+    if (!release) return '';
+    var dateStr = updatedAt ? formatShanghaiDate(updatedAt) : '';
+    return 'v' + release.version + (dateStr ? '，' + dateStr + '更新。' : '。');
+  }
+
   /* ---------- §6.2 状态视图 ---------- */
 
   function getOsViewModel(os, release) {
     var dl = release || { win: GITHUB_RELEASES_LATEST, mac: GITHUB_RELEASES_LATEST };
     switch (os) {
       case 'win':
-        return {
-          os: os,
-          primaryLabel: '下载 Windows 版',
-          primaryAction: dl.win,
-          primaryPlatform: 'win',
-          hintPrefix: '已识别你的系统：Windows（64 位）。',
-          topRowKey: 'win',
-          highlightRow: true
-        };
+        return { os: os, primaryLabel: '下载 Windows 版', primaryAction: dl.win, primaryPlatform: 'win', hintPrefix: '已识别你的系统：Windows（64 位）。', topRowKey: 'win', highlightRow: true };
       case 'mac-arm64':
-        return {
-          os: os,
-          primaryLabel: '下载 macOS 版',
-          primaryAction: dl.mac,
-          primaryPlatform: 'mac',
-          hintPrefix: '已识别你的系统：macOS（Apple 芯片）。',
-          topRowKey: 'mac-arm64',
-          highlightRow: true
-        };
+        return { os: os, primaryLabel: '下载 macOS 版', primaryAction: dl.mac, primaryPlatform: 'mac', hintPrefix: '已识别你的系统：macOS（Apple 芯片）。', topRowKey: 'mac-arm64', highlightRow: true };
       case 'mac-unknown':
-        return {
-          os: os,
-          primaryLabel: '下载 macOS 版',
-          primaryAction: dl.mac,
-          primaryPlatform: 'mac',
-          hintPrefix: '已识别你的系统：macOS。桌面安装包支持 Apple 芯片。',
-          topRowKey: 'mac-arm64',
-          highlightRow: true
-        };
+        return { os: os, primaryLabel: '下载 macOS 版', primaryAction: dl.mac, primaryPlatform: 'mac', hintPrefix: '已识别你的系统：macOS。桌面安装包支持 Apple 芯片。', topRowKey: 'mac-arm64', highlightRow: true };
       case 'mac-intel':
-        return {
-          os: os,
-          primaryLabel: '查看安装方式',
-          primaryAction: '#download',
-          primaryPlatform: null,
-          hintPrefix: '你的 Mac 使用 Intel 芯片，桌面安装包暂只支持 Apple 芯片。',
-          topRowKey: 'mac-intel',
-          highlightRow: true
-        };
+        return { os: os, primaryLabel: '查看安装方式', primaryAction: '#download', primaryPlatform: null, hintPrefix: '你的 Mac 使用 Intel 芯片，桌面安装包暂只支持 Apple 芯片。', topRowKey: 'mac-intel', highlightRow: true };
       case 'linux':
-        return {
-          os: os,
-          primaryLabel: '用 Docker 部署',
-          primaryAction: '#download-docker',
-          primaryPlatform: null,
-          hintPrefix: '已识别你的系统：Linux，可以用 Docker 部署。',
-          topRowKey: 'linux',
-          highlightRow: true
-        };
+        return { os: os, primaryLabel: '用 Docker 部署', primaryAction: '#download-docker', primaryPlatform: null, hintPrefix: '已识别你的系统：Linux，可以用 Docker 部署。', topRowKey: 'linux', highlightRow: true };
       case 'mobile':
-        return {
-          os: os,
-          primaryLabel: '在电脑上下载',
-          primaryAction: '#download',
-          primaryPlatform: null,
-          hintPrefix: 'Molio 是桌面应用，请在 Windows 或 Mac 上下载。',
-          topRowKey: 'mobile',
-          highlightRow: false
-        };
+        return { os: os, primaryLabel: '在电脑上下载', primaryAction: '#download', primaryPlatform: null, hintPrefix: 'Molio 是桌面应用，请在 Windows 或 Mac 上下载。', topRowKey: 'mobile', highlightRow: false };
       default:
-        return {
-          os: 'unknown',
-          primaryLabel: '下载 Molio',
-          primaryAction: '#download',
-          primaryPlatform: null,
-          hintPrefix: '支持 Windows、macOS（Apple 芯片）和 Docker 部署。',
-          topRowKey: null,
-          highlightRow: false
-        };
+        return { os: 'unknown', primaryLabel: '下载 Molio', primaryAction: '#download', primaryPlatform: null, hintPrefix: '支持 Windows、macOS（Apple 芯片）和 Docker 部署。', topRowKey: null, highlightRow: false };
     }
   }
 
@@ -218,28 +181,13 @@
     return typeof action === 'string' && action.charAt(0) === '#';
   }
 
-  function applyViewModel(doc, vm, release) {
-    var primary = doc.querySelector('[data-dl-primary]');
-    if (primary) {
-      var labelEl = primary.querySelector('[data-dl-label]') || primary;
-      labelEl.textContent = vm.primaryLabel;
-      if (isFragment(vm.primaryAction)) {
-        primary.removeAttribute('href');
-        primary.setAttribute('data-scroll-target', vm.primaryAction);
-      } else {
-        primary.setAttribute('href', vm.primaryAction);
-        primary.setAttribute('data-platform', vm.primaryPlatform || '');
-        primary.removeAttribute('data-scroll-target');
-      }
+  // 面板默认行序快照（首次调用时采集；之后每次从快照复位）
+  function baseRowsOf(panel) {
+    if (!panelBaseOrder) return Array.prototype.slice.call(panel.children);
+    if (!panelBaseOrder.has(panel)) {
+      panelBaseOrder.set(panel, Array.prototype.slice.call(panel.children));
     }
-
-    var hint = doc.querySelector('[data-dl-hint]');
-    if (hint) {
-      var suffix = release ? 'v' + release.version + '，免费开源。' : '';
-      hint.textContent = vm.hintPrefix + suffix;
-    }
-
-    reorderPanel(doc, vm);
+    return panelBaseOrder.get(panel).slice();
   }
 
   function reorderPanel(doc, vm) {
@@ -252,23 +200,25 @@
     var byKey = {};
     rows.forEach(function (row) { byKey[row.getAttribute('data-dl-row')] = row; });
 
-    // 复位：按 HTML 原始顺序（panel 内先出现的在前）
-    var ordered = rows.slice().sort(function (a, b) {
-      return Array.prototype.indexOf.call(panel.children, a) - Array.prototype.indexOf.call(panel.children, b);
+    // 复位：非活动元素按快照顺序；置顶行随后插到最前
+    var ordered = baseRowsOf(panel).filter(function (n) {
+      return rows.indexOf(n) !== -1 || n === noticeCard;
     });
 
     rows.forEach(function (row) {
       row.classList.remove('is-current', 'is-notice');
-      row.removeAttribute('data-current');
+      var tag = row.querySelector('[data-dl-tag]');
+      if (tag) tag.setAttribute('hidden', '');
     });
     if (noticeCard) noticeCard.hidden = true;
 
     var anchor = vm.topRowKey ? byKey[vm.topRowKey] : null;
     if (anchor) {
-      ordered = [anchor].concat(ordered.filter(function (r) { return r !== anchor; }));
+      ordered = [anchor].concat(ordered.filter(function (n) { return n !== anchor; }));
       if (vm.highlightRow) {
         anchor.classList.add('is-current');
-        anchor.setAttribute('data-current', '');
+        var tag = anchor.querySelector('[data-dl-tag]');
+        if (tag) tag.removeAttribute('hidden');
       }
     }
 
@@ -277,7 +227,7 @@
     }
     if (vm.os === 'mobile' && noticeCard) {
       noticeCard.hidden = false;
-      ordered = [noticeCard].concat(ordered);
+      ordered = [noticeCard].concat(ordered.filter(function (n) { return n !== noticeCard; }));
     }
 
     ordered.forEach(function (node) {
@@ -285,22 +235,47 @@
     });
   }
 
+  // 导航 + 首屏两个主按钮同步更新；fragment 动作保留原生锚点 href（键盘可达）
+  function applyViewModel(doc, vm, release) {
+    Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary]'), function (primary) {
+      var labelEl = primary.querySelector('[data-dl-label]') || primary;
+      labelEl.textContent = vm.primaryLabel;
+      primary.setAttribute('href', vm.primaryAction);
+      if (vm.primaryPlatform) primary.setAttribute('data-platform', vm.primaryPlatform);
+      else primary.removeAttribute('data-platform');
+    });
+
+    var hint = doc.querySelector('[data-dl-hint]');
+    if (hint) {
+      var suffix = release ? 'v' + release.version + '，免费开源。' : '';
+      hint.textContent = vm.hintPrefix + suffix;
+    }
+
+    reorderPanel(doc, vm);
+  }
+
   function fetchLatestRelease(win, cb) {
-    var controller = null;
+    var timer = null;
     var options = {};
     if (typeof win.AbortController === 'function') {
-      controller = new win.AbortController();
+      var controller = new win.AbortController();
       options.signal = controller.signal;
-      setTimeout(function () { controller.abort(); }, 6000);
+      timer = win.setTimeout(function () { controller.abort(); }, 6000);
     }
+    var done = false;
+    var finish = function (release, updatedAt) {
+      if (done) return;
+      done = true;
+      if (timer !== null && typeof win.clearTimeout === 'function') win.clearTimeout(timer);
+      cb(release, updatedAt);
+    };
     win.fetch(OSS_BASE + '/latest.json', options).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (data) {
-      var release = data && data.version ? buildReleaseUrls(data.version) : null;
-      cb(release, data && data.updatedAt ? String(data.updatedAt) : '');
+      finish(data && data.version ? buildReleaseUrls(data.version) : null, data && data.updatedAt ? String(data.updatedAt) : '');
     }).catch(function () {
-      cb(null, '');
+      finish(null, '');
     });
   }
 
@@ -382,29 +357,22 @@
 
   function trackDownload(win, platform, position) {
     try {
-      if (typeof win.gtag === 'function') {
-        win.gtag('event', 'download_click', { platform: platform || 'unknown', position: position || 'unknown' });
+      if (platform && typeof win.gtag === 'function') {
+        win.gtag('event', 'download_click', { platform: platform, position: position || 'unknown' });
       }
     } catch (e) { /* 埋点失败静默 */ }
   }
 
+  // 埋点在点击时读当前属性（UA-CH 细化后状态变化也能取到正确值）
   function wireDownloadTracking(doc, win) {
     Array.prototype.forEach.call(doc.querySelectorAll('[data-dl]'), function (a) {
       a.addEventListener('click', function () {
         trackDownload(win, a.getAttribute('data-dl'), 'panel');
       });
     });
-    Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary][data-platform]'), function (a) {
+    Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary]'), function (a) {
       a.addEventListener('click', function () {
         trackDownload(win, a.getAttribute('data-platform'), 'hero');
-      });
-    });
-    // mac-intel / linux / mobile / unknown 状态：主按钮变页内滚动
-    Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary][data-scroll-target]'), function (a) {
-      a.addEventListener('click', function (e) {
-        e.preventDefault();
-        var target = doc.querySelector(a.getAttribute('data-scroll-target'));
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }
@@ -412,7 +380,8 @@
   function initHomeDownload(doc, win) {
     if (!doc || !doc.documentElement) return;
 
-    var hasOverride = OS_WHITELIST.indexOf((/(?:^|[?&])os=([a-z0-9-]*)/i.exec(win.location.search || '') || [])[1] || '') !== -1;
+    var override = parseOsOverride(win.location.search);
+    var hasOverride = !!override;
 
     var webgl = hasOverride ? null : probeWebglRenderer(doc);
     var os = detectOsSync({
@@ -423,6 +392,7 @@
       webglRenderer: webgl
     });
 
+    var currentRelease = null; // 全局只拉一次 latest.json，细化/重渲染共用
     applyViewModel(doc, getOsViewModel(os, null), null);
     wireSplitMenus(doc);
     wireCopyButtons(doc, win);
@@ -433,7 +403,10 @@
     var copySite = doc.querySelector('[data-copy-site-url]');
     if (copySite) {
       copySite.addEventListener('click', function () {
-        copyTextSafe(win.location.origin + '/', win.navigator).then(function (ok) {
+        var origin = win.location && win.location.origin && win.location.origin !== 'null'
+          ? win.location.origin
+          : 'https://molio.cn';
+        copyTextSafe(origin + '/', win.navigator).then(function (ok) {
           if (ok) {
             copySite.textContent = '已复制';
             setTimeout(function () { copySite.textContent = '复制官网链接'; }, 2000);
@@ -442,26 +415,26 @@
       });
     }
 
+    // UA-CH 异步细化：用缓存的 release 立即重渲染，不重复请求
     if (!hasOverride && win.navigator.userAgentData && typeof win.navigator.userAgentData.getHighEntropyValues === 'function') {
       win.navigator.userAgentData.getHighEntropyValues(['platform', 'architecture', 'mobile']).then(function (uach) {
         var refined = refineOsFromUach(os, uach);
         if (refined !== os) {
           os = refined;
-          fetchLatestRelease(win, function (release) {
-            applyViewModel(doc, getOsViewModel(os, release), release);
-          });
+          applyViewModel(doc, getOsViewModel(os, currentRelease), currentRelease);
         }
       }).catch(function () { /* UA-CH 不可用时保持同步结果 */ });
     }
 
     fetchLatestRelease(win, function (release, updatedAt) {
       if (!release) return; // 保持 GitHub 兜底与静态文案
+      currentRelease = release;
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="win"]'), function (a) { a.setAttribute('href', release.win); });
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="mac"]'), function (a) { a.setAttribute('href', release.mac); });
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-meta="ver"]'), function (el) { el.textContent = 'v' + release.version; });
-      var dateStr = updatedAt ? formatShanghaiDate(updatedAt) : '';
+      var verCopy = buildVerCopy(release, updatedAt);
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-ver-copy]'), function (el) {
-        el.textContent = 'v' + release.version + (dateStr ? '，' + dateStr + '更新。' : '。');
+        el.textContent = verCopy;
       });
       applyViewModel(doc, getOsViewModel(os, release), release);
     });
@@ -474,11 +447,14 @@
     OSS_BASE: OSS_BASE,
     probeWebglRenderer: probeWebglRenderer,
     detectOsSync: detectOsSync,
+    parseOsOverride: parseOsOverride,
     refineOsFromUach: refineOsFromUach,
     buildReleaseUrls: buildReleaseUrls,
     formatShanghaiDate: formatShanghaiDate,
+    buildVerCopy: buildVerCopy,
     getOsViewModel: getOsViewModel,
     copyTextSafe: copyTextSafe,
+    applyViewModel: applyViewModel,
     initHomeDownload: initHomeDownload
   };
 

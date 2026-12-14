@@ -307,10 +307,16 @@ body.home .home-hero-hint {
   line-height: 1.5;
 }
 
-body.home .home-hero-window {
-  display: block;
+/* 窗口 + 保存提示卡：同一个定位容器，提示卡压在窗口右下角（首屏折叠线以内可见） */
+body.home .home-hero-stage {
+  position: relative;
   width: min(1100px, calc(100% - 48px));
   margin: clamp(28px, 5vh, 56px) auto 0;
+}
+
+body.home .home-hero-window {
+  display: block;
+  width: 100%;
   border-radius: var(--home-radius-lg);
   box-shadow: 0 0 0 1px rgba(20, 20, 19, 0.07), 0 2px 4px rgba(var(--home-shadow-warm), 0.05), 0 30px 56px -22px rgba(var(--home-shadow-warm), 0.3), 0 80px 130px -48px rgba(var(--home-shadow-warm), 0.32);
 }
@@ -330,8 +336,9 @@ body.home .home-save-toast {
 }
 
 body.home .home-hero .home-save-toast {
-  right: calc(50% - 624px);
-  bottom: clamp(12px, 4vh, 40px);
+  right: 26px;
+  top: clamp(200px, 18vw, 258px);
+  bottom: auto;
 }
 
 body.home .home-save-toast-ic {
@@ -740,7 +747,7 @@ body.home .home-dl-panel {
 
 body.home .home-dl-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 16px;
   padding: 15px 18px 15px 20px;
@@ -770,25 +777,54 @@ body.home .home-dl-row small {
   font-size: 13.5px;
 }
 
-body.home .home-dl-row .home-dl-tag { font-size: 13px; font-weight: 500; color: var(--home-link); }
+/* 「你的系统」标签：仅高亮行显示（JS 控制显隐，CSS 管样式） */
+body.home .home-dl-row .home-dl-tag {
+  justify-self: end;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--home-link);
+  white-space: nowrap;
+}
+
+body.home .home-dl-row .home-dl-tag[hidden] { display: none; }
 body.home .home-dl-row .home-dl-na { font-size: 14px; color: var(--home-ink-3); }
 
 body.home .home-dl-row.is-current { background: var(--home-current-bg); }
 body.home .home-dl-row.is-current .home-dl-ic { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 19, 0.08); }
 
-body.home .home-dl-row.is-notice {
-  grid-template-columns: auto minmax(0, 1fr);
-  row-gap: 10px;
-}
-
+/* Intel 行：默认灰显 na；激活（mac-intel 访客）时显示替代入口、隐藏 na */
 body.home .home-dl-notice-links {
-  grid-column: 2;
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   gap: 8px 18px;
+  margin-top: 8px;
 }
 
 body.home .home-dl-notice-links a { color: var(--home-link); font-size: 13.5px; font-weight: 500; }
+
+body.home .home-dl-row.is-notice .home-dl-notice-links { display: flex; }
+body.home .home-dl-row.is-notice .home-dl-na { display: none; }
+
+/* Linux/NAS 块状行：标题行 + 命令行同容器，整体随状态置顶/高亮 */
+body.home .home-dl-row-block { display: block; padding: 0; }
+
+body.home .home-dl-row-block.is-current { background: var(--home-current-bg); }
+
+body.home .home-dl-linux-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 15px 18px 0 20px;
+}
+
+body.home .home-dl-row-block .home-dl-docker-cmd {
+  padding: 10px 18px 16px 74px;
+  background: none;
+}
+
+body.home .home-dl-row-block + .home-dl-row,
+body.home .home-dl-row + .home-dl-row-block { border-top: 1px solid var(--home-hair); }
 
 /* 手机说明卡（仅 mobile 状态展开） */
 body.home .home-dl-mobile-card {
@@ -838,7 +874,6 @@ body.home .home-dl-docker-cmd {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 18px 16px 74px;
 }
 
 body.home .home-dl-docker-cmd code {
@@ -1019,7 +1054,6 @@ body.home .float-qr-popover-caption {
   body.home .home-dl-grid { grid-template-columns: 1fr; gap: 36px; }
   body.home .home-res-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body.home .footer-inner { grid-template-columns: 1fr 1fr; }
-  body.home .home-hero .home-save-toast { right: 24px; }
 }
 
 @media (max-width: 720px) {
@@ -1040,13 +1074,23 @@ body.home .float-qr-popover-caption {
 
   body.home .home-hero-actions .home-split,
   body.home .home-hero-actions { width: 100%; }
-  body.home .home-hero-actions .home-split-btn,
+  /* 首屏分体胶囊拉满：锚点半段与下拉半段各占一半（.home-split 保持 relative，
+     下拉菜单锚定在它下方，不能让祖先的 overflow: clip 把菜单裁掉） */
+  body.home .home-hero-actions .home-split-action { flex: 1; justify-content: center; min-height: 54px; }
+  body.home .home-hero-actions .home-split-caret { min-height: 54px; }
   body.home .home-ghost-btn { width: 100%; justify-content: center; }
-  body.home .home-hero-actions .home-split { position: static; }
   body.home .home-hero-actions .home-split-menu {
-    left: 12px;
-    right: 12px;
+    left: 0;
+    right: 0;
     min-width: 0;
+  }
+
+  /* 保存提示卡：窄屏改为常规流，避免压到二维码胶囊 */
+  body.home .home-hero .home-save-toast {
+    position: static;
+    margin: 14px auto 0;
+    width: max-content;
+    max-width: 100%;
   }
 
   body.home .home-dl-row { grid-template-columns: auto minmax(0, 1fr); }
@@ -1054,12 +1098,24 @@ body.home .float-qr-popover-caption {
   body.home .home-dl-row .home-dl-tag,
   body.home .home-dl-row .home-dl-na { grid-column: 2; justify-self: start; }
   body.home .home-dl-row .home-dl-btn { min-height: 44px; }
+  body.home .home-dl-linux-head { grid-template-columns: auto minmax(0, 1fr); }
+  body.home .home-dl-linux-head .home-dl-tag { grid-column: 2; justify-self: start; }
   body.home .home-dl-docker-cmd { flex-direction: column; align-items: stretch; padding-left: 20px; }
   body.home .home-dl-docker-cmd button { min-height: 44px; }
   body.home .home-res-grid { grid-template-columns: 1fr; }
   body.home .footer-inner { grid-template-columns: 1fr; gap: 28px; }
   body.home .footer-bottom { flex-direction: column; gap: 8px; }
   body.home .home-dl-more a { padding: 8px 14px 8px 0; border-left: none; }
+
+  /* 触控目标 ≥44px（验收标准 #7） */
+  body.home .home-dl-mobile-card button { min-height: 44px; }
+  body.home .home-term-copy { min-height: 44px; }
+  body.home .home-graph-link { min-height: 44px; }
+  body.home .home-gatekeeper summary { min-height: 44px; display: flex; align-items: center; }
+  body.home .float-qr-trigger { min-height: 44px; }
+  body.home .nav-toggle { min-height: 44px; min-width: 44px; }
+  body.home .nav-links .home-split-action,
+  body.home .nav-links .home-split-caret { min-height: 44px; }
 }
 
 /* ---------- 减弱动态效果 ---------- */

@@ -8,7 +8,7 @@
 <!-- SEO -->
 <title>Molio 墨流 — 让 AI 读你的笔记，把答案存回本地</title>
 <meta name="description" content="直接打开 Obsidian 库或 Markdown 文件夹，让 Codex、Claude Code 对照你的笔记回答问题、标出出处，再把答案存回本地。支持 Windows、macOS（Apple 芯片）与 Docker 部署，个人使用免费。">
-<meta name="keywords" content="个人知识库,AI知识库,本地知识库,Obsidian,Claude Code,Codex,MCP,知识管理,微信读书群">
+<meta name="keywords" content="个人知识库,AI知识库,本地知识库,Obsidian,Claude Code,Codex,MCP,知识管理,读书笔记">
 <meta name="author" content="Molio">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://molio.cn/">
@@ -131,20 +131,22 @@
     <p class="home-hero-hint" data-dl-hint>支持 Windows、macOS（Apple 芯片）和 Docker 部署。</p>
   </div>
 
-  <img class="home-hero-window"
-       src="images/home/hero-app-944.webp"
-       srcset="images/home/hero-app-944.webp 944w, images/home/hero-app-1887.webp 1887w"
-       sizes="(min-width: 1200px) 1100px, calc(100vw - 48px)"
-       width="1887" height="1013"
-       fetchpriority="high" decoding="async"
-       alt="Molio 桌面端：左侧是读书笔记目录，中间打开《如何阅读一本书》，右侧 AI 生成了带原文链接的读书会议程">
+  <div class="home-hero-stage">
+    <img class="home-hero-window"
+         src="images/home/hero-app-944.webp"
+         srcset="images/home/hero-app-944.webp 944w, images/home/hero-app-1887.webp 1887w"
+         sizes="(min-width: 1200px) 1100px, calc(100vw - 48px)"
+         width="1887" height="1013"
+         fetchpriority="high" decoding="async"
+         alt="Molio 桌面端：左侧是读书笔记目录，中间打开《如何阅读一本书》，右侧 AI 生成了带原文链接的读书会议程">
 
-  <div class="home-save-toast">
-    <span class="home-save-toast-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
-    <span>
-      <b>已保存到知识库</b>
-      <small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg>读书会/15分钟读书会议程.md</small>
-    </span>
+    <div class="home-save-toast">
+      <span class="home-save-toast-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg></span>
+      <span>
+        <b>已保存到知识库</b>
+        <small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg>读书会/15分钟读书会议程.md</small>
+      </span>
+    </div>
   </div>
 </section>
 
@@ -282,7 +284,7 @@
         <h2>下载 Molio</h2>
         <p class="lead">Windows 和搭载 Apple 芯片的 Mac 都有安装包，NAS 或服务器上可以用 Docker 部署。</p>
       </header>
-      <p class="home-dl-ver"><span data-dl-ver-copy>个人与企业内部使用免费。</span>采用 Modified Apache 2.0 许可，商业托管或嵌入需另行授权。文件保存在你自己的目录里；使用云端模型时，AI 助手会把问题和相关原文片段发送给模型提供方。</p>
+      <p class="home-dl-ver"><span data-dl-ver-copy></span>个人与企业内部使用免费，采用 Modified Apache 2.0 许可，商业托管或嵌入需另行授权。文件保存在你自己的目录里；使用云端模型时，AI 助手会把问题和相关原文片段发送给模型提供方。</p>
       <details class="home-gatekeeper">
         <summary>macOS 提示无法打开？</summary>
         <p>这是 macOS Gatekeeper 对未公证应用的正常拦截，应用本身没有安全问题。</p>
@@ -303,26 +305,33 @@
         <div class="home-dl-row" data-dl-row="win">
           <span class="home-dl-ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="0.8"/><rect x="13" y="4" width="7" height="7" rx="0.8"/><rect x="4" y="13" width="7" height="7" rx="0.8"/><rect x="13" y="13" width="7" height="7" rx="0.8"/></svg></span>
           <span><b>Windows 10 / 11</b><small>64 位安装包</small></span>
+          <span class="home-dl-tag" data-dl-tag hidden>你的系统</span>
           <a class="home-dl-btn" data-dl="win" href="https://github.com/zhuzhaoyun/Molio/releases/latest">下载</a>
         </div>
         <div class="home-dl-row" data-dl-row="mac-arm64">
           <span class="home-dl-ic">⌘</span>
           <span><b>macOS</b><small>Apple 芯片</small></span>
+          <span class="home-dl-tag" data-dl-tag hidden>你的系统</span>
           <a class="home-dl-btn" data-dl="mac" href="https://github.com/zhuzhaoyun/Molio/releases/latest">下载</a>
         </div>
         <div class="home-dl-row" data-dl-row="mac-intel">
           <span class="home-dl-ic">⌘</span>
-          <span><b>macOS</b><small>Intel 芯片，暂未提供桌面安装包，可用 Docker 部署或 DeepSeek Harness 插件</small></span>
+          <span><b>macOS</b><small>Intel 芯片，暂未提供桌面安装包，可用 Docker 部署或 DeepSeek Harness 插件</small>
+            <span class="home-dl-notice-links"><a href="#download-docker">用 Docker 部署</a><a href="#assistants">用 DSH 插件</a></span>
+          </span>
           <span class="home-dl-na">暂未提供安装包</span>
-          <span class="home-dl-notice-links"><a href="#download-docker">用 Docker 部署</a><a href="#assistants">用 DSH 插件</a></span>
+          <span class="home-dl-tag" data-dl-tag hidden>你的系统</span>
         </div>
-        <div class="home-dl-row" data-dl-row="linux" id="download-docker">
-          <span class="home-dl-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg></span>
-          <span><b>Linux 或 NAS</b><small>Docker 一键部署</small></span>
-        </div>
-        <div class="home-dl-docker-cmd">
-          <code>curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash</code>
-          <button type="button" data-copy-cmd>复制</button>
+        <div class="home-dl-row home-dl-row-block" data-dl-row="linux" id="download-docker">
+          <div class="home-dl-linux-head">
+            <span class="home-dl-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg></span>
+            <span><b>Linux 或 NAS</b><small>Docker 一键部署</small></span>
+            <span class="home-dl-tag" data-dl-tag hidden>你的系统</span>
+          </div>
+          <div class="home-dl-docker-cmd">
+            <code>curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash</code>
+            <button type="button" data-copy-cmd>复制</button>
+          </div>
         </div>
         <div class="home-dl-row" data-dl-row="mobile">
           <span class="home-dl-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 17.5h2"/></svg></span>
