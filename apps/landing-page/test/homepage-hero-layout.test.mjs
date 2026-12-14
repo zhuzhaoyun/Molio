@@ -13,9 +13,9 @@ const html = readFileSync(path.join(root, 'index.html'), 'utf8');
 const homeCssPath = path.join(root, 'home.css');
 
 test('装载顺序：home.css 在 styles.css 之后（同版本查询串）', () => {
-  const stylesAt = html.indexOf('styles.css?v=20261214c');
-  const homeAt = html.indexOf('home.css?v=20261214c');
-  assert.ok(stylesAt > -1, 'styles.css 必须带 20261214c 查询串');
+  const stylesAt = html.indexOf('styles.css?v=20261214d');
+  const homeAt = html.indexOf('home.css?v=20261214d');
+  assert.ok(stylesAt > -1, 'styles.css 必须带 20261214d 查询串');
   assert.ok(homeAt > stylesAt, 'home.css 必须后于 styles.css 加载');
 });
 

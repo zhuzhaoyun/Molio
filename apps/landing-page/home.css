@@ -3,13 +3,13 @@
    作用域：全部规则限定 body.home，不影响共用 styles.css 的其余页面。
    色板：暖纸 + 深墨 + 陶土橘（与客户端 tokens.css 同源；
    主按钮 #AC5737 为客户端 #C96442 的加深档，白字对比度 ≥ 4.5:1）。
-   字体：系统中文字体栈，不依赖 Google Fonts；Georgia 仅用于 Molio 字标。
+   字体：系统中文字体栈，不依赖 Google Fonts；宋体与 Georgia 用于大标题和字标。
    ============================================================ */
 
 /* ---------- 基底 ---------- */
 
 body.home {
-  background: var(--home-paper);
+  background-color: var(--home-paper);
   color: var(--home-ink);
   font-family: var(--home-sans);
 }
@@ -123,13 +123,33 @@ body.home .home-hero-copy {
 body.home .home-hero h1 {
   margin: 0;
   color: var(--home-ink);
-  font-size: clamp(34px, 4.2vw, 60px);
-  font-weight: 600;
-  line-height: 1.14;
-  letter-spacing: -0.022em;
+  font-family: var(--font-title);
+  font-size: clamp(min(9vw, 36px), 4.4vw, 62px);
+  font-weight: 700;
+  line-height: 1.23;
+  letter-spacing: .015em;
 }
 
 body.home .home-hero-hang { margin-right: -0.5em; }
+body.home .home-hero-line { position: relative; }
+
+/* 落款悬在末字外侧，主标题两行仍共享一条中轴。 */
+body.home .home-imprint {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + .64em);
+  transform: translateY(-50%) rotate(4deg);
+  writing-mode: vertical-rl;
+  padding: .2em .14em;
+  border-radius: .18em;
+  color: var(--home-paper);
+  background: #A43D26;
+  box-shadow: 0 0 0 1px var(--home-paper), 0 0 0 2px #A43D26;
+  font-size: max(11px, .34em);
+  line-height: 1;
+  letter-spacing: .045em;
+  white-space: nowrap;
+}
 
 body.home .home-hero-sub {
   max-width: 36em;
@@ -276,10 +296,12 @@ body.home .home-container {
 
 body.home .home-section-head h2 {
   margin: 0;
+  font-family: var(--font-title);
   font-size: clamp(26px, 2.6vw, 36px);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  line-height: 1.35;
+  text-wrap: balance;
+  letter-spacing: .01em;
 }
 
 body.home .home-section-head .lead {
@@ -362,7 +384,7 @@ body.home .home-steps p {
 
 /* ---------- 图谱屏 ---------- */
 
-body.home #graph { background: var(--home-paper-2); }
+body.home #graph { background: var(--home-paper-2) var(--paper-grain); }
 
 body.home .home-graph-grid {
   display: grid;
@@ -516,7 +538,7 @@ body.home .home-term-copy.is-copied { background: rgba(82, 196, 122, 0.28); }
 
 /* ---------- 现成知识库 ---------- */
 
-body.home #resources { background: var(--home-paper-2); }
+body.home #resources { background: var(--home-paper-2) var(--paper-grain); }
 
 body.home .home-res-grid {
   display: grid;
@@ -528,8 +550,8 @@ body.home .home-res-grid {
 body.home .home-res-card {
   display: block;
   padding: 12px;
-  border-radius: var(--home-radius-md);
-  background: #fff;
+  border-radius: var(--page-radius);
+  background: var(--page-card);
   box-shadow: 0 0 0 1px rgba(20, 20, 19, 0.06), 0 1px 2px rgba(20, 20, 19, 0.04);
   text-decoration: none;
   transition: transform 0.25s ease, box-shadow 0.25s ease;
@@ -547,7 +569,7 @@ body.home .home-res-card img {
   aspect-ratio: 16 / 10;
   object-fit: cover;
   object-position: top center;
-  border-radius: 9px;
+  border-radius: 3px;
   background: var(--home-paper-2);
 }
 
@@ -555,8 +577,9 @@ body.home .home-res-card b {
   display: block;
   margin: 12px 4px 0;
   color: var(--home-ink);
-  font-size: 16.5px;
-  font-weight: 600;
+  font-family: var(--font-title);
+  font-size: 18px;
+  font-weight: 700;
 }
 
 body.home .home-res-card small {

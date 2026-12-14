@@ -425,7 +425,7 @@ test('资源列表、详情和缺失页共用官网商标、下载入口和许�
     for (const part of ['rel="icon" type="image/png" href="/images/home/logo-mark.png"',
       'rel="apple-touch-icon" href="/images/home/logo-mark.png"', 'src="/images/home/logo-mark.png"',
       'href="/index.html#download"', 'href="/terms.html"', '/blob/main/LICENSE', 'Modified Apache 2.0',
-      'src="/shared.js?v=20261214c"', 'href="/styles.css?v=20261214c"']) {
+      'src="/shared.js?v=20261214c"', 'href="/styles.css?v=20261214d"']) {
       assert.ok(html.includes(part), url + ' ' + part);
     }
     assert.doesNotMatch(html, /基于 MIT|数据全在你自己电脑上|数据全程在/);

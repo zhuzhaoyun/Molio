@@ -50,6 +50,16 @@ async function open(t, { width = 1440, search = '', ua = 'Macintosh', hints, fai
   return page;
 }
 
+async function lineCount(locator) {
+  return locator.evaluate(el => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
+}
+
+async function checkTypography(page, title, control) {
+  const family = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).fontFamily);
+  assert.match(await family(title), /Songti SC/);
+  assert.doesNotMatch(await family(control), /Songti SC/);
+}
+
 async function screenshot(page, name) {
   if (process.env.SITE_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.SITE_SCREENSHOTS, name + '.png') });
 }
@@ -66,6 +76,11 @@ for (const [device, options, target, active] of [
 ]) {
   test('download on ' + device, async t => {
     const page = await open(t, options);
+    await checkTypography(page, '#hero h1', '#hero [data-dl-primary]');
+    const title = page.locator('#hero h1');
+    assert.equal(await lineCount(title), 2);
+    const seal = await title.locator('[aria-hidden="true"]').boundingBox();
+    assert.ok(seal && seal.x + seal.width <= page.viewportSize().width);
     const buttons = await page.locator('[data-dl-primary]').evaluateAll(links => links.map(a => a.getAttribute('href')));
     assert.equal(buttons.length, 2);
     assert.ok(buttons.every(href => href.endsWith(target)), buttons.join(', '));
@@ -142,6 +157,16 @@ for (const width of [375, 768, 1280]) {
       ['resource/sample0.html', renderProductPage(listings[0], listings.slice(1))],
     ]) {
       const page = await open(t, { width, file, html });
+      await checkTypography(page, 'main h1, .hero h1', '.nav-download');
+      if (file === 'blog/index.html' || file === 'resources.html') {
+        const card = file === 'blog/index.html' ? '.series-item' : '.rl-card';
+        await checkTypography(page, card + ' h3', '.nav-link');
+        assert.ok(await page.locator(card).first().evaluate(el => parseFloat(getComputedStyle(el).borderRadius) <= 8));
+      }
+      if (file === 'blog/local-knowledge-base.html' && width === 375) {
+        const crumb = page.locator('.breadcrumb');
+        assert.equal(await crumb.evaluate(el => getComputedStyle(el).textOverflow), 'ellipsis');
+      }
       const name = file.replace('/', '-') + '-' + width;
       await screenshot(page, name);
       const nav = page.locator('.nav-inner');
@@ -152,6 +177,11 @@ for (const width of [375, 768, 1280]) {
       assert.equal(await link.evaluate(a => a.pathname + a.hash), '/index.html#download');
       if (width < 720) await page.keyboard.press('Escape');
       if (file === 'resources.html') {
+        const widths = width === 768 ? [320, 620, 621, 768] : [width];
+        for (const w of widths) {
+          await page.setViewportSize({ width: w, height: 900 });
+          assert.equal(await lineCount(page.locator('.rl-hero h1')), 1, 'resource title at ' + w);
+        }
         await page.locator('#rl-search').fill('红楼梦');
         await page.locator('.rl-card:visible').nth(1).waitFor({ state: 'hidden' });
         assert.equal(await page.locator('.rl-card:visible').count(), 1);

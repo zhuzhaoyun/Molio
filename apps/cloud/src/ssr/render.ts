@@ -460,7 +460,6 @@ const RESOURCE_LINK_STYLES = `<style>
     .float-qr-wrap, .float-qr-pill-wrap { display: none; }
   }
   @media (max-width: 900px) {
-    .rl-hero h1 { font-size: clamp(24px, 8vw, 34px); }
     .res-detail-head .res-icon { display: none; }
     .res-detail-title h1 { font-size: 25px; }
     .res-read a { display: block; padding-block: 4px; }
@@ -514,7 +513,7 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
 
 <link rel="icon" type="image/png" href="/images/home/logo-mark.png">
 <link rel="apple-touch-icon" href="/images/home/logo-mark.png">
-<link rel="stylesheet" href="/styles.css?v=20261214c">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 
 <!-- Open Graph -->
 <meta property="og:title" content="${escapeHtml(title)}">
@@ -618,7 +617,7 @@ export function renderNotFoundPage(): string {
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/png" href="/images/home/logo-mark.png">
 <link rel="apple-touch-icon" href="/images/home/logo-mark.png">
-<link rel="stylesheet" href="/styles.css?v=20261214c">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 </head>
 <body data-float-qr-mode="pill">
 ${NAV}
@@ -780,7 +779,7 @@ export function renderListingPage(listings: MarketListing[]): string {
 
 <link rel="icon" type="image/png" href="/images/home/logo-mark.png">
 <link rel="apple-touch-icon" href="/images/home/logo-mark.png">
-<link rel="stylesheet" href="/styles.css?v=20261214c">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 
 <!-- Open Graph -->
 <meta property="og:title" content="${escapeHtml(title)}">

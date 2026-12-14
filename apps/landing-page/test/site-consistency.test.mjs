@@ -80,7 +80,17 @@ test('品牌图标使用正方形商标，所有静态分页保留统一页脚�
       assert.ok(footer.includes(link), file + ' ' + link);
     }
     assert.doesNotMatch(footer, /help\.html#step-|<br>/, file);
+    assert.ok(html.includes('styles.css?v=20261214d'), file);
     assert.ok(html.includes('shared.js?v=20261214c'), file);
+  }
+});
+
+test('长标题的面包屑保留原文，由浏览器按宽度截断', () => {
+  for (const file of ['blog/local-knowledge-base.html', 'blog/workbuddy-obsidian-knowledge-base.html']) {
+    const html = read(file);
+    const title = html.match(/<h1 class="page-title">([^<]+)<\/h1>/)[1];
+    const breadcrumb = html.match(/<div class="breadcrumb">([\s\S]+?)<\/div>/)[1];
+    assert.ok(breadcrumb.trim().endsWith(title), file);
   }
 });
 
