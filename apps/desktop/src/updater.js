@@ -103,9 +103,19 @@ function notifyError(message) {
   send('updater:error', { message });
 }
 
+function hasInstaller() {
+  return updaterState.status === 'downloaded' || updaterState.status === 'installing';
+}
+
+function resetRetry() {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  retry.reset();
+}
+
 function scheduleRetry() {
   if (retryTimer) return; // already scheduled
-  if (updaterState.status === 'downloaded' || updaterState.status === 'installing') return;
+  if (hasInstaller()) return;
 
   const delay = retry.next();
   const attempt = retry.attempt;
@@ -123,7 +133,7 @@ function scheduleRetry() {
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
-    if (updaterState.status === 'downloaded' || updaterState.status === 'installing') return;
+    if (hasInstaller()) return;
     checkForUpdatesOnce({ background: true }).catch((err) => {
       log('error', 'updater', `poll failed: ${errMsg(err)}`);
     });
@@ -132,7 +142,7 @@ function startPolling() {
 
 function startDownload(cancellationToken) {
   if (inFlightDownload) return inFlightDownload;
-  if (updaterState.status === 'downloaded' || updaterState.status === 'installing') {
+  if (hasInstaller()) {
     return Promise.resolve([]);
   }
 
@@ -148,6 +158,7 @@ function startDownload(cancellationToken) {
     inFlightDownload = autoUpdater
       .downloadUpdate(cancellationToken)
       .catch((err) => {
+        if (hasInstaller()) return [];
         const msg = errMsg(err);
         log('error', 'updater', `download failed: ${msg}`);
         notifyError(msg);
@@ -170,10 +181,11 @@ function startDownload(cancellationToken) {
 }
 
 async function checkForUpdatesOnce({ background = false } = {}) {
-  if (updaterState.status === 'downloaded' || updaterState.status === 'installing') {
+  if (hasInstaller()) {
     return publicState();
   }
   if (inFlightCheck) return inFlightCheck;
+  if (inFlightDownload) return publicState();
 
   log('info', 'updater', 'checking for updates...');
   setState({ status: 'checking', message: null });
@@ -181,9 +193,10 @@ async function checkForUpdatesOnce({ background = false } = {}) {
   inFlightCheck = autoUpdater
     .checkForUpdates()
     .then((result) => {
-      retry.reset();
-
+      if (hasInstaller()) return publicState();
+      // A successful check does not recover a failing download.
       if (!result?.isUpdateAvailable) {
+        resetRetry();
         log('info', 'updater', 'no update available');
         setState({
           status: 'up-to-date',
@@ -209,6 +222,7 @@ async function checkForUpdatesOnce({ background = false } = {}) {
       return publicState();
     })
     .catch((err) => {
+      if (hasInstaller()) return publicState();
       const msg = errMsg(err);
       log('error', 'updater', `check failed: ${msg}`);
       notifyError(msg);
@@ -238,7 +252,13 @@ async function installDownloadedUpdate(killDaemon) {
   // Always kill daemon first — releases file handles on all platforms
   if (killDaemon) {
     log('info', 'updater', 'killing daemon before install...');
-    await killDaemon();
+    try {
+      await killDaemon();
+    } catch (err) {
+      installing = false;
+      notifyError(errMsg(err));
+      return publicState();
+    }
   }
 
   if (process.platform === 'win32') {
@@ -350,7 +370,7 @@ function spawnInstaller(installerPath) {
  *
  * @param {string} zipPath — path to the downloaded update ZIP
  * @param {string} appBundlePath — path to the installed .app bundle
- * @returns {object} publicState
+ * @returns {Promise<object>} publicState
  */
 function spawnMacOSUpdater(zipPath, appBundlePath) {
   log('info', 'updater', `macOS manual install: zip=${zipPath} app=${appBundlePath}`);
@@ -378,42 +398,42 @@ if kill -0 "$3" 2>/dev/null; then
   sleep 1
 fi
 
+# Stage alongside the installed bundle so both moves stay on the same filesystem.
+STAGE=$(mktemp -d "$(dirname "$2")/.molio-update-XXXXXX" 2>> "$LOG") || exit 1
+BACKUP="$STAGE/previous.app"
+cleanup() {
+  if [ -d "$BACKUP" ] && [ "$COMMITTED" != yes ]; then
+    echo "$(date): [update] Restoring previous app from $BACKUP" >> "$LOG"
+    if [ -e "$1" ]; then
+      mv "$1" "$STAGE/failed.app" 2>> "$LOG" || return 1
+    fi
+    mv "$BACKUP" "$1" 2>> "$LOG" || return 1
+  fi
+  rm -rf "$STAGE" 2>> "$LOG"
+}
+COMMITTED=no
+trap 'cleanup "$2"' EXIT
+trap 'exit 1' INT TERM HUP
+
 echo "$(date): [update] Extracting update..." >> "$LOG"
-TMPDIR=$(mktemp -d)
-if ! unzip -qo "$1" -d "$TMPDIR" 2>> "$LOG"; then
+if ! unzip -qo "$1" -d "$STAGE/unpacked" 2>> "$LOG"; then
   echo "$(date): [update] ERROR: unzip failed" >> "$LOG"
   exit 1
 fi
-
-NEW_APP=$(find "$TMPDIR" -name "*.app" -maxdepth 1 | head -1)
-if [ -z "$NEW_APP" ]; then
-  echo "$(date): [update] ERROR: No .app found in update ZIP" >> "$LOG"
-  ls -la "$TMPDIR" >> "$LOG" 2>&1
+NEW_APP="$STAGE/unpacked/Molio.app"
+if [ ! -f "$NEW_APP/Contents/Info.plist" ] || [ ! -x "$NEW_APP/Contents/MacOS/Molio" ]; then
+  echo "$(date): [update] ERROR: incomplete Molio.app" >> "$LOG"
   exit 1
 fi
-echo "$(date): [update] New app: $NEW_APP" >> "$LOG"
+xattr -rd com.apple.quarantine "$NEW_APP" 2>> "$LOG" || true
 
-echo "$(date): [update] Removing old app: $2" >> "$LOG"
-rm -rf "$2" 2>> "$LOG" || true
-
-echo "$(date): [update] Copying new app..." >> "$LOG"
-if ! cp -R "$NEW_APP" "$2" 2>> "$LOG"; then
-  echo "$(date): [update] ERROR: cp failed" >> "$LOG"
-  exit 1
-fi
-
-echo "$(date): [update] Removing quarantine..." >> "$LOG"
-xattr -rd com.apple.quarantine "$2" 2>> "$LOG" || true
-
-echo "$(date): [update] Launching new version..." >> "$LOG"
-# -n: force a NEW instance — if a lingering old instance is still registered
-# with LaunchServices, a plain open would only activate it (same bundle id)
-# and the new version would never start. Duplicates are guarded by
-# requestSingleInstanceLock in main.js.
-open -n "$2" 2>> "$LOG" || true
-
-echo "$(date): [update] Cleanup..." >> "$LOG"
-rm -rf "$TMPDIR" "$1" 2>> "$LOG" || true
+echo "$(date): [update] Replacing app: $2" >> "$LOG"
+mv "$2" "$BACKUP" 2>> "$LOG" || exit 1
+mv "$NEW_APP" "$2" 2>> "$LOG" || exit 1
+# -n requests a fresh instance even if LaunchServices still sees the old one.
+open -n "$2" 2>> "$LOG" || exit 1
+COMMITTED=yes
+rm -f "$1" 2>> "$LOG"
 echo "$(date): [update] ========== DONE ==========" >> "$LOG"
 `;
 
@@ -427,9 +447,19 @@ echo "$(date): [update] ========== DONE ==========" >> "$LOG"
     });
     child.unref();
 
-    log('info', 'updater', `macOS update script spawned (pid=${child.pid}), quitting app...`);
-    app.quit();
-    return publicState();
+    return new Promise((resolve) => {
+      child.once('error', (err) => {
+        installing = false;
+        log('error', 'updater', `macOS updater spawn failed: ${errMsg(err)}`);
+        notifyError(errMsg(err));
+        resolve(publicState());
+      });
+      child.once('spawn', () => {
+        log('info', 'updater', `macOS update script spawned (pid=${child.pid}), quitting app...`);
+        resolve(publicState());
+        app.quit();
+      });
+    });
   } catch (err) {
     installing = false;
     const msg = errMsg(err);
@@ -488,6 +518,7 @@ export function setupAutoUpdater(getMainWindowRefFn, killDaemon) {
   }
 
   autoUpdater.on('update-available', (info) => {
+    if (hasInstaller()) return;
     log('info', 'updater', `v${info.version} available`);
     setState({
       status: updaterState.status === 'downloading' ? 'downloading' : 'available',
@@ -500,12 +531,15 @@ export function setupAutoUpdater(getMainWindowRefFn, killDaemon) {
   });
 
   autoUpdater.on('download-progress', (progress) => {
+    if (hasInstaller()) return;
     const percent = Math.max(updaterState.percent || 0, progress.percent || 0);
     setState({ status: 'downloading', percent, message: null });
     send('updater:download-progress', { percent });
   });
 
   autoUpdater.on('update-downloaded', (info) => {
+    if (hasInstaller()) return;
+    resetRetry();
     const version = info.version ?? updaterState.latestVersion ?? updaterState.currentVersion;
     setState({
       status: 'downloaded',
@@ -519,6 +553,7 @@ export function setupAutoUpdater(getMainWindowRefFn, killDaemon) {
   });
 
   autoUpdater.on('error', (err) => {
+    if (hasInstaller()) return;
     const msg = errMsg(err);
     log('error', 'updater', `autoUpdater error: ${msg}`);
     notifyError(msg);
