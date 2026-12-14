@@ -1,0 +1,188 @@
+// Run with node --test apps/landing-page/test/download.e2e.mjs after building contracts and cloud, with web dependencies and Chromium installed.
+// Playwright serves the checkout in memory. No daemon, public downloads or analytics requests.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const require = createRequire(new URL('../../web/package.json', import.meta.url));
+const { chromium } = require('@playwright/test');
+const site = fileURLToPath(new URL('../', import.meta.url));
+const origin = 'http://127.0.0.1:49731';
+const latest = 'https://github.com/zhuzhaoyun/Molio/releases/latest';
+let browser;
+before(async () => {
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH });
+});
+after(async () => browser?.close());
+
+async function open(t, { width = 1440, search = '', ua = 'Macintosh', hints, fail, html, motion = 'reduce', file = 'index.html' }) {
+  const page = await browser.newPage({ viewport: { width, height: 900 }, userAgent: ua, reducedMotion: motion });
+  t.after(() => { if (!page.isClosed()) return page.close(); });
+  page.setDefaultTimeout(3000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  let requests = 0;
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/releases/latest.json') {
+      requests++;
+      if (fail === 'network') return route.abort();
+      if (fail === 'http') return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { version: fail === 'invalid' ? ['1.2.3'] : '1.2.3' } });
+    }
+    if (html && url.href === origin + '/' + file) return route.fulfill({ contentType: 'text/html', body: html });
+    const path = resolve(site, url.pathname.slice(1));
+    if (url.origin !== origin || !path.startsWith(site)) return route.abort();
+    return route.fulfill({ path });
+  });
+  await page.addInitScript(data => {
+    Object.defineProperty(navigator, 'platform', { value: '' });
+    Object.defineProperty(navigator, 'userAgentData', { value: data && { getHighEntropyValues: async () => data } });
+    HTMLCanvasElement.prototype.getContext = () => null;
+  }, hints);
+  await page.goto(origin + '/' + file + search, { waitUntil: 'networkidle' });
+  assert.deepEqual(errors, []);
+  assert.equal(requests, file === 'index.html' ? 1 : 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), file + ' overflows');
+  return page;
+}
+
+async function screenshot(page, name) {
+  if (process.env.SITE_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.SITE_SCREENSHOTS, name + '.png') });
+}
+
+for (const [device, options, target, active] of [
+  ['Windows', { ua: 'Windows NT 10.0; Win64; x64' }, 'Molio-Setup-1.2.3-windows.exe', 'win'],
+  ['Apple', { hints: { platform: 'macOS', architecture: 'arm' } }, 'Molio-1.2.3-mac-arm64.dmg', 'mac-arm64'],
+  ['Intel', { hints: { platform: 'macOS', architecture: 'x86' } }, '#download', 'mac-intel'],
+  ['Mac-unknown', {}, '#download', null],
+  ['Linux', { ua: 'X11; Linux x86_64' }, '#download-docker', 'linux'],
+  ['mobile', { ua: 'iPhone', width: 375 }, '#download', null],
+  ['unknown', { ua: 'other', width: 320 }, '#download', null],
+  ['override', { search: '?os=win', hints: { platform: 'macOS', architecture: 'arm' } }, 'Molio-Setup-1.2.3-windows.exe', 'win'],
+]) {
+  test('download on ' + device, async t => {
+    const page = await open(t, options);
+    const buttons = await page.locator('[data-dl-primary]').evaluateAll(links => links.map(a => a.getAttribute('href')));
+    assert.equal(buttons.length, 2);
+    assert.ok(buttons.every(href => href.endsWith(target)), buttons.join(', '));
+    assert.deepEqual(await page.locator('.is-current[data-dl-row]').evaluateAll(rows => rows.map(row => row.dataset.dlRow)), active ? [active] : []);
+    assert.equal(await page.locator('[data-dl-notice]').isVisible(), device === 'mobile');
+    const hint = await page.locator('[data-dl-hint]').textContent();
+    assert.equal(hint.includes('v1.2.3'), !target.startsWith('#'));
+    if (device === 'Windows' || device === 'mobile') {
+      await screenshot(page, device);
+      await page.locator('.site-footer').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelector('.footer-qr img').naturalWidth > 0);
+      await screenshot(page, device + '-footer');
+      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+    }
+    if (device === 'mobile') {
+      await page.locator('.nav-toggle').click();
+      await page.locator('.top-nav [data-split-toggle]').click();
+      const menuItem = page.locator('.top-nav [data-split-items] a[href="#download-docker"]');
+      await menuItem.click();
+      assert.equal(new URL(page.url()).hash, '#download-docker');
+      await page.evaluate(() => scrollTo(0, 0));
+    }
+    const hero = page.locator('#hero');
+    await hero.locator('[data-split-toggle]').click();
+    const menu = hero.locator('[data-split-items]');
+    const box = await menu.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+    for (const [platform, suffix] of [['mac', '-mac-arm64.dmg'], ['win', '-windows.exe']]) {
+      assert.ok((await menu.locator('[data-dl="' + platform + '"]').getAttribute('href')).endsWith(suffix));
+    }
+    await menu.locator('a[href="#download-intel"]').click();
+    assert.equal(new URL(page.url()).hash, '#download-intel');
+    assert.match(await page.locator('#download-intel').innerText(), /暂未提供安装包/);
+    assert.equal(await menu.isVisible(), false);
+    await page.locator('#download').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    if (['Windows', 'mobile', 'Intel'].includes(device)) await screenshot(page, device + '-panel');
+  });
+}
+
+for (const fail of ['network', 'http', 'invalid']) {
+  test('GitHub fallback on ' + fail, async t => {
+    const page = await open(t, { fail, ua: 'Windows NT 10.0' });
+    for (const link of await page.locator('[data-dl-primary], [data-dl]').all()) {
+      assert.equal(await link.getAttribute('href'), latest);
+    }
+    assert.match(await page.locator('[data-dl-hint]').textContent(), /GitHub/);
+    assert.match(await page.locator('[data-dl-ver-copy]').textContent(), /GitHub/);
+  });
+}
+
+for (const width of [390, 1280]) {
+  test('privacy and terms layout at ' + width, async t => {
+    for (const file of ['privacy.html', 'terms.html']) {
+      const page = await open(t, { width, file });
+      assert.match(await page.locator('main').innerText(), /云端模型/);
+      await screenshot(page, file + '-' + width);
+    }
+  });
+}
+
+const listings = ['红楼梦人物关系图谱', '资治通鉴', '史记知识库', '知识工程全景图谱'].map((name, n) => ({
+  id: 'sample' + n, name, icon: '书', tint: '#f3f0ea', version: 'v1.0',
+  summary: '以 Markdown 文件组织，沿双链阅读人物、概念与事件之间的关联。',
+  overview: [], highlights: [], tags: ['知识库'], previews: [], priceCents: n === 0 ? 0 : 590,
+  category: { id: 'book', name: '书籍' }, fileSize: 10240, source: 'official',
+}));
+
+for (const width of [375, 768, 1280]) {
+  test('shared navigation and footer at ' + width, async t => {
+    const { renderProductPage, renderListingPage } = await import('../../cloud/dist/src/ssr/render.js');
+    for (const [file, html] of [
+      ['blog/index.html'], ['blog/local-knowledge-base.html'], ['enterprise.html'], ['help.html'],
+      ['resources.html', renderListingPage(listings)],
+      ['resource/sample0.html', renderProductPage(listings[0], listings.slice(1))],
+    ]) {
+      const page = await open(t, { width, file, html });
+      const name = file.replace('/', '-') + '-' + width;
+      await screenshot(page, name);
+      const nav = page.locator('.nav-inner');
+      assert.equal(await nav.getByRole('link', { name: 'Molio', exact: true }).count(), 1);
+      if (width < 720) await nav.locator('.nav-toggle').click();
+      const link = nav.locator('.nav-download');
+      assert.ok(await link.isVisible(), file);
+      assert.equal(await link.evaluate(a => a.pathname + a.hash), '/index.html#download');
+      if (width < 720) await page.keyboard.press('Escape');
+      if (file === 'resources.html') {
+        await page.locator('#rl-search').fill('红楼梦');
+        await page.locator('.rl-card:visible').nth(1).waitFor({ state: 'hidden' });
+        assert.equal(await page.locator('.rl-card:visible').count(), 1);
+      }
+      assert.equal(await page.locator('.footer-links').count(), 3);
+      assert.ok(await page.locator('.footer-links a').first().evaluate(a => a.offsetHeight >= 30));
+      if (file === 'blog/index.html') {
+        await page.locator('.site-footer').scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => document.querySelector('.footer-qr img').naturalWidth > 0);
+        await screenshot(page, 'footer-' + width);
+      }
+      await page.close();
+    }
+  });
+}
+
+test('all blog articles fit a phone viewport', async t => {
+  for (const name of readdirSync(resolve(site, 'blog'))) {
+    if (!name.endsWith('.html') || ['index.html', 'local-knowledge-base.html'].includes(name)) continue;
+    const page = await open(t, { width: 375, file: 'blog/' + name });
+    await page.close();
+  }
+});
+
+for (const motion of ['no-preference', 'reduce']) {
+  test('section entrance respects ' + motion, async t => {
+    const page = await open(t, { motion });
+    const block = page.locator('#resources');
+    await block.scrollIntoViewIfNeeded();
+    if (motion === 'no-preference') await page.locator('#resources.in-view').waitFor();
+    assert.equal(await block.evaluate(section => getComputedStyle(section).animationName),
+      motion === 'reduce' ? 'none' : 'section-enter');
+  });
+}

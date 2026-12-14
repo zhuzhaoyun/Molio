@@ -143,7 +143,7 @@ test('pill 模式（data-float-qr-mode="pill"）：默认渲染收起态胶囊�
   assert.doesNotMatch(html, /class="float-qr-wrap"/);
 });
 
-test('未设置 floatQrMode（其余 25 页默认）：保持旧版常驻展开 .float-qr-wrap（Review Focus #5）', () => {
+test('未设置 floatQrMode（向后兼容）：保持旧版常驻展开 .float-qr-wrap（Review Focus #5）', () => {
   const { html } = loadSharedFull({
     scriptSrc: 'https://molio.cn/shared.js?v=20261214a',
   });

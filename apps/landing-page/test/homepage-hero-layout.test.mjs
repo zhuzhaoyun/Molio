@@ -13,9 +13,9 @@ const html = readFileSync(path.join(root, 'index.html'), 'utf8');
 const homeCssPath = path.join(root, 'home.css');
 
 test('装载顺序：home.css 在 styles.css 之后（同版本查询串）', () => {
-  const stylesAt = html.indexOf('styles.css?v=20261214a');
-  const homeAt = html.indexOf('home.css?v=20261214b');
-  assert.ok(stylesAt > -1, 'styles.css 必须带 20261214a 查询串');
+  const stylesAt = html.indexOf('styles.css?v=20261214c');
+  const homeAt = html.indexOf('home.css?v=20261214c');
+  assert.ok(stylesAt > -1, 'styles.css 必须带 20261214c 查询串');
   assert.ok(homeAt > stylesAt, 'home.css 必须后于 styles.css 加载');
 });
 
@@ -28,13 +28,14 @@ test('home.css 存在且规则限定在 body.home 作用域', () => {
   assert.match(css, /body\.home/);
 });
 
-test('home.css 色板：纸底 / 陶土橘主按钮 / 达标辅助文字色', () => {
-  const css = readFileSync(homeCssPath, 'utf8');
+test('全站共用首页色板和系统字体', () => {
+  const css = readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.doesNotMatch(css, /fonts\.googleapis/);
   assert.match(css, /#FAF8F5/, '主画布 #FAF8F5');
   assert.match(css, /#AC5737/, '陶土橘主按钮 #AC5737');
   assert.match(css, /#6E6B64/, '辅助文字 #6E6B64（≥5.0:1，不得用 #7A776F）');
   assert.doesNotMatch(css, /#7A776F/);
-  assert.doesNotMatch(css, /--seal/, '首页不再引用印章红变量');
+  assert.doesNotMatch(readFileSync(homeCssPath, 'utf8'), /--seal/, '首页不再引用印章红变量');
 });
 
 test('home.css 动效与断点：prefers-reduced-motion + 720px/900px 移动断点', () => {
@@ -52,7 +53,7 @@ test('styles.css 清理：旧 body.home 首屏样式块已删除，其余区块�
   // 不动其他页面共用的样式
   assert.match(styles, /\.rl-hero/, '资源目录页样式必须保留');
   assert.match(styles, /\.res-facts/, '商品页内容块样式必须保留');
-  assert.match(styles, /\.float-qr-wrap/, '悬浮二维码卡样式（其余 25 页在用）必须保留');
+  assert.match(styles, /\.float-qr-wrap/, '悬浮二维码卡样式（兼容旧版）必须保留');
 });
 
 test('带 height 属性的宽图必须设 height:auto（用户报告：首屏窗口图纵向拉伸）', () => {

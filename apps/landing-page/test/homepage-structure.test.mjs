@@ -42,11 +42,11 @@ test('首页挂载：body.home + data-float-qr-mode="pill"（首页用收起态�
   assert.match(html, /<body[^>]*class="[^"]*\bhome\b[^"]*"[^>]*data-float-qr-mode="pill"/);
 });
 
-test('首页 Hero：居中叙事 + #472 副标题 + 真实客户端窗口图 + 分体下载按钮', () => {
+test('首页 Hero：居中叙事 + 原版产品标语 + 真实客户端窗口图 + 分体下载按钮', () => {
   const hero = section('hero');
   assert.match(hero, /把过去的积累/);
   assert.match(hero, /变成今天的生产力/);
-  assert.match(hero, /直接打开 Obsidian 库或 Markdown 文件夹/, '副标题必须用 #472 的具体场景说法');
+  assert.match(hero.replace(/<\/?span>/g, ''), /Molio 把笔记、书籍、PDF、网页和项目资料，整理成本地个人知识底座，让 Agent 可以直接读取、调用，并将成果继续沉淀回来。/);
   assert.match(hero, /images\/home\/hero-app-944\.webp/, '1x 窗口图');
   assert.match(hero, /hero-app-944\.webp 944w,\s*\/?images\/home\/hero-app-1887\.webp 1887w|srcset="[^"]*hero-app-1887\.webp 1887w/, 'srcset 提供 2x');
   assert.match(hero, /fetchpriority="high"/, '首屏窗口图是 LCP，必须高优先级');
@@ -149,10 +149,10 @@ test('首页降噪：删除旧淡线框世界、右侧四点导航与 extensions
 
 test('脚本装载顺序：styles.css → home.css → auth.js → shared.js → home-download.js，全部带新版本查询串', () => {
   const at = (s) => html.indexOf(s);
-  const stylesAt = at('styles.css?v=20261214a');
-  const homeAt = at('home.css?v=20261214b');
-  const sharedAt = at('shared.js?v=20261214a');
-  const dlAt = at('home-download.js?v=20261214a');
+  const stylesAt = at('styles.css?v=20261214c');
+  const homeAt = at('home.css?v=20261214c');
+  const sharedAt = at('shared.js?v=20261214c');
+  const dlAt = at('home-download.js?v=20261214c');
   assert.ok(stylesAt > -1, 'styles.css 带新查询串');
   assert.ok(homeAt > stylesAt, 'home.css 必须在 styles.css 之后加载');
   assert.ok(sharedAt > homeAt, 'shared.js 带新查询串');

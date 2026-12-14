@@ -289,6 +289,7 @@ test('UA-CH 细化不重复拉 latest.json，且用已缓存的 release 立即�
     },
     fetch: async () => { fetchCount++; return { ok: true, json: async () => ({ version: '0.4.11', updatedAt: '2026-12-11T04:46:45Z' }) }; },
     setTimeout,
+    clearTimeout,
     AbortController: typeof AbortController === 'function' ? AbortController : undefined,
   };
   doc.createElement = (t) => { const e = makeEl(t); e.getContext = () => null; return e; };
@@ -310,4 +311,38 @@ test('?os= 带尾随垃圾不生效；iPad 仅凭 UA 也能识别（评审 Impor
 test('buildVerCopy：版本前缀独立拼装，不吞许可句（评审 Critical #4 的纯函数面）', () => {
   assert.equal(mod.buildVerCopy(mod.buildReleaseUrls('0.4.11'), '2026-12-11T04:46:45Z'), 'v0.4.11，2026 年 12 月 11 日更新。');
   assert.equal(mod.buildVerCopy(null, ''), '');
+});
+
+test('不确定 Mac 芯片或已知非 x64 Windows 时不推荐不匹配的包', () => {
+  const release = mod.buildReleaseUrls('1.2.3');
+  const mac = mod.getOsViewModel('mac-unknown', release);
+  assert.equal(mac.primaryAction, '#download');
+  assert.equal(mac.highlightRow, false);
+  assert.equal(mod.refineOsFromUach('win', { platform: 'Windows', architecture: 'arm' }), 'unknown');
+  assert.equal(mod.refineOsFromUach('win', { platform: 'Windows', architecture: 'x86', bitness: '32' }), 'unknown');
+  assert.equal(mod.detectOsSync({ userAgent: 'Windows NT 10.0; ARM64' }), 'unknown');
+  assert.equal(mod.detectOsSync({ userAgent: 'Darwin' }), 'unknown');
+  assert.equal(mod.refineOsFromUach('mobile', { platform: 'macOS', architecture: 'arm' }), 'mobile');
+  assert.equal(mod.refineOsFromUach('linux', { platform: 'Android', mobile: false }), 'mobile');
+});
+
+test('latest.json 只接受正式发布版本字符串，非法值保留 GitHub 兜底', () => {
+  for (const value of [['1.2.3'], {}, '0.4.2-beta.1', '1.2.3-', '1.2.3+build', '1.2.3/xx', '01.2.3']) {
+    assert.equal(mod.buildReleaseUrls(value), null, JSON.stringify(value));
+  }
+});
+
+test('无 AbortController 的超时也能退出，迟到的版本信息不会替换兜底链接', async () => {
+  const { doc, primaryHero, hint } = buildPageDom();
+  let expire, respond;
+  mod.initHomeDownload(doc, {
+    location: { search: '?os=win' }, navigator: {},
+    fetch: () => new Promise(resolve => { respond = resolve; }),
+    setTimeout(fn) { expire = fn; },
+  });
+  expire();
+  respond({ ok: true, json: async () => ({ version: '1.2.3' }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(hint.textContent, /GitHub/);
+  assert.equal(primaryHero.attrs.href, mod.GITHUB_RELEASES_LATEST);
 });

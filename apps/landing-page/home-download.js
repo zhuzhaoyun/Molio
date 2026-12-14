@@ -17,7 +17,7 @@
   const OSS_BASE = 'https://molio-releases.oss-cn-guangzhou.aliyuncs.com/releases';
 
   const OS_WHITELIST = ['win', 'mac-arm64', 'mac-intel', 'linux', 'mobile'];
-  const VERSION_RE = /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/;
+  const VERSION_RE = /^v?((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/; // latest.json 仅发布正式版
   const OS_OVERRIDE_RE = /(?:^|[?&])os=([^&#]*)/i;
   const DISCRETE_GPU_WORDS = ['intel', 'amd', 'radeon', 'nvidia'];
   const VIRTUAL_GPU_WORDS = ['paravirtual', 'swiftshader'];
@@ -81,7 +81,9 @@
     if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return 'mobile';
     // iPadOS 桌面模式：UA 报 Macintosh（platform 可能被冻结/缺失），带多点触控
     if (touch > 1 && (platform === 'MacIntel' || /Macintosh/i.test(ua))) return 'mobile';
-    if (/Win/i.test(ua)) return 'win';
+    if (/\b(?:Windows|Win32|Win64)\b/i.test(ua)) {
+      return /\b(?:ARM64|aarch64|i[3-6]86)\b/i.test(ua) ? 'unknown' : 'win';
+    }
     if (/Linux|X11/i.test(ua)) return 'linux';
     if (/Mac/i.test(ua) || platform === 'MacIntel') return classifyMacGpu(env.webglRenderer);
     return 'unknown';
@@ -94,21 +96,26 @@
     if (!uach) return syncOs;
     const platform = String(uach.platform || '');
     const arch = String(uach.architecture || '');
-    if (uach.mobile === true) return 'mobile';
-    if (platform === 'Windows') return 'win';
+    if (syncOs === 'mobile' || uach.mobile === true || platform === 'Android') return 'mobile';
+    if (platform === 'Windows') {
+      if ((arch && arch !== 'x86') || uach.bitness === '32') return 'unknown';
+      return 'win';
+    }
     if (platform === 'macOS') {
       if (arch === 'arm') return 'mac-arm64';
       if (arch === 'x86') return 'mac-intel';
       return syncOs === 'mac-unknown' || syncOs === 'unknown' ? 'mac-unknown' : syncOs;
     }
-    if (platform === 'Linux' || platform === 'Chrome OS') return 'linux';
+    if (platform === 'Chrome OS') return 'unknown';
+    if (platform === 'Linux') return 'linux';
     return syncOs;
   }
 
   /* ---------- 版本与链接 ---------- */
 
   function buildReleaseUrls(version, ossBase) {
-    const m = VERSION_RE.exec(String(version === null || version === undefined ? '' : version).trim());
+    if (typeof version !== 'string') return null;
+    const m = VERSION_RE.exec(version.trim());
     if (!m) return null;
     const v = m[1];
     const base = ossBase || OSS_BASE;
@@ -130,7 +137,7 @@
   // 下载区版本前缀：许可句在 HTML 静态文本里，这里只拼「 vX.Y.Z，日期更新。」
   function buildVerCopy(release, updatedAt) {
     if (!release) return '';
-    const dateStr = updatedAt ? formatShanghaiDate(updatedAt) : '';
+    const dateStr = typeof updatedAt === 'string' ? formatShanghaiDate(updatedAt) : '';
     return 'v' + release.version + (dateStr ? '，' + dateStr + '更新。' : '。');
   }
 
@@ -140,19 +147,19 @@
     const dl = release || { win: GITHUB_RELEASES_LATEST, mac: GITHUB_RELEASES_LATEST };
     switch (os) {
       case 'win':
-        return { os: os, primaryLabel: '下载 Windows 版', primaryAction: dl.win, primaryPlatform: 'win', hintPrefix: '已识别你的系统：Windows（64 位）。', topRowKey: 'win', highlightRow: true };
+        return { os: os, primaryLabel: '下载 Windows 版', primaryAction: dl.win, primaryPlatform: 'win', hintPrefix: 'Windows 安装包适用于 x64。', topRowKey: 'win', highlightRow: true };
       case 'mac-arm64':
-        return { os: os, primaryLabel: '下载 macOS 版', primaryAction: dl.mac, primaryPlatform: 'mac', hintPrefix: '已识别你的系统：macOS（Apple 芯片）。', topRowKey: 'mac-arm64', highlightRow: true };
+        return { os: os, primaryLabel: '下载 macOS 版', primaryAction: dl.mac, primaryPlatform: 'mac', hintPrefix: '适用于搭载 Apple 芯片的 Mac。', topRowKey: 'mac-arm64', highlightRow: true };
       case 'mac-unknown':
-        return { os: os, primaryLabel: '下载 macOS 版', primaryAction: dl.mac, primaryPlatform: 'mac', hintPrefix: '已识别你的系统：macOS。桌面安装包支持 Apple 芯片。', topRowKey: 'mac-arm64', highlightRow: true };
+        return { os: os, primaryLabel: '查看安装方式', primaryAction: '#download', primaryPlatform: null, hintPrefix: '请在「关于本机」中确认芯片。桌面安装包支持 Apple 芯片。', topRowKey: 'mac-arm64', highlightRow: false };
       case 'mac-intel':
-        return { os: os, primaryLabel: '查看安装方式', primaryAction: '#download', primaryPlatform: null, hintPrefix: '你的 Mac 使用 Intel 芯片，桌面安装包暂只支持 Apple 芯片。', topRowKey: 'mac-intel', highlightRow: true };
+        return { os: os, primaryLabel: '查看安装方式', primaryAction: '#download', primaryPlatform: null, hintPrefix: 'Intel Mac 暂无桌面安装包，可通过浏览器访问自建服务。', topRowKey: 'mac-intel', highlightRow: true };
       case 'linux':
-        return { os: os, primaryLabel: '用 Docker 部署', primaryAction: '#download-docker', primaryPlatform: null, hintPrefix: '已识别你的系统：Linux，可以用 Docker 部署。', topRowKey: 'linux', highlightRow: true };
+        return { os: os, primaryLabel: '用 Docker 部署', primaryAction: '#download-docker', primaryPlatform: null, hintPrefix: 'Linux 可用 Docker 部署 Web 版。', topRowKey: 'linux', highlightRow: true };
       case 'mobile':
-        return { os: os, primaryLabel: '在电脑上下载', primaryAction: '#download', primaryPlatform: null, hintPrefix: 'Molio 是桌面应用，请在 Windows 或 Mac 上下载。', topRowKey: 'mobile', highlightRow: false };
+        return { os: os, primaryLabel: '在电脑上下载', primaryAction: '#download', primaryPlatform: null, hintPrefix: '请在 Windows x64 或 Apple 芯片 Mac 上下载。', topRowKey: 'mobile', highlightRow: false };
       default:
-        return { os: 'unknown', primaryLabel: '下载 Molio', primaryAction: '#download', primaryPlatform: null, hintPrefix: '支持 Windows、macOS（Apple 芯片）和 Docker 部署。', topRowKey: null, highlightRow: false };
+        return { os: 'unknown', primaryLabel: '下载 Molio', primaryAction: '#download', primaryPlatform: null, hintPrefix: '请选择 Windows x64、macOS（Apple 芯片）或 Docker 部署。', topRowKey: null, highlightRow: false };
     }
   }
 
@@ -176,10 +183,6 @@
   }
 
   /* ---------- DOM 装配 ---------- */
-
-  function isFragment(action) {
-    return typeof action === 'string' && action.charAt(0) === '#';
-  }
 
   // 面板默认行序快照（首次调用时采集；之后每次从快照复位）
   function baseRowsOf(panel) {
@@ -236,7 +239,7 @@
   }
 
   // 导航 + 首屏两个主按钮同步更新；fragment 动作保留原生锚点 href（键盘可达）
-  function applyViewModel(doc, vm, release) {
+  function applyViewModel(doc, vm, release, failed) {
     Array.prototype.forEach.call(doc.querySelectorAll('[data-dl-primary]'), function (primary) {
       const labelEl = primary.querySelector('[data-dl-label]') || primary;
       labelEl.textContent = vm.primaryLabel;
@@ -247,33 +250,34 @@
 
     const hint = doc.querySelector('[data-dl-hint]');
     if (hint) {
-      const suffix = release ? 'v' + release.version + '，免费开源。' : '';
-      hint.textContent = vm.hintPrefix + suffix;
+      let message = vm.hintPrefix;
+      if (vm.primaryPlatform && release) message += ' v' + release.version;
+      else if (vm.primaryPlatform && failed) message += '请到 GitHub 发布页选择安装包。';
+      hint.textContent = message;
     }
 
     reorderPanel(doc, vm);
   }
 
   function fetchLatestRelease(win, cb) {
-    let timer = null;
-    const options = {};
-    if (typeof win.AbortController === 'function') {
-      const controller = new win.AbortController();
-      options.signal = controller.signal;
-      timer = win.setTimeout(function () { controller.abort(); }, 6000);
-    }
+    const controller = typeof win.AbortController === 'function' ? new win.AbortController() : null;
     let done = false;
-    const finish = function (release, updatedAt) {
+    const timer = win.setTimeout(function () {
+      finish(null, '');
+      if (controller) controller.abort();
+    }, 6000);
+    function finish(release, updatedAt) {
       if (done) return;
       done = true;
-      if (timer !== null && typeof win.clearTimeout === 'function') win.clearTimeout(timer);
+      if (typeof win.clearTimeout === 'function') win.clearTimeout(timer);
       cb(release, updatedAt);
-    };
-    win.fetch(OSS_BASE + '/latest.json', options).then(function (res) {
+    }
+    if (typeof win.fetch !== 'function') return finish(null, '');
+    win.fetch(OSS_BASE + '/latest.json', controller ? { signal: controller.signal } : {}).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (data) {
-      finish(data && data.version ? buildReleaseUrls(data.version) : null, data && data.updatedAt ? String(data.updatedAt) : '');
+      finish(data && buildReleaseUrls(data.version), data && data.updatedAt);
     }).catch(function () {
       finish(null, '');
     });
@@ -306,7 +310,7 @@
         if (isOpen() && !holder.contains(e.target)) setOpen(false);
       });
       doc.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && isOpen()) setOpen(false);
+        if (e.key === 'Escape' && isOpen()) { setOpen(false); toggle.focus(); }
       });
     });
   }
@@ -383,15 +387,16 @@
     const override = parseOsOverride(win.location.search);
     const hasOverride = !!override;
 
-    const webgl = hasOverride ? null : probeWebglRenderer(doc);
-    let os = detectOsSync({
+    const env = {
       search: win.location.search,
       userAgent: win.navigator.userAgent,
       platform: win.navigator.platform,
-      maxTouchPoints: win.navigator.maxTouchPoints,
-      webglRenderer: webgl
-    });
+      maxTouchPoints: win.navigator.maxTouchPoints
+    };
+    let os = detectOsSync(env);
+    if (os === 'mac-unknown') os = classifyMacGpu(probeWebglRenderer(doc));
 
+    let failed = false;
     let currentRelease = null; // 全局只拉一次 latest.json，细化/重渲染共用
     applyViewModel(doc, getOsViewModel(os, null), null);
     wireSplitMenus(doc);
@@ -417,17 +422,23 @@
 
     // UA-CH 异步细化：用缓存的 release 立即重渲染，不重复请求
     if (!hasOverride && win.navigator.userAgentData && typeof win.navigator.userAgentData.getHighEntropyValues === 'function') {
-      win.navigator.userAgentData.getHighEntropyValues(['platform', 'architecture', 'mobile']).then(function (uach) {
+      win.navigator.userAgentData.getHighEntropyValues(['platform', 'architecture', 'bitness', 'mobile']).then(function (uach) {
         const refined = refineOsFromUach(os, uach);
         if (refined !== os) {
           os = refined;
-          applyViewModel(doc, getOsViewModel(os, currentRelease), currentRelease);
+          applyViewModel(doc, getOsViewModel(os, currentRelease), currentRelease, failed);
         }
       }).catch(function () { /* UA-CH 不可用时保持同步结果 */ });
     }
 
     fetchLatestRelease(win, function (release, updatedAt) {
-      if (!release) return; // 保持 GitHub 兜底与静态文案
+      if (!release) {
+        failed = true;
+        const status = doc.querySelector('[data-dl-ver-copy]');
+        if (status) status.textContent = '暂时无法读取版本信息，下载链接将打开 GitHub 最新发布页。';
+        applyViewModel(doc, getOsViewModel(os, null), null, failed);
+        return;
+      }
       currentRelease = release;
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="win"]'), function (a) { a.setAttribute('href', release.win); });
       Array.prototype.forEach.call(doc.querySelectorAll('[data-dl="mac"]'), function (a) { a.setAttribute('href', release.mac); });

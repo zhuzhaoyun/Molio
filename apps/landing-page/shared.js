@@ -15,15 +15,6 @@
 
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /* ---------- 1. 注入全局氛围层 ---------- */
-  function injectAtmosphere() {
-    if (document.getElementById('molio-atmosphere')) return;
-    const div = document.createElement('div');
-    div.id = 'molio-atmosphere';
-    div.className = 'atmosphere';
-    document.body.insertBefore(div, document.body.firstChild);
-  }
-
   /* ---------- 2. 注入悬浮元素 ---------- */
   function injectFloaters() {
     if (document.getElementById('molio-floaters')) return;
@@ -41,18 +32,18 @@
     const wrap = document.createElement('div');
     wrap.id = 'molio-floaters';
 
-    // 收起态胶囊模式（首页 data-float-qr-mode="pill"）：默认只有一枚小胶囊，
-    // 悬停 / 聚焦 / 点击才展开二维码弹层；其余页面保持常驻展开卡片。
+    // 收起态胶囊模式（data-float-qr-mode="pill"）：默认只有一枚小胶囊，
+    // 悬停 / 聚焦 / 点击才展开二维码弹层；未设置模式时兼容旧版卡片。
     if (document.body.dataset.floatQrMode === 'pill') {
       wrap.innerHTML = `
         <div class="float-qr-pill-wrap">
           <button type="button" class="float-qr-trigger" aria-expanded="false" aria-controls="float-qr-popover">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.7 7.2c2.9-2 6.6-1.6 8.9.7 1.6 1.7 2 4.2 1 6.3l.9 2.6-2.7-.9a6.5 6.5 0 0 1-3.1.8c-.6 0-1.2-.1-1.8-.2a7.5 7.5 0 0 1-2.5.4c-.5 0-1.1-.1-1.6-.2l-1.6.6.5-1.6A5.9 5.9 0 0 1 5.5 11c0-1.5.6-2.8 1.6-3.8Z"/></svg>
-            <span>加入交流群</span>
+            <span>${customCaption || '加入交流群'}</span>
           </button>
           <div id="float-qr-popover" class="float-qr-popover" hidden>
             <img src="${qrSrc}" alt="${altText}" loading="lazy" width="144" height="144">
-            <span class="float-qr-popover-caption">安装答疑，获取版本通知</span>
+            <span class="float-qr-popover-caption">${customCaption ? '扫码咨询定制服务' : '安装答疑，获取版本通知'}</span>
           </div>
         </div>
       `;
@@ -132,10 +123,7 @@
     const items = document.querySelectorAll('.reveal');
     if (!items.length) return;
 
-    if (prefersReduced) {
-      items.forEach(el => el.classList.add('in-view'));
-      return;
-    }
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -146,10 +134,12 @@
           }
         });
       },
-      { threshold: 0.1, rootMargin: '0px 0px -40px 0px' }
+      { threshold: 0, rootMargin: '0px 0px -40px 0px' }
     );
 
-    items.forEach(el => observer.observe(el));
+    items.forEach(el => {
+      if (el.getBoundingClientRect().top >= window.innerHeight) observer.observe(el);
+    });
   }
 
   /* ---------- 4. 首页锚点高亮 ---------- */
@@ -226,7 +216,6 @@
   }
 
   function run() {
-    injectAtmosphere();
     injectFloaters();
     initReveal();
     initAnchorNav();
