@@ -72,3 +72,12 @@ describe('release workflow publish race', () => {
     );
   });
 });
+
+it('both desktop matrices use the workspace electron-builder and bound the OSS step', () => {
+  for (const job of ['smoke-test', 'build']) {
+    const block = jobBlock(job);
+    assert.match(block, /run: pnpm exec electron-builder --\$\{\{ matrix\.platform \}\}/);
+    assert.doesNotMatch(block, /run: npx electron-builder/);
+  }
+  assert.match(jobBlock('upload-oss'), /- name: Upload release assets to OSS\n\s+timeout-minutes: 50\b/);
+});
