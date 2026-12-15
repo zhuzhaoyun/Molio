@@ -1,0 +1,58 @@
+# Molio 桌面端语音输入 · 内测说明
+
+本地离线听写，当前覆盖对话首页、全屏会话、知识库问答面板。Web 和 NAS 暂无语音入口。Windows x64 和 macOS arm64 是打包目标。当前已在 Apple Silicon 上完成自动化验证，Windows 真机、真实麦克风授权与真人听写质量仍待验证。
+
+## 使用
+
+1. 点击输入框下方的麦克风。首次确认后下载约 242 MB 的模型文件。进度可见，可取消后续传。下载完毕仍需再次点击麦克风。
+2. 允许访问麦克风，看到计时后开始说话。再次点击麦克风位置的停止图标或「完成」即可转写。每段最长 30 秒，最后 5 秒有提醒。按 Esc 或「取消」丢弃本段。
+3. 校对文字后手动发送，也可以继续口述下一段。听写期间若编辑了草稿或移动了选区，转写结果会单独显示，点击「插入」才写入。切换会话或关闭面板会中止当前听写。
+4. 右键点击麦克风可删除模型。再次启用语音需要重新下载。
+
+语音采集和识别只使用内存，不把录音写进知识库或上传给转写服务。确认发送后，文本和所选引用按已有聊天逻辑交给用户选择的 AI。模型下载需要联网，模型就绪后听写无需联网。AI 对话本身仍取决于用户的运行时配置。
+
+## 实现与分发
+
+- [输入框](../apps/web/src/components/ChatComposer.tsx)通过[语音钩子](../apps/web/src/components/useVoiceInput.tsx)管理选区、录音、取消和校对。Chromium 把音频转换为 16 kHz 单声道，[AudioWorklet](../apps/web/public/voice-capture.js)生成 PCM16，最多 960,000 字节。
+- 桌面首版使用 [Electron IPC](../apps/desktop/src/voice/ipc.js)。仅受信任的应用主框架可调用，单窗口占用，一次授权任务只能提交一次。没有新增 daemon HTTP 路由，也不会静默切换至云端。
+- [独立子进程](../apps/desktop/src/voice/engine.js)用 Silero VAD 过滤无语音片段，再使用 SenseVoiceSmall int8 对整段听写。超时 15 秒，闲置 60 秒后退出。启动失败不应影响键盘输入或向量检索。
+- [打包脚本](../apps/desktop/scripts/prepare-resources.mjs)把 worker、sherpa-onnx-node 1.13.8 和当前平台原生包放在 `Resources/voice/`（Windows 为 `resources/voice/`），与向量检索的动态库分开。第三方声明在 [voice-licenses](../apps/desktop/voice-licenses/NOTICE.txt)。
+- [模型清单及 SHA-256](../apps/desktop/src/voice/models.js)固定三份文件。SenseVoiceSmall 依次使用 HF Mirror 和 Hugging Face，Silero VAD 使用 jsDelivr 和 GitHub 原始文件。阿里云 OSS 尚未部署。内网可把校验一致的 `tokens.txt`、`silero_vad.onnx` 和 `model.int8.onnx` 放到用户主目录的 `.molio/models/voice/sensevoice-20240717-v1/`，无需调整知识库位置。
+
+## 自动验证
+
+在仓库根目录运行以下命令。Web E2E 使用独立数据目录和空闲端口。桌面测试在资源构建后会额外验证当前平台的原生依赖。
+
+```sh
+pnpm build:desktop
+pnpm --filter @molio/desktop test
+pnpm --filter @molio/web exec playwright test e2e/composer-voice.spec.ts
+pnpm --filter @molio/web exec playwright test
+```
+
+### 带真实模型的测试
+
+在测试目录中放置模型清单内三个文件，并从 [sherpa-onnx 官方模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2) 中取出 `test_wavs/zh.wav`，保留此相对路径。VAD 使用清单中固定的 Silero 5.1.2。测试脚本只读取公开样音。
+
+```sh
+export MOLIO_TEST_VOICE_DIR=/absolute/path/to/voice-fixtures
+export MOLIO_TEST_VOICE_ENTRY="$PWD/apps/desktop/resources/voice/worker.cjs"
+node --test apps/desktop/test/voice/*.test.js
+pnpm --filter @molio/desktop exec electron scripts/voice-smoke.mjs
+```
+
+```powershell
+$env:MOLIO_TEST_VOICE_DIR = "C:\voice-fixtures"
+$env:MOLIO_TEST_VOICE_ENTRY = (Resolve-Path "apps/desktop/resources/voice/worker.cjs").Path
+node --test "apps/desktop/test/voice/*.test.js"
+pnpm --filter @molio/desktop exec electron scripts/voice-smoke.mjs
+```
+
+若要验证最终安装包中的 worker，把 `MOLIO_TEST_VOICE_ENTRY` 指向包内对应文件。[Electron 冒烟脚本](../apps/desktop/scripts/voice-smoke.mjs)用模拟设备验证 Chromium 许可回调，随后将公开普通话样音经 Web Audio、AudioWorklet、preload、IPC 和子进程转成文本。它不会访问真实麦克风，不能替代系统授权测试。
+
+## 2026-12-16 验证记录与发布前检查
+
+- macOS arm64，Electron 40.10.2，打包目录、临时签名、原生模块和模拟录音链路已验证。国内镜像曾返回 502，备用源实际下载成功，三个文件校验通过。纯静音和合成低幅背景噪声样本未插入文字。
+- 用 macOS Tingting 合成 10 条简短问句做探索性检查，普通问句、日期和金额共 7 条保留原意。3 条专名出现「墨流 → 末流」「Codex → codeux」「Molio → mo里o」。合成器发音也会影响结果，不能据此计算真人识别准确率。校对前不自动发送，不做全局同音字替换。
+- Windows x64 已核对锁文件、原生包校验值与 DLL 清单。发布前须在 Windows 和 Mac 实包分别验证首次授权、拒绝后恢复、麦克风断开、30 秒自动结束、离线多次追加、空闲释放、并发检索和键盘回退。关注 Windows 低内存机型。
+- 建议至少 5 人各口述 20 条真实问题，分别记录原句、输出、是否需修改语义和专名错误。单独评估静音、环境音、中英混说及延迟。首轮目标为短问句无需改语义即可发送的比例至少 85%，10 秒录音从停止到文字出现热 P95 在 1 秒内。以上目标尚未通过真实设备和真人样本验收。

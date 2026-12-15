@@ -1,0 +1,13 @@
+SenseVoiceSmall by Alibaba Group (FunASR / FunAudioLLM)
+https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+Converted by sherpa-onnx (csukuangfj), int8 model and tokens dated 2024-07-17
+https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+See funasr-license.txt.
+
+Silero VAD by Silero Team, v5.1.2
+https://github.com/snakers4/silero-vad
+See silero-license.txt.
+
+sherpa-onnx-node by the Next-gen Kaldi team
+https://github.com/k2-fsa/sherpa-onnx
+See sherpa-license.txt.

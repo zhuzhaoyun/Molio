@@ -1,0 +1,213 @@
+/**
+ * @area chat
+ * @priority P1
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { mockChatRun, unmockAll } from './helpers/mock-sse';
+import { gotoHome } from './helpers/navigation';
+
+import { createTempVault, cleanupTempVault } from './helpers/cleanup';
+
+type Mode = 'ok' | 'denied' | 'late' | 'silent' | 'missing';
+async function installVoice(page: Page, mode: Mode) {
+  await page.addInitScript((mode) => {
+    const w = window as any;
+    let ready = mode !== 'missing';
+    w.__electron__ = {
+      platform: 'darwin',
+      appInfo: { version: '1', os: 'darwin' },
+      notifyReady() {},
+      onNavigate() {
+        return () => {};
+      },
+      voice: {
+        status: async () => ({ state: ready ? 'ready' : 'missing', progress: 100 }),
+        download: async () => {
+          ready = true;
+        },
+        acquire: async () => 'ready',
+        release: async () => {
+          w.released = true;
+        },
+        transcribe: async (_id: string, pcm: ArrayBuffer) => {
+          w.bytes = pcm.byteLength;
+          if (mode === 'late')
+            await new Promise<void>((resolve) => {
+              w.respond = resolve;
+            });
+          return { text: mode === 'silent' ? '' : '语音' };
+        },
+      },
+    };
+    navigator.mediaDevices.getUserMedia = async () => {
+      w.requested = true;
+      if (mode === 'denied') throw new DOMException('denied', 'NotAllowedError');
+      const context = new AudioContext();
+      const output = context.createMediaStreamDestination();
+      const oscillator = context.createOscillator();
+      oscillator.connect(output);
+      oscillator.start();
+      w.track = output.stream.getAudioTracks()[0];
+      return output.stream;
+    };
+  }, mode);
+}
+
+async function open(page: Page, mode: Mode = 'ok') {
+  await installVoice(page, mode);
+  await gotoHome(page);
+  await page.getByTestId('composer-input').fill('测试');
+  await page.getByTestId('composer-voice').click();
+}
+
+async function finish(page: Page) {
+  await expect
+    .poll(() => page.locator('.voice-panel meter').evaluate((m: HTMLMeterElement) => m.value))
+    .toBeGreaterThan(0);
+  await page.getByTestId('voice-finish').click();
+}
+
+test('real worklet, append and no implicit send', async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId('composer-send')).toBeDisabled();
+  await page.getByTestId('composer-input').press('Enter');
+  await finish(page);
+  await expect(page.getByTestId('composer-input')).toHaveValue('测试语音');
+  await expect(page.getByTestId('user-message')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).track.readyState)).toBe('ended');
+  expect(await page.evaluate(() => (window as any).bytes)).toBeGreaterThan(0);
+});
+
+test('late transcription cannot overwrite edits or a cancelled draft', async ({ page }) => {
+  await open(page, 'late');
+  await finish(page);
+  await page.waitForFunction(() => !!(window as any).respond);
+  const input = page.getByTestId('composer-input');
+  await input.fill('修改');
+  await page.evaluate(() => (window as any).respond());
+  await expect(input).toHaveValue('修改');
+  await page.getByTestId('voice-insert').click();
+  await expect(input).toHaveValue('修改语音');
+  await page.evaluate(() => {
+    delete (window as any).respond;
+  });
+  await page.getByTestId('composer-voice').click();
+  await finish(page);
+  await page.waitForFunction(() => !!(window as any).respond);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (window as any).respond());
+  await expect(page.getByTestId('voice-panel')).toHaveCount(0);
+  await expect(input).toHaveValue('修改语音');
+});
+
+for (const mode of ['silent', 'denied'] as const)
+  test(mode + ' keeps keyboard and draft', async ({ page }) => {
+    await open(page, mode);
+    if (mode === 'silent') await finish(page);
+    await expect(page.getByTestId('composer-send')).toBeEnabled();
+    await expect(page.getByTestId('composer-input')).toHaveValue('测试');
+    await expect(page.getByTestId('voice-panel')).toBeVisible();
+  });
+
+test('model download requires consent and never starts the microphone', async ({ page }) => {
+  await open(page, 'missing');
+  await page.getByTestId('voice-download').click();
+  await expect(page.getByTestId('voice-download')).toHaveCount(0);
+  await expect(page.getByTestId('composer-voice')).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).requested)).toBeUndefined();
+});
+
+test('microphone granted after cancellation releases tracks without recording', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.__electron__ = {
+      platform: 'darwin',
+      appInfo: { version: '1', os: 'darwin' },
+      onNavigate() {
+        return () => {};
+      },
+      notifyReady() {},
+      voice: {
+        status: async () => ({ state: 'ready' }),
+        acquire: async () => 'ready',
+        release: async () => {
+          w.released = true;
+        },
+        transcribe: async () => {
+          w.transcribed = true;
+        },
+      },
+    };
+    navigator.mediaDevices.getUserMedia = () =>
+      new Promise((resolve) => {
+        w.grant = () => {
+          const stream = new AudioContext().createMediaStreamDestination().stream;
+          w.lateTrack = stream.getAudioTracks()[0];
+          resolve(stream);
+        };
+      });
+  });
+  await gotoHome(page);
+  await page.getByTestId('composer-voice').click();
+  await page.waitForFunction(() => !!(window as any).grant);
+  await page.getByTestId('voice-cancel').click();
+  await page.evaluate(() => (window as any).grant());
+  await expect.poll(() => page.evaluate(() => (window as any).lateTrack.readyState)).toBe('ended');
+  expect(await page.evaluate(() => (window as any).transcribed)).toBeUndefined();
+});
+
+test('changing knowledge tabs stops the hidden recorder and preserves its file reference', async ({
+  page,
+}) => {
+  const vault = await createTempVault('e2e-voice');
+  try {
+    await installVoice(page, 'ok');
+    await page.goto('/knowledge?vault=' + vault.id + '&file=test.md');
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible();
+    await page.getByTestId('kb-btn-ask-tab').click();
+    const session = page.locator('.file-chat-session:visible');
+    await expect(session.getByTestId('composer-file-ref')).toHaveCount(1);
+    await session.getByTestId('composer-input').fill('保留草稿');
+    await session.getByTestId('composer-voice').click();
+    await expect(session.getByTestId('voice-finish')).toBeVisible();
+    await page.getByTestId('kb-chat-session-new').click();
+    await expect.poll(() => page.evaluate(() => (window as any).track.readyState)).toBe('ended');
+    await expect(page.getByTestId('voice-panel')).toHaveCount(0);
+    await page.getByTestId('kb-chat-session-tab').first().click();
+    await expect(session.getByTestId('composer-file-ref')).toHaveCount(1);
+    await expect(session.getByTestId('composer-input')).toHaveValue('保留草稿');
+  } finally {
+    await cleanupTempVault(vault);
+  }
+});
+test('dictation replaces only the original selection and restores the caret', async ({ page }) => {
+  await installVoice(page, 'ok');
+  await gotoHome(page);
+  const input = page.getByTestId('composer-input');
+  await input.fill('正文错字保留');
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 4));
+  await page.getByTestId('composer-voice').click();
+  await finish(page);
+  await expect(input).toHaveValue('正文语音保留');
+  await expect.poll(() => input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(4);
+});
+
+test('receiving a reply does not hide dictation or bypass manual queue confirmation', async ({ page }) => {
+  await mockChatRun(page, { frameDelay: 1000 });
+  try {
+    await installVoice(page, 'ok');
+    await gotoHome(page);
+    const input = page.locator('.home-page [data-testid="composer-input"]');
+    await input.fill('第一条');
+    await input.press('Enter');
+    await expect(page.getByTestId('composer-stop')).toBeVisible();
+    await page.locator('.home-page [data-testid="composer-voice"]').click();
+    await finish(page);
+    await expect(input).toHaveValue('语音');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await input.press('Enter');
+    await expect(page.getByTestId('msg-queued-badge')).toHaveCount(1);
+  } finally {
+    await unmockAll(page);
+  }
+});

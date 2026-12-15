@@ -777,6 +777,33 @@
   gap: 6px;
   padding-top: 4px;
 }
+.voice-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+  color: var(--text);
+  font-size: 13px;
+}
+.voice-panel > span { flex: 1 1 135px; overflow-wrap: anywhere; }
+.voice-panel meter { width: 44px; margin-inline: 8px; vertical-align: middle; }
+.voice-recording { font-variant-numeric: tabular-nums; }
+.voice-recording::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+  background: var(--danger, #d63831);
+}
+.composer-upload-btn[aria-pressed="true"] { color: var(--danger, #d63831); }
+.voice-panel > span { max-height: 9em; overflow-y: auto; }
+.voice-panel button { font-size: inherit; padding: 4px 8px; }
 .composer-spacer { flex: 1; }
 .composer-send {
   display: inline-flex;

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { SkillManifestEntry } from '@molio/contracts';
+import { useVoiceInput } from './useVoiceInput';
 import { useI18n } from '../i18n';
 import { vaultStore } from '../stores/vaultStore';
 import { api } from '../api/client';
@@ -73,6 +74,7 @@ function fileRefsSeed(initial: FileRef[] | undefined): string {
 const COMPOSER_MAX_HEIGHT = 280;
 
 interface Props {
+  active?: boolean;
   isRunning: boolean;
   /** Receives the EXPANDED message (skill/@refs already resolved at send time). */
   onSend: (message: string, pastedImages: PastedImage[]) => void;
@@ -92,6 +94,7 @@ interface Props {
 }
 
 export function ChatComposer({
+  active = true,
   isRunning,
   onSend,
   onCancel,
@@ -117,6 +120,7 @@ export function ChatComposer({
   });
   const [pastedImages, setPastedImages] = useState<PastedImage[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const voice = useVoiceInput(textareaRef, setText, composerKey, conversationId, active && !disabled);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Send-time expansion caches — filled lazily only when the drafted text
   // actually uses a ref, so plain messages never pay an API round-trip.
@@ -315,7 +319,7 @@ export function ChatComposer({
   );
 
   const handleSend = async () => {
-    if (sendingRef.current) return;
+    if (sendingRef.current || voice.busy) return;
     const trimmed = text.trim();
     // Only include images that finished uploading successfully — uploading
     // entries have filePath:'' and error entries have invalid data, so sending
@@ -331,6 +335,7 @@ export function ChatComposer({
         const raw = [buildFileRefPrefix(fileRefs), text].filter((s) => s.trim().length > 0).join(' ');
         const expanded = await expandForSend(raw);
         const trimmedExpanded = expanded.trim();
+        voice.cancel();
         onSend(trimmedExpanded, doneImages);
         setText('');
         // Clear the draft cache synchronously *before* the parent re-renders.
@@ -506,7 +511,7 @@ export function ChatComposer({
   const isUploading = pastedImages.some((p) => p.state === 'uploading');
   const canSend =
     (text.trim().length > 0 || pastedImages.some((p) => p.state === 'done') || fileRefs.length > 0) &&
-    !isUploading &&
+    !isUploading && !voice.busy &&
     !disabled;
   const placeholder = disabled
     ? (disabledPlaceholder ?? t('composer.noAgent'))
@@ -587,6 +592,8 @@ export function ChatComposer({
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
+            onCompositionStart={() => { voice.composing.current = true; }}
+            onCompositionEnd={() => { voice.composing.current = false; }}
             placeholder={placeholder}
             disabled={disabled}
             rows={1}
@@ -612,6 +619,7 @@ export function ChatComposer({
           )}
         </div>
 
+        {voice.panel}
         <div className="composer-row">
           {/* 文档引用 chip：占工具条左端，**不新增一行**（旧版放在输入框上方会多出
               一条专门显示文档的横条，浪费页面高度）。运行中也保留——排队消息仍需
@@ -684,6 +692,7 @@ export function ChatComposer({
               )}
             </>
           )}
+          {voice.button}
           <span className="composer-spacer" />
           <RuntimeModelPill />
           {isRunning ? (

@@ -18,6 +18,16 @@ interface UpdaterAPI {
   getLogPath: () => Promise<string | null>;
 }
 
+interface VoiceAPI {
+  status: () => Promise<{state: 'missing' | 'downloading' | 'ready' | 'failed'; progress: number}>;
+  download: () => Promise<void>;
+  cancelDownload: () => Promise<void>;
+  remove: () => Promise<void>;
+  acquire: (id: string) => Promise<'ready' | 'busy' | 'missing'>;
+  release: (id: string) => Promise<void>;
+  transcribe: (id: string, audio: ArrayBuffer) => Promise<{text: string}>;
+}
+
 interface DesktopAPI {
   fileReview?: {
     onChanged?(listener: (vaultId: string) => void): () => void;
@@ -25,6 +35,7 @@ interface DesktopAPI {
     decide(id: string, indexes: number[]): Promise<{id: string; count: number} | null>;
     restore(id: string): Promise<{id: string; count: number} | null>;
   };
+  voice?: VoiceAPI;
   openKnowledgeConversation?: (context: {
     mode: 'ask' | 'build' | 'lint' | 'ingest';
     vaultId: string;

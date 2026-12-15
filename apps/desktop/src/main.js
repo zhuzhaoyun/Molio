@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, Menu } from 'electron';
+import { registerVoice } from './voice/ipc.js';
+import { app, session, BrowserWindow, dialog, ipcMain, safeStorage, shell, Menu } from 'electron';
 import { registerFileReview } from './file-review-ipc.js';
 import { spawn, execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -114,6 +115,7 @@ let stopAuthStatusPolling = null;
 let molioUserId = null;
 
 let daemonReady = false;
+let voice;
 /** Recently-opened vault LRU (macOS dock 「最近使用的知识库」). Created on ready. */
 let vaultRecency = null;
 /** Last epoch-ms the dock menu was rebuilt — throttle guard for focus-refresh. */
@@ -573,6 +575,7 @@ function createWindow({ url = '' } = {}) {
   const wcId = win.webContents.id;
   win.on('focus', () => { lastFocusedAppWindow = win; });
   win.on('closed', () => {
+    voice?.release(wcId);
     appWindows.delete(win);
     if (lastFocusedAppWindow === win) lastFocusedAppWindow = null;
     rendererStates.forget(wcId);
@@ -586,12 +589,14 @@ function createWindow({ url = '' } = {}) {
   // reply. See renderer-readiness.js.
   win.webContents.on('did-start-navigation', (details) => {
     if (rendererStates.onNavigationStarted(wcId, details)) {
+      voice?.release(wcId);
       log('info', 'main', `renderer state cleared — document navigating to ${details.url}`);
     }
   });
   // A dead renderer keeps no listener: without this the stale `ready` flag would
   // send molio:navigate into a corpse and the clip would silently never open.
   win.webContents.on('render-process-gone', (_event, details) => {
+    voice?.release(wcId);
     rendererStates.forget(wcId);
     log('warn', 'main', `renderer process gone (${details?.reason ?? 'unknown'}) — readiness cleared`);
   });
@@ -984,6 +989,14 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin' && !app.isPackaged && existsSync(DEV_APP_ICON)) {
     app.dock?.setIcon(DEV_APP_ICON);
   }
+  voice = registerVoice({
+    ipcMain, session: session.defaultSession,
+    origin: isDevMode() ? 'http://localhost:5173' : DAEMON_BASE,
+    isApp: wc => appWindows.has(BrowserWindow.fromWebContents(wc)),
+    dir: path.join(app.getPath('home'), '.molio', 'models', 'voice', 'sensevoice-20240717-v1'),
+    entry: app.isPackaged ? path.join(process.resourcesPath, 'voice', 'worker.cjs') : undefined,
+  });
+
   // Register protocol on Windows (must be inside whenReady)
   if (process.platform !== 'darwin') {
     if (!app.isDefaultProtocolClient(PROTOCOL)) {
@@ -1212,6 +1225,7 @@ function forceKillDaemon(pid) {
 }
 
 app.on('before-quit', (event) => {
+  voice?.close();
   // Signal the window close handler to actually close the window instead
   // of hiding it (macOS hide-on-close behavior).
   forceQuit = true;

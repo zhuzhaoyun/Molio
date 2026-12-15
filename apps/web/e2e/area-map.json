@@ -7,6 +7,9 @@
     "chat": {
       "paths": [
         "apps/web/src/components/ChatComposer.*",
+        "apps/web/src/components/useVoiceInput.*",
+        "apps/web/src/components/captureVoice.*",
+        "apps/web/public/voice-capture.js",
         "apps/web/src/components/UserMessage.*",
         "apps/web/src/components/AssistantMessage.*",
         "apps/web/src/components/FileReview.*",
@@ -92,6 +95,7 @@
         "chat-doc-ref-chip",
         "activity-tree",
         "chat-composer-queue",
+        "composer-voice",
         "chat-sse-watchdog",
         "chat-timeout-idle-reset",
         "composer-file-picker",
@@ -762,6 +766,10 @@
     "activity-tree": {
       "priority": "P1",
       "file": "activity-tree.spec.ts"
+    },
+    "composer-voice": {
+      "priority": "P1",
+      "file": "composer-voice.spec.ts"
     },
     "chat-composer-queue": {
       "priority": "P1",

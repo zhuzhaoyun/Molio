@@ -30,6 +30,15 @@ const desktopAPI = {
     decide: (id, indexes) => ipcRenderer.invoke('file-review:decide', id, indexes),
     restore: (id) => ipcRenderer.invoke('file-review:restore', id),
   },
+  voice: {
+    status: () => ipcRenderer.invoke('voice:status'),
+    download: () => ipcRenderer.invoke('voice:download'),
+    cancelDownload: () => ipcRenderer.invoke('voice:cancelDownload'),
+    remove: () => ipcRenderer.invoke('voice:remove'),
+    acquire: id => ipcRenderer.invoke('voice:acquire', id),
+    release: id => ipcRenderer.invoke('voice:release', id),
+    transcribe: (id, pcm) => ipcRenderer.invoke('voice:transcribe', id, pcm),
+  },
   appInfo: fetchAppInfo(),
 
   /** Show a directory picker dialog. Returns the selected path or null. */
