@@ -26,14 +26,20 @@ export function isGraphExcludedFile(fileName: string): boolean {
   return GRAPH_EXCLUDED_BASENAMES.has(fileName.replace(/\.md$/i, '').toLowerCase());
 }
 
+/** 文档顶部的 frontmatter 块（无 → null）。换行先归一：Windows 产出的 wiki 是 CRLF，
+ *  逐行 `$` 锚定的解析在 CRLF 下整段失配（同 Windows runner CRLF 打断多行钉串的教训）。 */
+function frontmatterBlock(content: string): string | null {
+  const m = content.match(/^---\s*\n([\s\S]*?)\n---/);
+  return m ? (m[1] ?? '').replace(/\r\n?/g, '\n') : null;
+}
+
 /**
  * Infer node type from frontmatter or directory path.
  */
 function inferNodeType(filePath: string, content: string): string | undefined {
   // 1. Parse frontmatter for `type:` field
-  const fmMatch = content.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (fmMatch) {
-    const fm = fmMatch[1] ?? '';
+  const fm = frontmatterBlock(content);
+  if (fm) {
     const typeMatch = fm.match(/^type:\s*(.+)$/m);
     if (typeMatch) {
       const t = typeMatch[1]!.trim().replace(/^["']|["']$/g, '');
@@ -51,6 +57,54 @@ function inferNodeType(filePath: string, content: string): string | undefined {
 
   // 3. Default
   return 'document';
+}
+
+/** 每页最多收的标签数（簇命名的众数用不了这么多；防病态页面把图数据撑大）。 */
+const GRAPH_NODE_MAX_TAGS = 32;
+
+/** 标签项清洗：去首尾引号、去 `#` 前缀、`[[wiki 链接]]` 取显示名（`|` 前段）。 */
+function cleanTag(raw: string): string {
+  let t = raw.trim().replace(/^["']|["']$/g, '').replace(/^#/, '').trim();
+  const link = /^\[\[([^\]|]+?)(?:\|[^\]]+)?\]\]$/.exec(t);
+  if (link) t = (link[1] ?? '').trim();
+  return t;
+}
+
+/**
+ * Parse frontmatter `tags`（簇命名前置，#471 之后必须先于「不含 [[ 提前退出」调用——
+ * 无链接页面也带标签，漏掉会改变通用标签门槛的分母）。三种写法都收：
+ * 块列表 / 行内列表 `[a, b]` 或 `a, b` / 单值；fold 记号（`|`、`>`）按块列表处理。
+ * 超 GRAPH_NODE_MAX_TAGS 截断；无 frontmatter / 无 tags → 空数组。
+ */
+export function parseTags(content: string): string[] {
+  const fm = frontmatterBlock(content);
+  if (!fm) return [];
+  const lines = fm.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i]!.match(/^tags:\s*(.*)$/);
+    if (!m) continue;
+    const inline = m[1]!.trim();
+    if (inline && inline !== '|' && inline !== '>') {
+      let s = inline;
+      if (s.startsWith('[')) s = s.slice(1, s.endsWith(']') ? -1 : undefined);
+      for (const p of s.split(',')) {
+        const t = cleanTag(p);
+        if (t) out.push(t);
+      }
+    } else {
+      for (let j = i + 1; j < lines.length; j++) {
+        const l = lines[j]!;
+        if (/^\s*$/.test(l)) continue;
+        const bm = l.match(/^\s+-\s*(.*)$/);
+        if (!bm) break;
+        const t = cleanTag(bm[1]!);
+        if (t) out.push(t);
+      }
+    }
+    break;
+  }
+  return out.slice(0, GRAPH_NODE_MAX_TAGS);
 }
 
 /** 读文件的注入点（测试用来证明「每个 md 只读一次」）。 */
@@ -89,6 +143,9 @@ export function buildGraph(vaultPath: string, deps: GraphBuildDeps = {}): GraphD
   const linkCounts = new Map<string, number>();
   // Map for node types
   const nodeTypes = new Map<string, string | undefined>();
+  // frontmatter tags（簇命名「类别 · 代表篇」的类别来源）。与 nodeTypes 同一生命周期：
+  // 同一次读取里解析，只存非空——绝大多数节点字段保持缺省，契约不膨胀。
+  const nodeTags = new Map<string, string[]>();
   // Dead links list
   const deadLinksList: DeadLinkInfo[] = [];
 
@@ -139,6 +196,10 @@ export function buildGraph(vaultPath: string, deps: GraphBuildDeps = {}): GraphD
     } catch { /* unreadable / vanished / locked — node stays, links dropped */ }
 
     nodeTypes.set(sourceKey, inferNodeType(f.path, content));
+    // tags 必须在下面的「不含 [[ 提前退出」之前解析：无链接页面也带标签，
+    // 漏掉会静默改变簇命名的通用标签门槛分母（设计 docs/2026-12-11 §4.2）。
+    const tags = parseTags(content);
+    if (tags.length > 0) nodeTags.set(sourceKey, tags);
     if (!content.includes('[[')) continue;
 
     // 代码块/行内代码里的 [[...]] 是字面文本，不渲染成链接 —— 不进图、不算死链。
@@ -197,14 +258,19 @@ export function buildGraph(vaultPath: string, deps: GraphBuildDeps = {}): GraphD
     }
   }
 
-  // Build node list
-  const nodes: GraphNode[] = mdFiles.map((f) => ({
-    key: pathToKey.get(f.path)!,
-    label: f.name.replace(/\.md$/i, ''),
-    path: f.path,
-    linkCount: linkCounts.get(pathToKey.get(f.path)!) ?? 0,
-    nodeType: nodeTypes.get(pathToKey.get(f.path)!),
-  }));
+  // Build node list（tags 仅在有值时挂——`tags: undefined` 会让 `'tags' in node` 为真，
+  // 且 JSON 序列化口径也应与「无标签节点不带该字段」一致）
+  const nodes: GraphNode[] = mdFiles.map((f) => {
+    const tags = nodeTags.get(pathToKey.get(f.path)!);
+    return {
+      key: pathToKey.get(f.path)!,
+      label: f.name.replace(/\.md$/i, ''),
+      path: f.path,
+      linkCount: linkCounts.get(pathToKey.get(f.path)!) ?? 0,
+      nodeType: nodeTypes.get(pathToKey.get(f.path)!),
+      ...(tags ? { tags } : {}),
+    };
+  });
 
   // 死链节点：path 为空，deadLink 标记供前端区分样式与「点击新建空白页」
   for (const [lowerName, count] of deadLinkCounts) {

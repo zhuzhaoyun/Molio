@@ -172,6 +172,8 @@ export interface GraphNode {
   path: string;
   linkCount: number;
   nodeType?: string;
+  /** frontmatter 的 tags 列表（块列表/行内列表/单值三种写法都收；无标签、缺 frontmatter 或文件不可读时缺省）。死链节点不带。 */
+  tags?: string[];
   deadLink?: boolean;
 }
 

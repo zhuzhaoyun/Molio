@@ -121,3 +121,58 @@ describe('buildGraph 读盘次数', () => {
     assert.ok(g.edges.some((e) => e.source === 'a.md' && e.target === 'wiki/concepts/locked.md'));
   });
 });
+
+describe('buildGraph 解析 frontmatter tags（簇命名前置）', () => {
+  it('块列表 / 行内列表 / 单值三种写法都收，去引号与 # 前缀', () => {
+    const vault = makeVault(
+      ['block.md', '---\ntype: concept\ntags:\n  - 物质结构\n  - "晶体"\n  - \'#化学\'\n---\n\n# B\n'],
+      ['inline.md', '---\ntags: [电化学, 有机化合物]\n---\n\n# I\n'],
+      ['scalar.md', '---\ntags: 环境保护\n---\n\n# S\n'],
+    );
+    const g = buildGraph(vault);
+    assert.deepEqual(g.nodes.find((n) => n.key === 'block.md')?.tags, ['物质结构', '晶体', '化学']);
+    assert.deepEqual(g.nodes.find((n) => n.key === 'inline.md')?.tags, ['电化学', '有机化合物']);
+    assert.deepEqual(g.nodes.find((n) => n.key === 'scalar.md')?.tags, ['环境保护']);
+  });
+
+  it('CRLF 文件解析出与 LF 版完全相同的 tags（Windows 产出的 wiki 就是 CRLF）', () => {
+    const body = ['---', 'type: concept', 'tags:', '  - 物质结构', '  - 晶体', '---', '', '# C', ''].join('\n');
+    const crlf = body.replace(/\n/g, '\r\n');
+    const g = buildGraph(makeVault(['lf.md', body], ['crlf.md', crlf]));
+    assert.deepEqual(g.nodes.find((n) => n.key === 'lf.md')?.tags, ['物质结构', '晶体']);
+    assert.deepEqual(g.nodes.find((n) => n.key === 'crlf.md')?.tags, ['物质结构', '晶体'], 'CRLF 下逐行解析不得失配');
+  });
+
+  it('[[wiki 链接]] 形式的标签取显示名，超过 32 个截到 32', () => {
+    const many = Array.from({ length: 40 }, (_, i) => `  - 标签${i}`).join('\n');
+    const g = buildGraph(makeVault(
+      ['linked.md', '---\ntags:\n  - "[[物质结构]]"\n  - "[[有机化合物|有机]]"\n---\n\n# L\n'],
+      ['many.md', `---\ntags:\n${many}\n---\n\n# M\n`],
+    ));
+    assert.deepEqual(g.nodes.find((n) => n.key === 'linked.md')?.tags, ['物质结构', '有机化合物'], '带 | 的链接取目标页规范名（| 前段）');
+    const tags = g.nodes.find((n) => n.key === 'many.md')?.tags ?? [];
+    assert.equal(tags.length, 32, '超量截断到 32');
+    assert.deepEqual(tags[0], '标签0');
+    assert.deepEqual(tags[31], '标签31');
+  });
+
+  it('无 frontmatter / tags 缺省 / 文件不可读 → 节点不带 tags 字段；无链接页面也解析 tags', () => {
+    const vault = makeVault(
+      ['plain.md', '# P\n\n无 frontmatter\n'],
+      ['empty.md', '---\ntype: concept\n---\n\n# E\n'],
+      ['nolinks.md', '---\ntags:\n  - 孤页标签\n---\n\n# N\n'],
+      ['wiki/concepts/locked.md', '---\ntags:\n  - 锁页标签\n---\n\n# L\n'],
+    );
+    const g = buildGraph(vault, {
+      readFile: (absPath) => {
+        if (absPath.endsWith('locked.md')) throw new Error('EBUSY');
+        return readFileSync(absPath, 'utf-8');
+      },
+    });
+    assert.equal('tags' in (g.nodes.find((n) => n.key === 'plain.md') ?? {}), false, '无 frontmatter → 无字段');
+    assert.equal('tags' in (g.nodes.find((n) => n.key === 'empty.md') ?? {}), false, 'frontmatter 无 tags → 无字段');
+    // 关键顺序约束：tags 解析须在「不含 [[ 提前退出」之前，无链接页面不丢标签
+    assert.deepEqual(g.nodes.find((n) => n.key === 'nolinks.md')?.tags, ['孤页标签']);
+    assert.equal('tags' in (g.nodes.find((n) => n.key === 'wiki/concepts/locked.md') ?? {}), false, '读失败 → 无字段');
+  });
+});
