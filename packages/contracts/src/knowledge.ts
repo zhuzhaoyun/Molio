@@ -220,7 +220,9 @@ export interface GraphData {
 export interface GraphCluster {
   /** 一级 "c1".."cn"；子域 "c3.c1"（父簇 id + "." + 序号，父簇内唯一） */
   id: string;
-  /** 簇名：成员主流顶层文件夹 → 主流 frontmatter type → 「簇 #n」；重名追加 ·size 消歧。子域同规则但目录前缀取 2 级 */
+  /** 簇名「类别 · 代表篇」：目录众数（同级唯一时）→ frontmatter tags 众数（剔除通用）→
+   *  「类别 · 代表篇」/ 仅代表篇 → 「簇 #n」；残余重名代表篇带目录，仍重名追加 ·size。
+   *  子域同规则但目录前缀取 2 级、全集为父簇成员。设计 docs/2026-12-11-graph-cluster-naming-design.md §4.1 */
   label: string;
   /** 节点 key；hub 不在内，死链幻影/孤立/碎屑不在内。有 children 时 ∪ children.memberIds ≡ 本簇 memberIds（覆盖不变量，「其他·N」兜底） */
   memberIds: string[];

@@ -10,7 +10,7 @@ import { detectCommunities } from '../../src/core/graph-communities.js';
  * LPA 对团的划分是稳定解，跨团单边（4:1 票数比）翻不动多数派——断言才可依赖。
  */
 
-function md(key: string, opts: { folder?: string; dead?: boolean; type?: string } = {}): GraphNode {
+function md(key: string, opts: { folder?: string; dead?: boolean; type?: string; tags?: string[] } = {}): GraphNode {
   const path = opts.folder ? `${opts.folder}/${key}` : key;
   return {
     key: path,
@@ -18,6 +18,7 @@ function md(key: string, opts: { folder?: string; dead?: boolean; type?: string 
     path,
     linkCount: 0,
     nodeType: opts.type ?? 'document',
+    ...(opts.tags?.length ? { tags: opts.tags } : {}),
     ...(opts.dead ? { deadLink: true } : {}),
   };
 }
@@ -170,7 +171,9 @@ describe('detectCommunities', () => {
     const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
 
     assert.equal(c.clusters.length, 1);
-    assert.equal(c.clusters[0]!.label, 'topic-big');
+    // 'topic-big' 容纳 5/9 = 56% 全集节点 → 容器目录（>50%）→ 不成名 → 仅代表篇。
+    // 全库级容器目录（如 wiki/）被剥离正是 wiki·N 根治的一半；小夹具同样吃这条规则。
+    assert.equal(c.clusters[0]!.label, 'm1', '容器目录剥离后仅代表篇（团平票取最小 key）');
     assert.equal(c.crumbCount, 4);
   });
 
@@ -218,8 +221,9 @@ describe('detectCommunities', () => {
     const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
 
     assert.equal(c.clusters.length, 2);
-    // 不相连分量 → 两个独立簇；folder 众数同名 → 全部追加 ·size 消歧
-    assert.deepEqual(c.clusters.map((x) => x.label).sort(), ['topic-a·5', 'topic-a·5']);
+    // folder 100% 覆盖全集 → 容器目录不成名 → 仅代表篇（团内平票取最小 key：
+    // 'topic-a/a1.md' 与 'topic-a/a10.md'——字典序 a1 < a10）。两簇代表篇不同，无需消歧
+    assert.deepEqual(c.clusters.map((x) => x.label).sort(), ['a1', 'a10']);
   });
 
   it('9. 空图与单孤立节点：不抛错，crumbCount 正确', () => {
@@ -358,7 +362,10 @@ describe('detectCommunities', () => {
       c.clusters[1]!.memberIds,
       Array.from({ length: 5 }, (_, i) => `dir/n${i + 16}.md`),
     );
-    assert.deepEqual(c.clusters.map((x) => x.label), ['dir·15', 'dir·5']);
+    // dir/ 100% 覆盖全集 → 容器目录 → 仅代表篇。簇内链边度数：中段 2、两端 1
+    //（15 簇两端=n1/n15；5 簇两端=n16/n20）；平票（度 2）取最小 key——
+    // 注意字典序 'dir/n10.md' < 'dir/n2.md'、'dir/n17.md' < 'dir/n18.md'
+    assert.deepEqual(c.clusters.map((x) => x.label), ['n10', 'n17']);
     assert.equal(c.crumbCount, 0);
     assert.equal(c.quality, 'degenerate');
   });
@@ -636,5 +643,157 @@ describe('detectCommunities cap 折叠·其他容器', () => {
     assert.equal(c.clusters.length, 2);
     // kb 进容器；跨边聚合为 c1↔c2 一条 weight=1
     assert.deepEqual(c.links, [{ source: 'c1', target: 'c2', weight: 1 }]);
+  });
+});
+
+// ─── 命名规则「类别 · 代表篇」（设计 docs/2026-12-11-graph-cluster-naming-design.md §4.1）───
+
+describe('detectCommunities 命名「类别 · 代表篇」', () => {
+  it('N1. 目录名同级唯一 → 簇名=目录名（簇内有不同标签众数，目录仍赢）', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const nodes = [
+      ...keysA.map((k) => md(k, { folder: 'phys', tags: ['力学'] })),
+      ...keysB.map((k) => md(k, { folder: 'chem', tags: ['电化学'] })),
+    ];
+    const edges = [...cliqueEdges(keysA.map((k) => `phys/${k}`)), ...cliqueEdges(keysB.map((k) => `chem/${k}`))];
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    // 簇按最小成员 key 编号：'chem/b1.md' < 'phys/a1.md' → chem 是 c1
+    assert.deepEqual(c.clusters.map((x) => x.label), ['chem', 'phys'], '目录可区分 → 标签不接管（反目标 2：逐字不变）');
+  });
+
+  it('N2. 容器目录（wiki/100% 覆盖）不成名，标签类别唯一 → 仅类别', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const nodes = [
+      ...keysA.map((k) => md(k, { folder: 'wiki', tags: ['力学'] })),
+      ...keysB.map((k) => md(k, { folder: 'wiki', tags: ['电化学'] })),
+    ];
+    const edges = [...cliqueEdges(keysA.map((k) => `wiki/${k}`)), ...cliqueEdges(keysB.map((k) => `wiki/${k}`))];
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    assert.deepEqual(c.clusters.map((x) => x.label), ['力学', '电化学']);
+  });
+
+  it('N3. 类别重名 → 「类别 · 代表篇」；代表篇取簇内度数最高，平票取最小 key', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const nodes = [
+      ...keysA.map((k) => md(k, { folder: 'wiki', tags: ['力学'] })),
+      ...keysB.map((k) => md(k, { folder: 'wiki', tags: ['力学'] })),
+      md('a6.md', { folder: 'wiki', tags: ['力学'] }),
+      // 杂标签稀释：力学 11/22 = 50%（不 >50%，不判通用）——两簇共用标签且不成通用
+      ...Array.from({ length: 11 }, (_, i) => md(`m${i}.md`, { folder: 'misc', tags: ['热学'] })),
+    ];
+    const edges = [...cliqueEdges(keysA.map((k) => `wiki/${k}`)), ...cliqueEdges(keysB.map((k) => `wiki/${k}`))];
+    // a6 挂 a4/a5：a4、a5 簇内度 5 > 其余 4；平票 key 'wiki/a4.md' < 'wiki/a5.md' → 代表篇 a4
+    edges.push({ source: 'wiki/a6.md', target: 'wiki/a4.md' }, { source: 'wiki/a6.md', target: 'wiki/a5.md' });
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+
+    assert.equal(c.clusters.length, 2);
+    const withA6 = c.clusters.find((x) => x.memberIds.includes('wiki/a6.md'))!;
+    const other = c.clusters.find((x) => x !== withA6)!;
+    assert.equal(withA6.label, '力学 · a4', '度数优先（a4 压过 key 更小的 a1），平票按 key');
+    assert.equal(other.label, '力学 · b1', '团全平票 → 最小 key');
+  });
+
+  it('N4. 通用标签（>一半带标签页）被剔除；无其他标签 → 仅代表篇', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const nodes = [
+      ...keysA.map((k) => md(k, { folder: 'wiki', tags: ['化学', '力学'] })),
+      ...keysB.map((k) => md(k, { folder: 'wiki', tags: ['化学'] })),
+    ];
+    const edges = [...cliqueEdges(keysA.map((k) => `wiki/${k}`)), ...cliqueEdges(keysB.map((k) => `wiki/${k}`))];
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    // 化学 10/10 = 通用 → 剔除；A 剩 力学（唯一），B 无标签 → 代表篇
+    assert.deepEqual(c.clusters.map((x) => x.label).sort(), ['b1', '力学']);
+  });
+
+  it('N5. 代表篇跳过 source/overview/hot；全被跳过 → 不过滤取最高', () => {
+    const keys = ['x.md', 'y.md', 'z1.md', 'z2.md', 'z3.md'];
+    const nodes = [
+      md('x.md', { folder: 'wiki', type: 'source' }),
+      md('y.md', { folder: 'wiki', type: 'overview' }),
+      md('hot.md', { folder: 'wiki' }),
+      ...['z1.md', 'z2.md', 'z3.md'].map((k) => md(k, { folder: 'wiki' })),
+    ];
+    const edges = cliqueEdges(['x.md', 'y.md', 'hot.md', 'z1.md', 'z2.md', 'z3.md'].map((k) => `wiki/${k}`));
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+
+    assert.equal(c.clusters.length, 1);
+    // 纯团全平票，key 序 hot < x < y < z1——前三个被跳过（hot 缓存页、source、overview）
+    assert.equal(c.clusters[0]!.label, 'z1', '跳过教材/总览/热缓存后取内容页');
+
+    const srcKeys = ['s1.md', 's2.md', 's3.md', 's4.md', 's5.md'];
+    const g2 = graph(
+      srcKeys.map((k) => md(k, { folder: 'wiki', type: 'source' })),
+      cliqueEdges(srcKeys.map((k) => `wiki/${k}`)),
+    );
+    const c2 = detectCommunities(g2, { minNodes: 0 });
+    assert.equal(c2.clusters[0]!.label, 's1', '全是教材页 → 不过滤，取最小 key');
+  });
+
+  it('N6. docling_output 计容器目录（PROTECTED_DIRS 同款）；目录众数重名 → 「目录 · 代表篇」', () => {
+    const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
+    const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
+    const nodes = [
+      ...keysA.map((k) => md(k, { folder: 'docling_output' })),
+      ...keysB.map((k) => md(k, { folder: 'other' })),
+    ];
+    const edges = [
+      ...cliqueEdges(keysA.map((k) => `docling_output/${k}`)),
+      ...cliqueEdges(keysB.map((k) => `other/${k}`)),
+    ];
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    assert.deepEqual(c.clusters.map((x) => x.label).sort(), ['a1', 'other'], 'docling_output 不成名 → 仅代表篇；other 唯一 → 目录名');
+
+    // 目录众数重名（同 folder 两簇、非容器）→ 两段式；无标签 → 类别=目录
+    const mk = (sub: string, keys: string[]) =>
+      keys.map((k) => md(k, { folder: `proj/${sub}` }));
+    const pNodes = [...mk('v1', ['f.md', 'z1.md', 'z2.md', 'z3.md', 'z4.md']), ...mk('v2', ['f.md', 'z1.md', 'z2.md', 'z3.md', 'z4.md'])];
+    const pEdges = [
+      ...cliqueEdges(['proj/v1/f.md', 'proj/v1/z1.md', 'proj/v1/z2.md', 'proj/v1/z3.md', 'proj/v1/z4.md']),
+      ...cliqueEdges(['proj/v2/f.md', 'proj/v2/z1.md', 'proj/v2/z2.md', 'proj/v2/z3.md', 'proj/v2/z4.md']),
+    ];
+    // 掺 11 个杂目录节点，proj/ 占 10/21 < 50% 不吃容器规则
+    for (let i = 0; i < 11; i++) pNodes.push(md(`m${i}.md`, { folder: 'misc' }));
+    const c3 = detectCommunities(graph(pNodes, pEdges), { minNodes: 0 });
+    assert.equal(c3.clusters.length, 2);
+    assert.deepEqual(
+      c3.clusters.map((x) => x.label).sort(),
+      ['proj · v1/f', 'proj · v2/f'],
+      '目录重名两段式；代表篇同名 → 残余消歧带目录（共同上级往下取刚好区分的一级）',
+    );
+  });
+
+  it('N9. 子域同规则：子层全集=父簇成员（父级通用标签在子层剔除），目录唯一仍优先', () => {
+    // 两 K5（同目录 fsub）w10 桥 + 30 团膨胀器 → 顶层并成 10（>cap 8）→ 子切 [5,5]。
+    // 全体 10 成员带「本体论」（子层 100% = 通用剔除）；a* 另带「概念」（5/10=50% 不通用）。
+    const aKeys = ['a0.md', 'a1.md', 'a2.md', 'a3.md', 'a4.md'];
+    const bKeys = ['b0.md', 'b1.md', 'b2.md', 'b3.md', 'b4.md'];
+    const nodes = [
+      ...aKeys.map((k) => md(k, { folder: 'fsub', tags: ['本体论', '概念'] })),
+      ...bKeys.map((k) => md(k, { folder: 'fsub', tags: ['本体论'] })),
+      ...Array.from({ length: 30 }, (_, i) => md(`x${i}.md`, { folder: 'fx' })),
+    ];
+    const edges = [
+      ...cliqueEdges(aKeys.map((k) => `fsub/${k}`)),
+      ...cliqueEdges(bKeys.map((k) => `fsub/${k}`)),
+      ...cliqueEdges(Array.from({ length: 30 }, (_, i) => `fx/x${i}.md`)),
+    ];
+    for (let i = 0; i < 5; i++) {
+      edges.push({ source: `fsub/a${i}.md`, target: `fsub/b${i}.md` });
+      edges.push({ source: `fsub/a${i}.md`, target: `fsub/b${(i + 1) % 5}.md` });
+    }
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0, recurseCap: 8 });
+
+    const merged = c.clusters.find((x) => x.size === 10)!;
+    assert.ok(merged, 'w10 桥 + 膨胀器 → 顶层并成 10');
+    assert.deepEqual(merged.children?.map((x) => x.size), [5, 5]);
+    // 子层：fsub 100% = 容器；本体论 10/10 = 通用 → a 簇标签 = 概念（唯一），b 簇 = 代表篇 b0
+    const childA = merged.children!.find((x) => x.memberIds.includes('fsub/a0.md'))!;
+    const childB = merged.children!.find((x) => x.memberIds.includes('fsub/b0.md'))!;
+    assert.equal(childA.label, '概念');
+    assert.equal(childB.label, 'b0');
   });
 });

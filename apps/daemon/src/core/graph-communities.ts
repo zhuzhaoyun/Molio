@@ -30,6 +30,7 @@ import type {
   GraphCommunities,
   GraphCommunityLink,
   GraphData,
+  GraphEdge,
   GraphNode,
 } from '@molio/contracts';
 import { louvainCommunities, type LouvainEdge } from './graph-louvain.js';
@@ -178,22 +179,19 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
   });
 
   // 容器 children：超额簇原样成为子域（id 在容器定号后补；标签规则同递归子域：
-  // 目录众数 2 级 → nodeType → 子域 #n，容器内重名 ·size 消歧）
+  // 「类别 · 代表篇」@ 目录 2 级，子层全集=容器成员，残余重名 ·size 兜底）
   for (let i = 0; i < clusters.length; i++) {
     const d = drafts[i]!;
     if (!d.chunk) continue;
     const c = clusters[i]!;
     const children: GraphCluster[] = d.chunk.map((members, j) => ({
       id: `${c.id}.${j + 1}`,
-      label: clusterName(members, nodeByKey, 2) ?? `子域 #${j + 1}`,
+      label: '',
       memberIds: members,
       size: members.length,
     }));
-    const childCounts = new Map<string, number>();
-    for (const ch of children) childCounts.set(ch.label, (childCounts.get(ch.label) ?? 0) + 1);
-    for (const ch of children) {
-      if ((childCounts.get(ch.label) ?? 0) > 1) ch.label = `${ch.label}·${ch.size}`;
-    }
+    labelClusters(children, nodeByKey, d.members, graph.edges, 2, (ch) => `子域 #${children.indexOf(ch) + 1}`);
+    disambiguateLabels(children);
     c.children = children;
   }
 
@@ -233,14 +231,18 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     })
     .sort((a, b) => (a.source === b.source ? (a.target < b.target ? -1 : 1) : a.source < b.source ? -1 : 1));
 
-  // 簇命名：顶层文件夹众数 → nodeType 众数 → 「簇 #n」；重名簇全部追加 ·size。
+  // 簇命名「类别 · 代表篇」（设计 docs/2026-12-11-graph-cluster-naming-design.md §4.1）。
+  // 目录前缀级数：顶层调用 1、递归子调用 2（孙代封顶 2，现行口径）；子层全集=父簇成员。
   // 容器跳过——其标签在下方强制赋「其他·成员数」（异质成员的文件夹众数会冒充真簇名）
-  for (let i = 0; i < clusters.length; i++) {
-    const c = clusters[i]!;
-    if (otherIds.has(c.id)) continue;
-    const name = clusterName(c.memberIds, nodeByKey) ?? `簇 #${i + 1}`;
-    c.label = name;
-  }
+  const folderDepth = Math.min(depth + 1, 2);
+  labelClusters(
+    clusters.filter((c) => !otherIds.has(c.id)),
+    nodeByKey,
+    graph.nodes.filter((n) => !n.deadLink).map((n) => n.key), // 全集=全部真实节点（含碎屑——容器②占比与通用标签分母的口径，与设计验证探针一致）
+    graph.edges,
+    folderDepth,
+    (c) => `簇 #${clusters.indexOf(c) + 1}`,
+  );
   const seenOther = new Map<string, number>();
   for (const c of clusters) {
     if (!otherIds.has(c.id)) continue;
@@ -248,11 +250,7 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
     seenOther.set(String(c.size), n);
     c.label = n === 1 ? `其他·${c.size}` : `其他·${c.size}-${n}`;
   }
-  const nameCounts = new Map<string, number>();
-  for (const c of clusters) nameCounts.set(c.label, (nameCounts.get(c.label) ?? 0) + 1);
-  for (const c of clusters) {
-    if ((nameCounts.get(c.label) ?? 0) > 1) c.label = `${c.label}·${c.size}`;
-  }
+  disambiguateLabels(clusters); // 「·成员数」最后兜底（现行机制）
 
   // 递归分级（换核设计 §四）：size > recurseCap 的簇对其诱导子图递归
   // detectCommunities（**minNodes 覆盖为 0**——父级小库门会让 (CAP, minNodes)
@@ -285,14 +283,19 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
         size: cl.size,
         ...(cl.children ? { children: cl.children.map((gc, i) => remapTree(gc, `${id}.${i + 1}`)) } : {}),
       });
-      const children: GraphCluster[] = sub.clusters.map((sc, i) => ({
-        ...remapTree(sc, `${c.id}.${i + 1}`),
-        // 子调用的「其他」容器强制标签原样保留（终审 Important #1）：子图碎成
-        // >maxClusters 块时子调用也会折容器——若走 clusterName，异质成员的
-        // 文件夹众数会冒充真簇名（Review Focus #4 在子层同样成立）
-        label:
-          sc.label.startsWith('其他·') ? sc.label : (clusterName(sc.memberIds, nodeByKey, 2) ?? `子域 #${i + 1}`),
-      }));
+      const children: GraphCluster[] = sub.clusters.map((sc, i) => remapTree(sc, `${c.id}.${i + 1}`));
+      // 非「其他」子域按新规则重标（兄弟之间比唯一性；子层全集 = 父簇成员，
+      // 子层通用判定随之以成员为全集）。子调用的「其他」容器强制标签原样保留
+      // （终审 Important #1）：子图碎成 >maxClusters 块时子调用也会折容器——
+      // 若走类别命名，异质成员的文件夹众数会冒充真簇名（Review Focus #4 在子层同样成立）
+      labelClusters(
+        children.filter((ch) => !ch.label.startsWith('其他·')),
+        nodeByKey,
+        c.memberIds,
+        subEdges,
+        2,
+        (ch) => `子域 #${children.indexOf(ch) + 1}`,
+      );
       if (rest.length > 0) {
         children.push({
           id: `${c.id}.${children.length + 1}`,
@@ -301,11 +304,7 @@ export function detectCommunities(graph: GraphData, opts: DetectCommunitiesOptio
           size: rest.length,
         });
       }
-      const childCounts = new Map<string, number>();
-      for (const ch of children) childCounts.set(ch.label, (childCounts.get(ch.label) ?? 0) + 1);
-      for (const ch of children) {
-        if ((childCounts.get(ch.label) ?? 0) > 1) ch.label = `${ch.label}·${ch.size}`;
-      }
+      disambiguateLabels(children);
       c.children = children;
     }
   }
@@ -412,35 +411,15 @@ function defaultHubThreshold(degrees: number[]): number {
 }
 
 /**
- * 唯一命名则返回，否则 null（调用方退化到下一档）：
- * 目录前缀众数（path 前 folderDepth 段；文件直接在浅目录时取可用的最深目录，
- * 无目录记 '' 桶；'' 赢=无文件夹结构 → null）→ nodeType 众数（并列/全无 → null）。
- * 一级 depth=1（顶层文件夹），子域 depth=2（如 molio-factory/V1.6）。
+ * 唯一众数（剔除集版）：出现最多的值唯一且不在剔除集 → 该值；并列/空 → null。
+ * 「并列即无」沿用现行口径——簇确实横跨两类时不硬选。
  */
-function clusterName(memberIds: string[], nodeByKey: Map<string, GraphNode>, folderDepth = 1): string | null {
-  const folder = uniqueMajority(
-    memberIds.map((k) => prefixFolder(nodeByKey.get(k)?.path ?? k, folderDepth)),
-    '',
-  );
-  if (folder !== null) return folder;
-  const nodeTypes = memberIds
-    .map((k) => nodeByKey.get(k)?.nodeType)
-    .filter((t): t is string => !!t);
-  return uniqueMajority(nodeTypes, null);
-}
-
-/** path 的前 depth 级目录；可用的目录级数不足时取全部目录级，无目录 → '' */
-function prefixFolder(path: string, depth: number): string {
-  const segs = path.split('/');
-  const n = Math.min(depth, segs.length - 1);
-  return n <= 0 ? '' : segs.slice(0, n).join('/');
-}
-
-/** 众数唯一且不等于排除值 → 该值；并列/空/命中排除值 → null */
-function uniqueMajority(values: string[], excluded: string | null): string | null {
-  if (values.length === 0) return null;
+function uniqueMajorityEx(values: readonly string[], excluded: ReadonlySet<string>): string | null {
   const tally = new Map<string, number>();
-  for (const v of values) tally.set(v, (tally.get(v) ?? 0) + 1);
+  for (const v of values) {
+    if (!v || excluded.has(v)) continue;
+    tally.set(v, (tally.get(v) ?? 0) + 1);
+  }
   let best: string | null = null;
   let bestCount = 0;
   let ties = 0;
@@ -453,6 +432,208 @@ function uniqueMajority(values: string[], excluded: string | null): string | nul
       ties++;
     }
   }
-  if (ties !== 1 || best === null || best === excluded) return null;
-  return best;
+  return ties === 1 ? best : null;
 }
+
+// ── 簇命名「类别 · 代表篇」（设计 docs/2026-12-11-graph-cluster-naming-design.md §4.1）───
+
+/** 两段名分隔符（带空格），与消歧后缀「·成员数」（无空格）视觉可分 */
+const LABEL_SEP = ' · ';
+/** 通用标签/容器目录的「超过一半」门槛（同一比例，§六.1） */
+const GENERIC_SHARE = 0.5;
+/** 约定结构目录：装的是「库级容器」不是主题，不成名。= wiki 构建约定 §2 的类型目录
+ *  （含 meta）+ 三个顶层容器（wiki；raw=只读原始资料；docling_output=受保护目录，
+ *  与 core/knowledge.ts PROTECTED_DIRS 同清单）。 */
+const STRUCTURAL_DIRS: ReadonlySet<string> = new Set([
+  'wiki',
+  'raw',
+  'docling_output',
+  'wiki/sources',
+  'wiki/entities',
+  'wiki/concepts',
+  'wiki/comparisons',
+  'wiki/questions',
+  'wiki/meta',
+]);
+
+interface LabelDraft {
+  c: GraphCluster;
+  dirC: string | null;
+  tagC: string | null;
+  /** 类别段（两段名的前半；仅代表篇/兜底时 ''） */
+  catPrefix: string;
+  repKey: string | null;
+  label: string;
+}
+
+/** 给同一级的真簇定标签（targets 原地写 label）。设计 §4.1：
+ *  目录众数在同级唯一 → 目录名（与旧规则逐字同）；否则标签众数（剔除通用标签）→
+ *  类别唯一仅类别、重名「类别 · 代表篇」；无类别 → 代表篇；都没有 → fallbackOf。
+ *  残余重名（同名组）：代表篇改「目录/文件名」——从各代表篇路径的共同上级目录往下，
+ *  取到刚好能把这组区分开的那一级（V1.4/four-gate-system）；仍重名交由 ·成员数 兜底。
+ *
+ *  - universe：本调用图的节点全集（顶层=全部真实节点；子域调用=父簇成员）——通用
+ *    标签与容器目录②都按它算，子层以簇成员为全集（父级通用标签在子层自然剔除）。
+ *  - folderDepth：目录前缀级数（一级 1 / 子域 2，现行口径）。
+ *  - 确定性：一切遍历按 targets 传入序（调用方保证 id 升序）；代表篇平票取最小 key；
+ *    残余组按首个成员在 targets 中的位置排序后定候选。
+ */
+function labelClusters(
+  targets: readonly GraphCluster[],
+  nodeByKey: ReadonlyMap<string, GraphNode>,
+  universe: readonly string[],
+  edges: ReadonlyArray<GraphEdge>,
+  folderDepth: number,
+  fallbackOf: (c: GraphCluster) => string,
+): void {
+  if (targets.length === 0) return;
+  // 通用标签：出现在 >一半「带标签页面」上（universe 内）→ 库名级，不成类别
+  const tagTally = new Map<string, number>();
+  let taggedCount = 0;
+  for (const k of universe) {
+    const tags = nodeByKey.get(k)?.tags;
+    if (!tags?.length) continue;
+    taggedCount++;
+    for (const t of new Set(tags)) tagTally.set(t, (tagTally.get(t) ?? 0) + 1);
+  }
+  const genericTags = new Set(
+    [...tagTally].filter(([, n]) => n / taggedCount > GENERIC_SHARE).map(([t]) => t),
+  );
+  // 容器目录：固定清单 ∪ 容纳 >一半全集节点的目录前缀
+  const containers = new Set(STRUCTURAL_DIRS);
+  const dirTallyU = new Map<string, number>();
+  let universeCount = 0;
+  for (const k of universe) {
+    const n = nodeByKey.get(k);
+    if (!n) continue;
+    universeCount++;
+    const d = prefixFolder(n.path, folderDepth);
+    if (d) dirTallyU.set(d, (dirTallyU.get(d) ?? 0) + 1);
+  }
+  for (const [d, n] of dirTallyU) {
+    if (universeCount > 0 && n / universeCount > GENERIC_SHARE) containers.add(d);
+  }
+  // 全集内邻接（两端都在全集内的边）：簇内度数 = 邻居 ∩ 簇成员
+  const universeSet = new Set(universe);
+  const adjacency = new Map<string, Set<string>>();
+  for (const k of universe) adjacency.set(k, new Set());
+  for (const e of edges) {
+    if (e.source === e.target) continue;
+    if (!universeSet.has(e.source) || !universeSet.has(e.target)) continue;
+    adjacency.get(e.source)?.add(e.target);
+    adjacency.get(e.target)?.add(e.source);
+  }
+
+  const drafts: LabelDraft[] = targets.map((c) => ({
+    c,
+    dirC: null,
+    tagC: null,
+    catPrefix: '',
+    repKey: null,
+    label: '',
+  }));
+  for (const d of drafts) {
+    d.dirC = uniqueMajorityEx(
+      d.c.memberIds.map((k) => prefixFolder(nodeByKey.get(k)?.path ?? k, folderDepth)),
+      containers,
+    );
+    d.tagC = uniqueMajorityEx(
+      d.c.memberIds.flatMap((k) => nodeByKey.get(k)?.tags ?? []),
+      genericTags,
+    );
+  }
+  // 同级唯一性：只在 targets（同层真簇，不含「其他」容器）之间比
+  const dirDup = new Map<string, number>();
+  const tagDup = new Map<string, number>();
+  for (const d of drafts) {
+    if (d.dirC) dirDup.set(d.dirC, (dirDup.get(d.dirC) ?? 0) + 1);
+    if (d.tagC) tagDup.set(d.tagC, (tagDup.get(d.tagC) ?? 0) + 1);
+  }
+  // 代表篇：簇内度数最高（跳过教材/总览/热缓存页，全跳过则不过滤；平票取最小 key）
+  for (const d of drafts) {
+    const memberSet = new Set(d.c.memberIds);
+    const deg = new Map<string, number>();
+    for (const k of d.c.memberIds) {
+      let n = 0;
+      for (const nb of adjacency.get(k) ?? []) if (memberSet.has(nb)) n++;
+      deg.set(k, n);
+    }
+    const ranked = [...d.c.memberIds].sort((a, b) => (deg.get(b)! - deg.get(a)!) || (a < b ? -1 : 1));
+    d.repKey = ranked.find((k) => {
+      const n = nodeByKey.get(k);
+      if (!n) return false;
+      if (n.nodeType === 'source' || n.nodeType === 'overview') return false;
+      if (n.label.toLowerCase() === 'hot') return false; // hot.md：约定 §5 热缓存页
+      return true;
+    }) ?? ranked[0] ?? null;
+  }
+  // 组名（§4.1 表）
+  for (const d of drafts) {
+    const repLabel = d.repKey ? nodeByKey.get(d.repKey)?.label ?? null : null;
+    if (d.dirC && (dirDup.get(d.dirC) ?? 0) === 1) {
+      d.label = d.dirC; // 目录可区分 → 沿用目录名（反目标 2）
+      d.catPrefix = '';
+    } else if (d.tagC && (tagDup.get(d.tagC) ?? 0) === 1) {
+      d.label = d.tagC;
+      d.catPrefix = '';
+    } else if (d.tagC && repLabel) {
+      d.label = `${d.tagC}${LABEL_SEP}${repLabel}`;
+      d.catPrefix = `${d.tagC}${LABEL_SEP}`;
+    } else if (d.dirC && repLabel) {
+      d.label = `${d.dirC}${LABEL_SEP}${repLabel}`;
+      d.catPrefix = `${d.dirC}${LABEL_SEP}`;
+    } else if (repLabel) {
+      d.label = repLabel;
+      d.catPrefix = '';
+    } else {
+      d.label = fallbackOf(d.c);
+      d.catPrefix = '';
+    }
+  }
+  // 残余重名：同名组的代表篇带目录（从共同上级往下取刚好区分的一级）
+  const groups = new Map<string, LabelDraft[]>();
+  for (const d of drafts) {
+    const g = groups.get(d.label);
+    if (g) g.push(d);
+    else groups.set(d.label, [d]);
+  }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const segsList = g.map((d) => (d.repKey ? nodeByKey.get(d.repKey)?.path.split('/').slice(0, -1) ?? [] : []));
+    let common = 0;
+    while (segsList.every((s) => s[common] !== undefined && s[common] === segsList[0]![common])) common++;
+    const maxLen = Math.max(...segsList.map((s) => s.length));
+    for (let len = common + 1; len <= maxLen; len++) {
+      const cands = g.map((d, i) => {
+        const rep = d.repKey ? nodeByKey.get(d.repKey)?.label ?? '' : '';
+        return `${d.catPrefix}${segsList[i]!.slice(common, len).join('/')}/${rep}`;
+      });
+      if (new Set(cands).size === g.length) {
+        g.forEach((d, i) => {
+          d.label = cands[i]!;
+        });
+        break;
+      }
+    }
+    // 未消掉（rep 路径理论必异，防御）：保持原名，交由调用方「·成员数」兜底
+  }
+  for (const d of drafts) d.c.label = d.label;
+}
+
+/** 同级标签的「·成员数」最后兜底（现行机制原样保留） */
+function disambiguateLabels(clusters: readonly GraphCluster[]): void {
+  const counts = new Map<string, number>();
+  for (const c of clusters) counts.set(c.label, (counts.get(c.label) ?? 0) + 1);
+  for (const c of clusters) {
+    if ((counts.get(c.label) ?? 0) > 1) c.label = `${c.label}·${c.size}`;
+  }
+}
+
+/** path 的前 depth 级目录；可用的目录级数不足时取全部目录级，无目录 → '' */
+function prefixFolder(path: string, depth: number): string {
+  const segs = path.split('/');
+  const n = Math.min(depth, segs.length - 1);
+  return n <= 0 ? '' : segs.slice(0, n).join('/');
+}
+
+
