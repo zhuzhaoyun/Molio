@@ -32,7 +32,8 @@ export function sameGraph(a: GraphData, b: GraphData): boolean {
     const n = a.nodes[i], m = b.nodes[i];
     if (n.key !== m.key) return graphFingerprint(a) === graphFingerprint(b);
     if (n.label !== m.label || n.path !== m.path || n.linkCount !== m.linkCount ||
-        (n.nodeType ?? '') !== (m.nodeType ?? '') || !!n.deadLink !== !!m.deadLink) return false;
+        (n.nodeType ?? '') !== (m.nodeType ?? '') || !!n.deadLink !== !!m.deadLink ||
+        (n.tags ?? []).join('\u0001') !== (m.tags ?? []).join('\u0001')) return false;
   }
   for (let i = 0; i < a.edges.length; i++) {
     const e = a.edges[i], f = b.edges[i];
@@ -77,10 +78,12 @@ export function graphFingerprint(data: GraphData): string {
   /** 逐字段 netstring 拼接——排序与写出都以整个实体为单位，字段间不会串味。 */
   const join = (fields: string[]) => fields.map((f) => `${f.length}:${f}`).join('');
 
-  put('v1');
+  // v2：纳入 tags（簇名「类别 · 代表篇」由标签参与生成——只改标签的新图必须
+  // 重推，否则画布持旧簇名直到下次结构变化；设计 docs/2026-12-11 §4.3.3）
+  put('v2');
 
   const nodes = data.nodes
-    .map((n) => join([n.key, n.label, n.path, String(n.linkCount), n.nodeType ?? '', n.deadLink ? '1' : '0']))
+    .map((n) => join([n.key, n.label, n.path, String(n.linkCount), n.nodeType ?? '', n.deadLink ? '1' : '0', (n.tags ?? []).join('\u0001')]))
     .sort();
   put(String(nodes.length));
   for (const n of nodes) put(n);

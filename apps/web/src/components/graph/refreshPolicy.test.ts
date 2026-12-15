@@ -31,6 +31,8 @@ it('快速比对与指纹一致，覆盖重排、节点属性、边、焦点和�
     structuredClone(graph),
     { ...graph, nodes: [...graph.nodes].reverse() },
     { ...graph, nodes: graph.nodes.map(n => ({ ...n, nodeType: 'wiki' })) },
+    { ...graph, nodes: graph.nodes.map(n => ({ ...n, tags: ['化学'] })) },
+    { ...graph, nodes: graph.nodes.map(n => ({ ...n, tags: ['化学'] })), edges: [{ source: 'b.md', target: 'a.md' }] },
     { ...graph, edges: [{ source: 'b.md', target: 'a.md' }] },
     { ...graph, focusNodes: ['b.md'] },
     { ...graph, deadLinks: [{ sourceFile: 'b.md', targetName: 'c' }] },
@@ -38,6 +40,15 @@ it('快速比对与指纹一致，覆盖重排、节点属性、边、焦点和�
   for (const next of cases) {
     assert.equal(sameGraph(graph, next), graphFingerprint(graph) === graphFingerprint(next));
   }
+});
+
+it('只改 tags：快速比对判变化、指纹变化（v2）——簇名由标签参与生成，改标签必须刷新', () => {
+  const graph = makeGraph();
+  const retagged = makeGraph({ nodes: [{ key: 'a.md', label: 'a', path: 'a.md', linkCount: 1, tags: ['电化学'] }, { key: 'b.md', label: 'b', path: 'b.md', linkCount: 1 }] });
+  assert.notEqual(graphFingerprint(graph), graphFingerprint(retagged));
+  assert.equal(sameGraph(graph, retagged), false);
+  // 不带 tags ↔ 带 tags 也算变化（标签增删同义）
+  assert.equal(sameGraph(retagged, structuredClone(retagged)), true, '相同 tags 不误报');
 });
 
 describe('graphFingerprint', () => {
