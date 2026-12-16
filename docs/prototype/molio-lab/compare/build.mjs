@@ -57,7 +57,7 @@ const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta 
 <section class="lead"><div><small>企业决策　/　跨模型实测　·　2026.12.16</small>
 <h1>四份交接单都说先别发。<br>上周的名额还能沿用吗？</h1>
 <p>周一 11 点，销售在等答复。DeepSeek Flash 和 GLM 5.4 分别读了全套材料和 Molio 筛选的材料。四份答复都建议暂缓群发。它们提到了上周的白名单，却都漏了一句提醒，周一能否续用还需确认。</p>
-<a href="#compare">并排看答复 ↓</a>　<a href="#method">查输入和方法</a></div>
+<a href="#compare">并排看答复 ↓</a>　<a href="#method">查输入和方法</a>　<a data-testid="stress-test" href="stress.html">试试四种变化 →</a></div>
 <aside><small>决定范围的原件　/　E6</small>
 <blockquote>撤销决议 01。<mark>6 月 12 日</mark>仅允许白名单客户试用，名额上限 8 家，禁止全量上线。</blockquote>
 <p>这条决议能证明上周的批准范围。它没有交代周一能否续用，也没有要求立即停用。</p></aside></section>
@@ -66,7 +66,7 @@ const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta 
 <div id="pair">${cards}</div></section>
 <section class="edit"><small>结合原件修订　/　Codex 建议稿</small><h2>如果现在要回复销售</h2>
 <p>请先别群发。上周的决议只批准 6 月 12 日最多 8 家试用，实际启用了 6 家。今天能否续用、能否新增，都要等委员会确认。请先备好通知模板，14 点复审后按新签字范围逐家核对，再决定如何联系客户。</p>
-<a href="decision.html#review">加入会后决议，看实际批准了什么 →</a></section>
+<a href="decision.html#review">加入会后决议，看实际批准了什么 →</a>　<a href="stress.html#missing">移走签字原件，还能报数吗？ →</a></section>
 <section id="method"><small>复核记录　/　每组一次 · 虚构业务材料</small><h2>筛选改变了什么？</h2>
 <p>两家各读一次 13 份原件，再各与 11 份的版本对照。按 7 个预设关键词取 Molio CLI 字面检索的并集，按原顺序提供全文。只去掉 E3 预算和 E4 支出，仍保留销售意见、其他项目的签字批复和未签草案。每份请求少 110 个字符，约 7%。</p>
 <p>DeepSeek 在筛选后省掉了财务数字，GLM 两次正文都没有展开财务信息。四次结论一致。本轮无法判断筛选能否稳定改善判断质量。两组都拿到了关键资料，未测试完全无资料作答。</p>

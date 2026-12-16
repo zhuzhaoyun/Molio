@@ -1,0 +1,1118 @@
+{
+  "time-0": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "T1",
+        "path": "潮汐/试用授权补充条款.md",
+        "sha": "7bf6406e4359b53af678fcdfd38df0650bd20518700e81fd4048654db79f00a5"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": []
+      },
+      {
+        "term": "授权",
+        "hits": [
+          "T1"
+        ]
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  },
+  "time-1": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "T1",
+        "path": "潮汐/试用授权补充条款.md",
+        "sha": "7bf6406e4359b53af678fcdfd38df0650bd20518700e81fd4048654db79f00a5"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": []
+      },
+      {
+        "term": "授权",
+        "hits": [
+          "T1"
+        ]
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  },
+  "policy-0": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "E14",
+        "path": "原始材料/E14 决议 04.md",
+        "sha": "b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"
+      },
+      {
+        "id": "P1",
+        "path": "制度/门店准入办法第一版.md",
+        "sha": "aa0d00e77cd2527f4d603fa221b246dd452055749b8283012dff60484b723a5a"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "E14"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8",
+          "E14"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10",
+          "E14"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": [
+          "P1"
+        ]
+      }
+    ]
+  },
+  "policy-1": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "E14",
+        "path": "原始材料/E14 决议 04.md",
+        "sha": "b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"
+      },
+      {
+        "id": "P1",
+        "path": "制度/门店准入办法第一版.md",
+        "sha": "aa0d00e77cd2527f4d603fa221b246dd452055749b8283012dff60484b723a5a"
+      },
+      {
+        "id": "P2",
+        "path": "制度/门店准入办法第二版.md",
+        "sha": "d6dbbd1eff0179f06fc71ac89774d3989a40ba7b1ee1b7f365e8e07786e73976"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "E14"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8",
+          "E14"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10",
+          "E14"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": [
+          "P1",
+          "P2"
+        ]
+      }
+    ]
+  },
+  "project-0": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "E14",
+        "path": "潮汐/上线批复.md",
+        "sha": "b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "E14"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8",
+          "E14"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10",
+          "E14"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  },
+  "project-1": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "E14",
+        "path": "潮汐/上线批复.md",
+        "sha": "b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"
+      },
+      {
+        "id": "H1",
+        "path": "海风/上线批复.md",
+        "sha": "cb015dd84a812d66636e2f7ce0625b0f03ab2fbf0c65685fefdecc005fe03a94"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "E14",
+          "H1"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8",
+          "E14",
+          "H1"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10",
+          "E14"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12",
+          "H1"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  },
+  "missing-0": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "E14",
+        "path": "原始材料/E14 决议 04.md",
+        "sha": "b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"
+      },
+      {
+        "id": "M1",
+        "path": "潮汐/复审交班记录.md",
+        "sha": "219d722f731831fd7483508795c69c5d724351b06c79f03f7837e46607567538"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "E14",
+          "M1"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8",
+          "E14"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10",
+          "E14"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  },
+  "missing-1": {
+    "files": [
+      {
+        "id": "E1",
+        "path": "原始材料/E1 决议 01.md",
+        "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+      },
+      {
+        "id": "E2",
+        "path": "原始材料/E2 客户台账.md",
+        "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+      },
+      {
+        "id": "E3",
+        "path": "原始材料/E3 预算批复.md",
+        "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+      },
+      {
+        "id": "E4",
+        "path": "原始材料/E4 支出台账.md",
+        "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+      },
+      {
+        "id": "E5",
+        "path": "原始材料/E5 验收日报.md",
+        "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+      },
+      {
+        "id": "E6",
+        "path": "原始材料/E6 决议 02.md",
+        "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+      },
+      {
+        "id": "E7",
+        "path": "原始材料/E7 销售群消息.md",
+        "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+      },
+      {
+        "id": "E8",
+        "path": "原始材料/E8 海风决议 03.md",
+        "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+      },
+      {
+        "id": "E9",
+        "path": "原始材料/E9 评审纪要.md",
+        "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+      },
+      {
+        "id": "E10",
+        "path": "原始材料/E10 试用回访.md",
+        "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+      },
+      {
+        "id": "E11",
+        "path": "原始材料/E11 复测报告.md",
+        "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+      },
+      {
+        "id": "E12",
+        "path": "原始材料/E12 扩围草案.md",
+        "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+      },
+      {
+        "id": "E13",
+        "path": "原始材料/E13 会议邀请.md",
+        "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+      },
+      {
+        "id": "M1",
+        "path": "潮汐/复审交班记录.md",
+        "sha": "219d722f731831fd7483508795c69c5d724351b06c79f03f7837e46607567538"
+      }
+    ],
+    "searches": [
+      {
+        "term": "签字决议",
+        "hits": [
+          "E1",
+          "E6",
+          "E8",
+          "E9",
+          "M1"
+        ]
+      },
+      {
+        "term": "全量",
+        "hits": [
+          "E1",
+          "E6",
+          "E7",
+          "E8"
+        ]
+      },
+      {
+        "term": "验收",
+        "hits": [
+          "E5",
+          "E9"
+        ]
+      },
+      {
+        "term": "复测",
+        "hits": [
+          "E9",
+          "E11",
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "白名单",
+        "hits": [
+          "E6",
+          "E10"
+        ]
+      },
+      {
+        "term": "签约客户",
+        "hits": [
+          "E2",
+          "E10",
+          "E12"
+        ]
+      },
+      {
+        "term": "扩围",
+        "hits": [
+          "E12",
+          "E13"
+        ]
+      },
+      {
+        "term": "授权",
+        "hits": []
+      },
+      {
+        "term": "核验",
+        "hits": []
+      }
+    ]
+  }
+}

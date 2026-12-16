@@ -31,7 +31,7 @@ const models=read('lab/models.html')
  .replace('../images/home/logo-mark.png',logo)
  .replace('</body>',()=>'<script>'+script+'</script></body>')
 const entries={'index.html':home,'lab/index.html':read('lab/index.html'),'lab/models.html':models}
-for(const file of ['research','writing','decision','compare'])entries['lab/'+file+'.html']=read('lab/'+file+'.html')
+for(const file of ['research','writing','decision','compare','stress'])entries['lab/'+file+'.html']=read('lab/'+file+'.html')
 for(const name of ['官网试验.md','v2/paired.json','v2/rerank.json']){
  entries[name.split('/').pop()]=readFileSync(new URL(name,import.meta.url),'utf8')
 }

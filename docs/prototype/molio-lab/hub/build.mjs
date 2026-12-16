@@ -79,6 +79,7 @@ const html=`<!doctype html>
 </section>
 <section id="models" aria-labelledby="bench">
 <a class="featured" data-testid="enterprise-compare" href="compare.html"><span>企业实测　/　DeepSeek Flash × GLM 5.4</span><b>两个模型接手同一个项目，四份交接单都漏了什么？ →</b></a>
+<a class="featured" data-testid="enterprise-stress" href="stress.html"><span>企业知识库　/　四组检索对照</span><b>授权到期、制度换版、同名批复、原件缺失，销售还能照办吗？ →</b></a>
 <div><div class="kicker">模型评测　 /　 GLM 5.4 · ${issue.date.replaceAll('-','.')}</div>
 <h2 id="bench">给同一个模型不同的材料，<br>答案会变好吗？</h2>
 <p>同一组《资治通鉴》问题，分三种方式各答一次。<a href="models.html#q09">第 9 题</a>找回了关键原文，<a href="models.html#q04">第 4 题</a>却在检索后引错了原文。</p>
