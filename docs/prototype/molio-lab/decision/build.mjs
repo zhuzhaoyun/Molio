@@ -54,6 +54,7 @@ const html=`<!doctype html>
 </aside>
 </div>
 <div class="handoff panel"><div><small>项目负责人　/　建议行动</small><ul id="tasks"></ul></div><div><small>销售群　/　内部消息草稿</small><p id="message"></p></div></div>
+<p class="hint"><a href="compare.html">看 DeepSeek Flash 和 GLM 5.4 写的四份会前交接单 →</a></p>
 <div class="row between exports"><span id="saved"></span><button id="download" class="primary">下载这版交接单 ↓</button></div>
 </section></div>
 <section class="wrap" id="vault">
