@@ -1,0 +1,42 @@
+.intro{padding:34px 0 25px}
+.intro h1{margin:6px 0;font-size:clamp(29px,3.7vw,46px)}
+.intro p{margin:0;color:#50656b}
+#scenarios{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid #b2bfbf}
+#scenarios a{text-align:center;padding:12px 2px;font-size:17px;border-bottom:3px solid transparent;color:#56696c}
+#scenarios [aria-current]{color:#954825;border-color:#ad4b2a;background:#f5ecde}
+#desk{display:grid;grid-template-columns:1fr 1fr;gap:4%;padding:36px 0;align-items:start}
+.work h2{font-size:clamp(23px,2.3vw,28px);margin-top:6px}
+.reply{margin-top:24px;border-left:3px solid #3c7369;padding-left:20px}
+.reply small{color:#47716c}
+.reply h3{font-size:24px;line-height:1.45}
+.reply p{margin:6px 0}
+.sheet{padding:24px 28px;background:#fffaf0;border:1px solid #dacdb5;box-shadow:4px 5px #f2e7d6,8px 10px #ece5d6;min-width:0}
+#status{background:#dcebe5;padding:2px 9px;color:#1a5a52;border-radius:5px;font-size:14px}
+#status.miss{color:#8f431d;background:#f7e2cb}
+#refs,#terms>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 0;border-bottom:1px solid #dedacf}
+[data-doc]{padding:4px 8px;border-radius:4px;font-size:14px}
+#paper{margin-top:15px}
+#path{font:600 14px system-ui;color:#855239}
+#source{font:17px/1.67 "Songti SC",STSong,serif;white-space:pre-wrap;margin-top:12px}
+#source::first-line{font-weight:bold}
+#lookup{border-top:1px solid #cbd4d2;padding:26px 0 32px}
+#lookup .options{margin:0}
+#result{margin-top:17px;display:flex;gap:8px 24px;padding:16px 21px;border-radius:7px;background:#e5eeeb;color:#24534b;flex-wrap:wrap}
+#result.warn{background:#f8ead6;color:#82421e}
+#terms b{font-size:14px}
+#lookup p{color:#465b62}
+.edit pre{background:#fff;padding:15px;border-radius:7px}
+#download{background:#1f5267;color:#fff;border-radius:7px;padding:11px 20px}
+footer{margin-top:32px}
+@media(max-width:850px){
+#desk{grid-template-columns:1fr;gap:20px;padding-top:22px}
+#scenarios{grid-template-columns:repeat(2,1fr)}
+#scenarios a{font-size:15px}
+.intro{padding:20px 0}.intro h1,.intro p,.work h2{text-wrap:balance}
+.sheet{padding:18px 16px}
+#source{font-size:16px}
+.options{display:flex}
+.options button{padding:9px 10px}
+#lookup .options button{flex:auto}
+#result{padding:13px}
+}
