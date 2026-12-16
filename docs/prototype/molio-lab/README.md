@@ -1,5 +1,19 @@
 # Molio Lab 离线原型
 
+## 2026 年 12 月 17 日进度
+
+第一阶段完成实验室入口、史料研究、个人写作和企业复审实录。第二阶段完成企业知识库的两轮双模型实测。下列页面可离线查看，打开页面不会发送模型请求。
+
+| 页面 | 已验证的范围 | 如何复核 |
+| --- | --- | --- |
+| [会前交接单](../../../apps/landing-page/lab/compare.html) | 两家各用 13 份原件和筛选后的 11 份各写一次。四份都建议暂缓群发，均未明确提醒周一续用需要确认 | [原答与复核方式](compare/README.md) |
+| [四组检索对照](../../../apps/landing-page/lab/stress.html) | 8 个独立模拟库，7 词与 9 词两种检索。补搜找回了授权附件和准入制度，无法补回缺失的签字件 | [材料和复现方法](stress/README.md) |
+| [双模型实测](../../../apps/landing-page/lab/trial.html) | 两家各 8 份答复，均使用 9 词检索结果。制度换版和同名文件处理符合预期。时限与缺件场景暴露出误判和前后矛盾 | [原始答复](stress/responses.json)及[逐条点评](stress/review.mjs) |
+
+两轮共 20 次独立请求，全部采用虚构项目材料。每个条件只测一次。点评来自 Codex，尚未进行独立盲评。两轮的任务和输入不同，不能合并为模型总分。第二轮没有无检索对照，无法归因于检索改善。后续时效、结论一致性、证据充分性检查单独验证，保留本阶段的原答与点评。
+
+## 入口与复现
+
 从 [Molio Lab 首页](../../../apps/landing-page/lab/index.html) 进入[企业决策](../../../apps/landing-page/lab/decision.html)、[个人写作](../../../apps/landing-page/lab/writing.html)、[史料研究](../../../apps/landing-page/lab/research.html)或[模型评测](../../../apps/landing-page/lab/models.html#q09)。每份预览直接取自对应实录导出的 Markdown，评测矩阵取自 issue-01.js 的逐题判定。
 
 在本目录运行 `node hub/build.mjs` 更新首页。三期来源记录、稿件或模型快照变化后都需重建。用 `node hub/build.mjs --check` 验证当前产物，用 `node --test hub/browser.test.mjs site.test.mjs writing/browser.test.mjs decision/browser.test.mjs` 检查浏览器交互。导出离线预览时运行 `node preview-site.mjs /path/to/export`，解压 Molio-Lab.zip，从 lab/index.html 进入。原评测链接中的 #q01 至 #q10、#try01 至 #try10、#method 会转向 models.html 并保留位置。矩阵链接在题号后附组号，依次为直接作答、整句检索、拆词检索。
