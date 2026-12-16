@@ -1,0 +1,31 @@
+<svg viewBox="0 0 360 205" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <linearGradient id="cover" x2=".15" y2="1"><stop stop-color="#f7d39a"/><stop offset="1" stop-color="#daa96c"/></linearGradient>
+  <pattern id="mesh" x="0" y="0" width="19" height="19" patternUnits="userSpaceOnUse"><path d="M0 19V0h19" fill="none" stroke="#6a9cb0" opacity=".45"/></pattern>
+ </defs>
+ <circle cx="182" cy="105" r="98" fill="#c6dce1"/>
+ <path fill="url(#mesh)" d="M32 40h300v129H32z"/>
+ <g transform="rotate(-7 180 138)">
+  <ellipse cx="179" cy="183" rx="123" ry="7" fill="#294859" opacity=".13"/>
+  <path d="M65 72q0-8 8-8h53l12 13h131q8 0 8 8v94H65z" fill="#16465b"/>
+  <path d="M64 82h215v98H64z" fill="#2d6480"/>
+  <path d="M79 56h136v108H79z" fill="#fcdfa9" transform="rotate(-6 79 56)"/>
+ </g>
+ <g transform="rotate(8 203 88)">
+  <rect x="121" y="25" width="143" height="132" rx="2" fill="#5b6665" opacity=".18"/>
+  <rect x="118" y="21" width="143" height="134" rx="2" fill="#fffdf5"/>
+  <rect x="135" y="37" width="31" height="5" fill="#2f5c70"/>
+  <path d="M135 50h107" stroke="#7d999c"/>
+  <path d="M135 65h67m-67 8h99m-99 8h59m-59 9h48" stroke="#bac4b9" stroke-width="3"/>
+  <rect x="160" y="69" width="57" height="7" fill="#efbe59" opacity=".8"/>
+  <g transform="rotate(-17 229 90)" fill="none" stroke="#c44a2d"><rect x="203" y="79" width="52" height="21" rx="1" stroke-width="1.5"/><path d="M206 81h46v17h-46z"/><text x="210" y="94" fill="#ae432c" stroke="none" font-family="Songti SC,serif" font-size="12" font-weight="bold">未签字</text></g>
+  <path fill="none" stroke="#78969e" stroke-width="2.2" stroke-linecap="round" d="M228 20v-4a6 6 0 0 1 12 0v19a4 4 0 0 1-8 0V21"/>
+ </g>
+ <g transform="rotate(-7 180 138)">
+  <path fill="#173343" opacity=".12" d="M65 178l13-56 77-4 14-8h127l-16 69z"/>
+  <path fill="url(#cover)" d="M65 180l14-52q1-5 7-5h66l16-11h124q7 0 5 7l-17 61z"/>
+  <rect x="97" y="140" width="73" height="23" rx="1" fill="#fff3d9" transform="skewX(-3)"/>
+  <text x="99" y="156" fill="#845034" font-family="Georgia" font-size="13" font-weight="bold" letter-spacing="1">06 / 15</text>
+  <path d="M212 155h51m-51 5h38" stroke="#9e683b" opacity=".6"/>
+ </g>
+</svg>

@@ -1,0 +1,97 @@
+*{box-sizing:border-box}
+:root{--paper:#faf8f3;--ink:#24281f;--accent:#994827;--pine:#245447;--rule:#e2dbc9;--muted:#685e50;--serif:"Songti SC","Noto Serif CJK SC","SimSun",serif}
+body{background:var(--paper);margin:0;color:var(--ink);font:16px/1.82 system-ui,"PingFang SC",sans-serif}
+.wrap{width:min(1140px,90%);margin:auto}
+.row,nav,.actions,.strip{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.row{justify-content:space-between}
+header{background:var(--paper);border-bottom:1px solid var(--rule)}
+header .row{padding:16px 0}
+a{color:var(--accent);text-decoration:none;font-weight:550;font-size:15px}
+a:hover{text-decoration:underline}
+.brand{display:flex;align-items:center;gap:6px;font:bold 27px Georgia,serif;color:var(--ink)}
+.brand i,.eyebrow{color:var(--accent)}
+nav{gap:26px}nav a:not(:last-child){color:#514c43}
+.hero{background:#f4ebdb;border-bottom:1px solid #e7dac6}
+.heroGrid,.page{display:grid;grid-template-columns:1.22fr 1fr;align-items:center;gap:4%}
+.heroGrid{padding:46px 0}
+.plate{width:100%;display:block}
+.eyebrow{font-size:14px;letter-spacing:.055em;font-weight:600}
+.eyebrow b{font-size:13px;background:var(--accent);color:#fffcf2;padding:4px 9px;border-radius:3px}
+h1,h2,h3,p,blockquote{margin:0}
+h1,h2,h3{font-family:var(--serif);line-height:1.38;text-wrap:balance}
+h1{font-size:clamp(32px,3.5vw,49px);margin:17px 0}
+.hero p{font-size:17px;line-height:1.9;color:#524939}
+button,input,.button{font:550 15px/1.5 system-ui;border-radius:9px;padding:10px 16px;border:1px solid #cfc3ae;color:var(--pine);background:#fffdf7;cursor:pointer}
+.button{background:var(--pine);color:white;border-color:var(--pine);padding:12px 21px}
+.button:hover,button:hover{border-color:var(--pine);text-decoration:none;box-shadow:0 2px 7px #634d271e}
+.actions{gap:12px;margin:20px 0 0}
+.strip{padding:22px 0;border-bottom:1px solid var(--rule);color:#5a5347;font-size:15px;justify-content:space-between}
+.strip b{color:var(--ink)}
+.strip span:before{content:"↳";color:var(--accent);margin-right:10px}
+.page{grid-template-columns:190px minmax(0,775px);align-items:start;justify-content:center;column-gap:8%;padding:56px 0 36px}
+aside{position:sticky;top:36px}
+aside a{display:block;padding:10px 0;color:#4b453c}
+aside small{display:block;margin:0 0 8px}
+.asideNote{font-size:14px;color:var(--muted);padding:16px 0;margin-top:14px;border-top:1px solid var(--rule)}
+small,.caption,footer{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+h2{font-size:clamp(27px,3vw,36px);margin:10px 0 18px}
+h3{font-size:22px}
+.paper section{padding-bottom:56px;scroll-margin-top:26px}
+article{display:grid;grid-template-columns:78px minmax(0,1fr);gap:20px;padding:25px 0;border-top:1px solid var(--rule);scroll-margin-top:24px}
+.year{font:24px/1.35 Georgia,serif;color:var(--accent)}
+.year small{display:block;font:14px/1.8 system-ui}
+.intro{font:19px/1.95 var(--serif);margin-bottom:22px}
+.entry p,.conclusion p{margin-top:9px}
+blockquote,.sheet p{font:18px/1.9 var(--serif);color:#393324}
+blockquote{padding:0 16px;border-left:3px solid #c68a59;margin:15px 0}
+summary{cursor:pointer;color:var(--accent);font-weight:550;font-size:14px}
+summary:hover{text-decoration:underline}
+.sheet{margin-top:13px;border:1px solid var(--rule);border-radius:9px;padding:20px;background:#fffdf6}
+.sheet p{margin:10px 0 14px;font-size:17px}
+.sheet div{font-size:15px;margin-bottom:12px}
+.variant{color:#7d4725}
+mark{background:#fae3ad;color:inherit}
+.conclusion{border:1px solid #cfdacd;background:#e8eee6;color:#234b40;border-radius:12px;padding:24px 28px}
+.conclusion b{font:600 22px/1.5 var(--serif)}
+.bridge{margin:-5px 0 24px;color:var(--muted)}
+.desk{background:#f0eadf;border:1px solid var(--rule);border-radius:14px;padding:24px;margin:22px 0}
+.desk .actions{margin:14px 0;gap:8px}.desk .actions button{padding:6px 11px;font-size:14px}
+input{display:block;width:100%;cursor:text;padding:12px;background:white}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.metrics button{padding:10px 4px}
+.metrics button[aria-pressed=true]{background:var(--pine);color:white}
+#hits{margin:12px 0;overflow-wrap:anywhere}
+#hits details{padding:12px 15px;background:#fffdf7;margin-bottom:5px;border-radius:8px}
+#hits summary{color:var(--pine);font-size:15px}
+pre{font:15px/1.8 system-ui;max-height:280px;overflow:auto;margin:8px 0 0;white-space:pre-wrap}
+.caption{margin:15px 0}
+#method h3{margin-top:18px}
+#method p{margin:14px 0}
+.queries{margin:15px 0}
+.queries details{border-top:1px solid var(--rule);padding:8px 0}
+.queries summary{color:var(--ink);font-size:15px}
+.queries b{float:right;color:var(--pine);font-weight:500}
+footer.wrap{padding:24px 0 60px;border-top:1px solid var(--rule)}
+@media(max-width:980px){
+ .page{display:block;max-width:755px;padding:32px 0}
+ aside{display:none}
+ .strip{gap:8px 18px;justify-content:flex-start}.strip b{width:100%}
+ .heroGrid{grid-template-columns:1.5fr 1fr}.hero p{font-size:16px}
+}
+@media(max-width:740px){
+ header .row{gap:14px}
+ nav{gap:8px;width:100%;justify-content:space-between}nav a{font-size:14px}
+ .heroGrid{display:flex;flex-direction:column;padding:30px 0 10px}
+ .plate{width:min(82%,330px);margin-top:12px}
+ h1{font-size:clamp(24px,6.6vw,33px)}
+ .strip{display:grid;grid-template-columns:1fr;gap:4px}
+ .strip b{margin-bottom:6px}
+ .actions{gap:9px}.button,button{padding:10px;font-size:14px}
+ .desk,.sheet,.conclusion{padding:16px}
+ .year{font-size:21px}.year small{display:inline;margin-left:12px}
+ article{display:block}.entry h3{margin-top:8px}
+ .intro{font-size:18px}
+ .paper section{padding-bottom:40px}
+ .metrics button{font-size:13px}
+ .eyebrow{font-size:13px}
+}
