@@ -1,0 +1,547 @@
+{
+  "covered": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  "blob": "83b2bff92cd08406eb1b41455ce908bc03752061",
+  "model": "Xenova/bge-small-zh-v1.5",
+  "modelSHA": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc",
+  "probesSHA": "0d80508c0c6cc34443b15f72fd9a3759788fba50a5584157bb9cb7351fbca41c",
+  "chunkChars": 400,
+  "maxChunks": 8,
+  "started": "2026-12-15T09:25:12.270Z",
+  "indexed": 3075,
+  "rows": [
+    {
+      "idx": 0,
+      "target": 192,
+      "kind": 0,
+      "query": "君臣同体",
+      "fts": [
+        203,
+        192
+      ],
+      "ftsFiles": [
+        "卷203-009.md",
+        "卷192-007.md"
+      ],
+      "ftsEvidence": 2,
+      "hybrid": [
+        192,
+        203,
+        206,
+        197,
+        88
+      ],
+      "hybridFiles": [
+        "卷192-007.md",
+        "卷203-009.md",
+        "卷206-003.md",
+        "卷197-001.md",
+        "卷088-006.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 0,
+      "target": 192,
+      "kind": 1,
+      "query": "魏徵被指偏袒亲戚后怎样回应",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        122,
+        140,
+        141,
+        72,
+        144
+      ],
+      "hybridFiles": [
+        "卷122-006.md",
+        "卷140-001.md",
+        "卷141-002.md",
+        "卷072-012.md",
+        "卷144-001.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 1,
+      "target": 192,
+      "kind": 0,
+      "query": "兼听则明",
+      "fts": [
+        192
+      ],
+      "ftsFiles": [
+        "卷192-009.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        192,
+        18,
+        28,
+        192,
+        293
+      ],
+      "hybridFiles": [
+        "卷192-009.md",
+        "卷018-004.md",
+        "卷028-007.md",
+        "卷192-003.md",
+        "卷293-009.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 1,
+      "target": 192,
+      "kind": 1,
+      "query": "魏徵怎样劝皇帝听取不同意见",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        140,
+        74,
+        193,
+        140,
+        140
+      ],
+      "hybridFiles": [
+        "卷140-008.md",
+        "卷074-004.md",
+        "卷193-011.md",
+        "卷140-005.md",
+        "卷140-007.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 2,
+      "target": 194,
+      "kind": 0,
+      "query": "今魏徵直",
+      "fts": [
+        194
+      ],
+      "ftsFiles": [
+        "卷194-002.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        194,
+        158,
+        136,
+        153,
+        151
+      ],
+      "hybridFiles": [
+        "卷194-002.md",
+        "卷158-005.md",
+        "卷136-006.md",
+        "卷153-001.md",
+        "卷151-001.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 2,
+      "target": 194,
+      "kind": 1,
+      "query": "长孙皇后为何穿朝服向太宗道贺",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        133,
+        205,
+        20,
+        148,
+        207
+      ],
+      "hybridFiles": [
+        "卷133-004.md",
+        "卷205-004.md",
+        "卷020-005.md",
+        "卷148-008.md",
+        "卷207-011.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 3,
+      "target": 196,
+      "kind": 0,
+      "query": "忠直无逾魏徵",
+      "fts": [
+        196
+      ],
+      "ftsFiles": [
+        "卷196-006.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        196,
+        55,
+        195,
+        207,
+        195
+      ],
+      "hybridFiles": [
+        "卷196-006.md",
+        "卷055-005.md",
+        "卷195-001.md",
+        "卷207-006.md",
+        "卷195-011.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 3,
+      "target": 196,
+      "kind": 1,
+      "query": "谁去辅导太子打消了储位疑虑",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        135,
+        196,
+        83,
+        167,
+        22
+      ],
+      "hybridFiles": [
+        "卷135-010.md",
+        "卷196-011.md",
+        "卷083-004.md",
+        "卷167-009.md",
+        "卷022-004.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 4,
+      "target": 196,
+      "kind": 0,
+      "query": "上自制碑文",
+      "fts": [
+        196
+      ],
+      "ftsFiles": [
+        "卷196-008.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        196,
+        211,
+        20,
+        237,
+        147
+      ],
+      "hybridFiles": [
+        "卷196-008.md",
+        "卷211-012.md",
+        "卷020-008.md",
+        "卷237-011.md",
+        "卷147-004.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 4,
+      "target": 196,
+      "kind": 1,
+      "query": "唐太宗为魏徵亲笔写碑",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        153,
+        140,
+        193,
+        150,
+        146
+      ],
+      "hybridFiles": [
+        "卷153-001.md",
+        "卷140-001.md",
+        "卷193-001.md",
+        "卷150-001.md",
+        "卷146-001.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 5,
+      "target": 197,
+      "kind": 0,
+      "query": "上始疑徵阿党",
+      "fts": [
+        197
+      ],
+      "ftsFiles": [
+        "卷197-004.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        197,
+        244,
+        226,
+        192,
+        195
+      ],
+      "hybridFiles": [
+        "卷197-004.md",
+        "卷244-008.md",
+        "卷226-008.md",
+        "卷192-003.md",
+        "卷195-011.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 5,
+      "target": 197,
+      "kind": 1,
+      "query": "唐太宗为什么怀疑魏徵结党",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        150,
+        146,
+        242,
+        133,
+        140
+      ],
+      "hybridFiles": [
+        "卷150-001.md",
+        "卷146-001.md",
+        "卷242-001.md",
+        "卷133-004.md",
+        "卷140-001.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 6,
+      "target": 198,
+      "kind": 0,
+      "query": "复立所制碑",
+      "fts": [
+        198
+      ],
+      "ftsFiles": [
+        "卷198-004.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        198,
+        237,
+        148,
+        261,
+        36
+      ],
+      "hybridFiles": [
+        "卷198-004.md",
+        "卷237-011.md",
+        "卷148-009.md",
+        "卷261-001.md",
+        "卷036-008.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 6,
+      "target": 198,
+      "kind": 1,
+      "query": "太宗后悔远行后恢复了魏徵的碑",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        158,
+        113,
+        275,
+        150,
+        270
+      ],
+      "hybridFiles": [
+        "卷158-003.md",
+        "卷113-001.md",
+        "卷275-001.md",
+        "卷150-001.md",
+        "卷270-009.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 7,
+      "target": 212,
+      "kind": 0,
+      "query": "文德皇后亦赏之",
+      "fts": [
+        212
+      ],
+      "ftsFiles": [
+        "卷212-002.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        212,
+        205,
+        170,
+        31,
+        181
+      ],
+      "hybridFiles": [
+        "卷212-002.md",
+        "卷205-003.md",
+        "卷170-006.md",
+        "卷031-005.md",
+        "卷181-011.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 7,
+      "target": 212,
+      "kind": 1,
+      "query": "谁用公主嫁妆的旧事劝阻皇亲厚葬",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        226,
+        178,
+        57,
+        209,
+        130
+      ],
+      "hybridFiles": [
+        "卷226-009.md",
+        "卷178-002.md",
+        "卷057-001.md",
+        "卷209-006.md",
+        "卷130-003.md"
+      ],
+      "hybridEvidence": 0
+    },
+    {
+      "idx": 8,
+      "target": 232,
+      "kind": 0,
+      "query": "魏徵好直谏",
+      "fts": [
+        232
+      ],
+      "ftsFiles": [
+        "卷232-007.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        232,
+        195,
+        193,
+        140,
+        156
+      ],
+      "hybridFiles": [
+        "卷232-007.md",
+        "卷195-011.md",
+        "卷193-001.md",
+        "卷140-001.md",
+        "卷156-003.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 8,
+      "target": 232,
+      "kind": 1,
+      "query": "李晟效法哪位谏臣",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        231,
+        232,
+        236,
+        230,
+        231
+      ],
+      "hybridFiles": [
+        "卷231-003.md",
+        "卷232-007.md",
+        "卷236-001.md",
+        "卷230-001.md",
+        "卷231-004.md"
+      ],
+      "hybridEvidence": 2
+    },
+    {
+      "idx": 9,
+      "target": 283,
+      "kind": 0,
+      "query": "故敢效魏徵",
+      "fts": [
+        283
+      ],
+      "ftsFiles": [
+        "卷283-009.md"
+      ],
+      "ftsEvidence": 1,
+      "hybrid": [
+        283,
+        140,
+        166,
+        147,
+        146
+      ],
+      "hybridFiles": [
+        "卷283-009.md",
+        "卷140-001.md",
+        "卷166-009.md",
+        "卷147-010.md",
+        "卷146-005.md"
+      ],
+      "hybridEvidence": 1
+    },
+    {
+      "idx": 9,
+      "target": 283,
+      "kind": 1,
+      "query": "郑元弼怎样劝说闽主放过刘赞",
+      "fts": [],
+      "ftsFiles": [],
+      "ftsEvidence": 0,
+      "hybrid": [
+        279,
+        282,
+        282,
+        153,
+        241
+      ],
+      "hybridFiles": [
+        "卷279-011.md",
+        "卷282-003.md",
+        "卷282-004.md",
+        "卷153-004.md",
+        "卷241-010.md"
+      ],
+      "hybridEvidence": 0
+    }
+  ],
+  "finished": "2026-12-15T09:26:54.078Z"
+}

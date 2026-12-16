@@ -1,0 +1,206 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>五领域试行题库 · Molio Lab</title>
+<style>
+*{box-sizing:border-box}body{background:#faf8f3;color:#242923;font:15px/1.72 system-ui,"PingFang SC",sans-serif;margin:0 auto;width:min(1160px,92%);padding:24px 0 44px}
+header,.row,nav,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.row{justify-content:space-between}
+header,footer{padding:10px 0 18px;border-bottom:1px solid #e4ded3}
+.brand{font:bold 25px Georgia}.brand i,.label{color:#994929}.label{font-weight:600;letter-spacing:.04em;font-size:14px}
+h1{font:600 clamp(27px,4vw,40px)/1.3 "Songti SC",serif;margin:28px 0 10px}
+h2{font-size:21px;line-height:1.5;margin:8px 0 16px}h3{font-size:16px;margin:8px 0}
+p{margin:6px 0 14px;color:#615d54}small,footer{color:#686457;font-size:13px}
+button,input,select,textarea{background:white;color:inherit;border:1px solid #d9d4c7;border-radius:9px;padding:10px 14px;font:inherit}
+button,select{cursor:pointer}button:hover{border-color:#8b6345}button[aria-pressed=true],.primary{color:#fff;background:#245345;border-color:#245345}
+button:disabled{opacity:.55;cursor:default}nav{margin:23px 0;gap:8px}nav button{flex:auto;font-weight:550}nav button:last-child{border-style:dashed}
+main{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);gap:26px;margin:18px 0 32px;align-items:start}
+.panel{background:#fffefa;border:1px solid #e2dcd1;border-radius:15px;padding:clamp(16px,2vw,28px)}
+#questionPanel{position:sticky;top:16px}
+#docs{display:grid;gap:9px}
+#docs button{text-align:left;line-height:1.7;padding:12px 14px;border-radius:10px;background:#fcfaf6;display:flex;gap:12px}
+#docs b{color:#994929;white-space:nowrap}
+#docs button[aria-pressed=true]{background:#ecf4ea;color:#15382e;border-color:#52846d}
+#docs button[aria-pressed=true] b:after{content:" ✓";color:#245345}
+#numbers{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;margin:12px 0 23px}
+#numbers button{padding:7px 0;font-size:14px;border-radius:6px}
+#numbers button[data-outcome=ok]{box-shadow:inset 0 -4px #71b596}
+#numbers button[data-outcome=miss]{box-shadow:inset 0 -4px #dd915e}
+input,textarea{display:block;width:100%;margin:6px 0 12px}textarea{resize:vertical}
+#feedback{padding:15px 17px;margin:14px 0;background:#f3ebdd;border-radius:10px}#feedback.good{background:#e3f0e4}
+#feedback p{margin:4px 0}#picked{margin-bottom:14px;min-height:30px}
+.actions{margin-top:12px}.actions button{flex:auto}
+#review article{border-top:1px solid #e2dcd1;padding:12px 0}
+#review select{margin:6px 0;width:100%;max-width:100%}
+#review input[type=checkbox]{width:auto;display:inline}
+#essay{height:235px}#review input{margin-bottom:0}
+footer{border-top:1px solid #e4ded3;border-bottom:none;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:850px){
+ main{display:flex;flex-direction:column;gap:14px}
+ #questionPanel{position:static;order:-1}
+ .panel{width:100%}
+ #docs{max-height:58vh;overflow:auto}
+ #numbers{grid-template-columns:repeat(5,1fr)}
+ nav button{font-size:14px;padding:9px}
+}
+</style></head><body>
+<header><div class="brand">Molio <i>Lab</i></div><span class="label">知识工作评测　/　试行版 0.2</span></header>
+<h1>答案找到了，依据选对了吗？</h1>
+<p>五个领域，50 道短答题，另附 1 项长文任务。每卷都用虚构材料。先独立作答，再核对原文和理由。</p>
+<nav aria-label="选择领域" id="domains"></nav>
+<div class="row"><div><h2 id="title"></h2><p id="focus"></p></div><button id="paper">下载本卷试题 ↓</button></div>
+<main>
+<section class="panel"><div class="row"><strong id="count"></strong><small id="tip">点击材料选为依据，再点取消</small></div>
+<p id="scope"></p><div id="docs"></div></section>
+<section class="panel" id="questionPanel">
+<div id="short">
+<div class="row"><span class="label" id="progress"></span><button id="results">导出本卷练习记录 ↓</button></div>
+<div id="numbers"></div>
+<div id="skill" class="label"></div><h2 id="question"></h2>
+<label for="answer">你的答案</label><input id="answer" autocomplete="off" placeholder="证据不足时填写「未知」">
+<div id="picked"></div>
+<small>只选必要材料，计算题引齐输入。证据不足时不选材料。答案与依据都正确才通过。</small>
+<div class="actions"><button class="primary" id="check">核对答案</button><button id="next">下一题 →</button></div>
+<div id="feedback" role="status" hidden></div>
+</div>
+<div id="long" hidden><span class="label">W-LONG-01　/　独立评阅</span><h2>给社区报纸写一篇报道</h2>
+<p id="task"></p><textarea id="essay" aria-label="长文正文" placeholder="第一行填写标题，从第二行开始写正文"></textarea>
+<small id="length"></small><p id="rule"></p><div id="review"></div>
+<label><input type="checkbox" id="rework"> 发现关键事实错误，需要返工</label>
+<div class="row"><b id="total"></b><button id="exportEssay">导出文稿和评阅 ↓</button></div>
+</div>
+</section></main>
+<footer>本页离线运行，刷新前请导出记录。结果只反映本次练习。长文需人工评阅。试行题库尚未经独立盲审。<br>题库 SHA-256　<span id="fingerprint"></span></footer>
+<script>
+'use strict'
+const {bank,writing,bankSHA}=/*DATA*/
+/*GRADE*/
+const $=id=>document.getElementById(id)
+const records={}, positions={}
+let active=0
+const current=()=>bank[active]||bank.find(p=>p.code==='W')
+const question=()=>current().items[positions[active]||0]
+const record=()=>records[question().id]??={answer:'',refs:[]}
+function button(text,fn,selected){
+ const el=document.createElement('button')
+ el.textContent=text
+ el.onclick=fn
+ if(selected!==undefined)el.setAttribute('aria-pressed',String(selected))
+ return el
+}
+function save(name,text){
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+ link.download=name
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+}
+function refresh(){
+ const paper=current(),q=question(),r=record()
+ const checked=paper.items.map(t=>records[t.id]?.result).filter(Boolean)
+ $('progress').textContent='已核对 '+checked.length+' / 10　·　通过 '+checked.filter(x=>x.pass).length+' 题'
+ $('picked').textContent='已选依据　'+(r.refs.join('、')||'无')
+ $('check').disabled=!r.answer.trim()
+ $('feedback').hidden=!r.result
+ if(r.result){
+  $('feedback').className=r.result.pass?'good':''
+  const detail=document.createElement('p')
+  detail.textContent='参考答案　'+q.answer+'　·　依据　'+(q.refs.join('、')||'无')
+  $('feedback').replaceChildren(r.result.reason+'　｜　答案'+(r.result.correct?'正确':'错误')+'，依据'+(r.result.cited?'匹配':'不匹配'),detail,q.note)
+ }
+ for(const b of $('docs').children)if(active<bank.length)b.setAttribute('aria-pressed',String(r.refs.includes(b.dataset.id)))
+ Array.from($('numbers').children).forEach((b,i)=>{
+  const result=records[paper.items[i].id]?.result
+  b.dataset.outcome=result?(result.pass?'ok':'miss'):''
+ })
+}
+function show(i){
+ positions[active]=i
+ const p=current(),q=question()
+ $('numbers').replaceChildren(...p.items.map((x,k)=>button(x.id.slice(1),()=>show(k),k===i)))
+ $('skill').textContent=q.id+'　·　'+q.skill
+ $('question').textContent=q.text
+ $('answer').value=record().answer
+ $('next').textContent=i===9?'回到首题':'下一题 →'
+ refresh()
+}
+function change(i){
+ active=i
+ const p=current(),long=i===bank.length
+ Array.from($('domains').children).forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)))
+ $('short').hidden=long
+ $('long').hidden=!long
+ $('questionPanel').style.position=long?'static':''
+ $('tip').hidden=long
+ $('title').textContent=p.title
+ $('scope').textContent=p.scope
+ $('focus').textContent=long?'用同一组材料撰写成稿，按五项要求分别评阅。':p.focus
+ $('count').textContent='卷内材料　·　'+Object.keys(p.docs).length+' 份'
+ $('docs').replaceChildren(...Object.entries(p.docs).map(([id,text])=>{
+  const el=button('',()=>{
+   const r=record()
+   r.refs=r.refs.includes(id)?r.refs.filter(k=>k!==id):[...r.refs,id]
+   delete r.result
+   refresh()
+  })
+  el.disabled=long
+  if(long)el.style.opacity='1'
+  el.dataset.id=id
+  const b=document.createElement('b')
+  b.textContent=id
+  el.append(b,text)
+  return el
+ }))
+ if(!long)show(positions[i]||0)
+}
+$('answer').oninput=()=>{
+ const r=record()
+ r.answer=$('answer').value
+ delete r.result
+ refresh()
+}
+$('check').onclick=()=>{
+ const r=record()
+ r.result=checkAnswer(question(),r.answer.trim(),r.refs)
+ refresh()
+}
+$('next').onclick=()=>show(((positions[active]||0)+1)%10)
+$('results').onclick=()=>save(current().code+'-练习记录.json',JSON.stringify({bankSHA,items:current().items.map(q=>({id:q.id,...records[q.id]}))},null,2))
+$('paper').onclick=()=>save((active===bank.length?writing.id:current().code)+'.txt',active===bank.length?writing.prompt:current().prompt)
+$('task').textContent=writing.task
+$('rule').textContent=writing.rule
+const marks=writing.criteria.map(([name,...levels])=>{
+ const el=document.createElement('article'),strong=document.createElement('strong'),select=document.createElement('select'),reason=document.createElement('input')
+ strong.textContent=name
+ select.setAttribute('aria-label',name+'分数')
+ select.add(new Option('待评',''))
+ levels.forEach((label,k)=>{
+  const p=document.createElement('div')
+  p.textContent=k+' 分　'+label
+  el.append(p)
+  select.add(new Option(k+' 分',String(k)))
+ })
+ reason.placeholder='评语或原文依据'
+ reason.setAttribute('aria-label',name+'评语')
+ el.prepend(strong)
+ el.append(select,reason)
+ $('review').append(el)
+ return ()=>({name,points:select.value===''?null:Number(select.value),reason:reason.value.trim()})
+})
+function essay(){
+ const text=$('essay').value
+ const count=(text.split('\n').slice(1).join('').replace(/\[W\d+\]/g,'').match(/\p{Script=Han}/gu)||[]).length
+ const rows=marks.map(read=>read())
+ const total=count>0&&rows.every(r=>r.points!==null&&r.reason)?rows.reduce((sum,r)=>sum+r.points,0):null
+ const rework=$('rework').checked
+ $('length').textContent='正文 '+count+' 个汉字　·　'+(count>=800&&count<=1000?'篇幅符合':'建议 800 至 1000 字')
+ $('total').textContent=(total===null?'待完成评阅':total+' / 10 分')+(rework?' · 需返工':'')
+ return {bankSHA,text,count,rows,total,rework}
+}
+$('long').oninput=essay
+$('exportEssay').onclick=()=>save('长文评阅.json',JSON.stringify(essay(),null,2))
+$('fingerprint').textContent=bankSHA
+$('domains').replaceChildren(...[...bank.map(p=>p.name),'长文评阅'].map((name,i)=>button(name,()=>change(i))))
+essay()
+change(0)
+</script></body></html>

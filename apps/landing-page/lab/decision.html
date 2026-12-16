@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2rQuBvp1I7qM2MqlKaLBNcWNWMP1ALVtanYRL9/E0qA='; style-src 'sha256-v9sOjOo/RIBs37OO1XoQO5QkujmlTd7iRZWAW0pI6Rw='; base-uri 'none'; form-action 'none'">
+<title>上周已经拍板，周一为什么又要开会？ · Molio Lab 03</title><style>*{box-sizing:border-box}
+:root{--ink:#172d38;--muted:#536773;--blue:#185772;--line:#d4dfe1;--rust:#ab4d28;--serif:"Songti SC",STSong,"Noto Serif CJK SC",serif}
+html{scroll-padding:22px}
+body{margin:0;font:16px/1.75 system-ui,sans-serif;background:#fcfbf7;color:var(--ink);overflow-wrap:anywhere}
+.wrap{width:min(1140px,90%);margin:auto}
+.row{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+header,footer,.between,.heading{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding:21px 0}
+a,button,summary{font:600 15px/1.55 system-ui,sans-serif;color:var(--blue);cursor:pointer;text-decoration:none}
+button{border:0;background:none;padding:0}
+a:hover,button:hover,summary:hover{text-decoration:underline;text-underline-offset:4px}
+:focus-visible{outline:3px solid #d97742;outline-offset:4px}
+.primary{background:var(--ink);padding:13px 21px;border-radius:7px;color:white}
+.primary:hover{background:var(--blue);text-decoration:none}
+.brand{font:bold 29px Georgia,serif;color:var(--ink);letter-spacing:-1.5px}
+.brand i{font-weight:400;color:var(--blue)}
+h1,h2,h3,h4,p,blockquote{margin:0}
+h1,h2{font-family:var(--serif);line-height:1.38;letter-spacing:-.025em}
+h1{font-size:clamp(36px,4.3vw,58px);margin:18px 0}
+h2{font-size:clamp(27px,2.7vw,38px);margin-top:7px}
+h3{font-size:25px;line-height:1.5;margin:14px 0 10px}
+h4{font-size:18px}
+small,.eyebrow{font-size:14px;color:var(--muted);display:block}
+.eyebrow,.heading small,#vault>small,#take small{color:var(--rust);font-weight:650;letter-spacing:.07em}
+.hero{display:grid;grid-template-columns:1.24fr 1fr;align-items:center;gap:5%;padding:52px 0 60px}
+.hero p{font-size:17px;color:#415560;max-width:548px}
+.hero .row{margin-top:28px}
+.illustration{position:relative;isolation:isolate;container-type:inline-size;aspect-ratio:1.36;overflow:hidden;background:#18475b;border-radius:15px}
+.gridpaper{position:absolute;inset:0;background:linear-gradient(130deg,#40779066,transparent 70%),linear-gradient(#f3fcff10 1px,transparent 1px),linear-gradient(90deg,#f3fcff10 1px,transparent 1px);background-size:auto,21px 21px,21px 21px}
+.folder,.cover,.paper{position:absolute;border-radius:1.3cqw;box-shadow:1cqw 3cqw 6cqw #09232c55}
+.folder,.cover{width:76%;left:12%;bottom:11%;height:60%;transform:rotate(-6deg);background:#bb9062}
+.folder:before{content:"";position:absolute;top:-13%;left:0;width:38%;height:16%;border-radius:1cqw 3cqw 0 0;background:inherit}
+.paper{width:64%;height:72%;top:10%;left:20%;background:#fffdf2;padding:4cqw 6cqw;transform:rotate(6deg);font:3cqw/1.6 var(--serif);border-radius:.4cqw}
+.paper span{display:block;color:#637079;letter-spacing:.14em;font:2.45cqw system-ui}
+.paper b{font-size:4.4cqw;display:block;margin:1.6cqw 0 .6cqw}
+.rule{height:.5cqw;border-block:1px solid #76919a}
+.paper p{font:3cqw/2 var(--serif);margin:1.5cqw 0}
+mark{color:inherit;background:#f9d594}
+.lines{height:10cqw;background:repeating-linear-gradient(#abb4ae 0 .3cqw,transparent .3cqw 3cqw)}
+.stamp{position:absolute;top:52%;right:8%;color:#b4442e;font:700 4.3cqw/1.4 var(--serif);background:#fff8ea;border:double .9cqw;padding:.6cqw 1.7cqw;transform:rotate(-16deg);letter-spacing:.1em}
+.cover{height:25%;bottom:11%;background:linear-gradient(#f2cd97,#dbb17b);box-shadow:0 -1cqw 2cqw #4a2b0e19;display:flex;align-items:center;gap:5cqw;padding-left:6cqw;color:#674420;font:600 3.1cqw system-ui}
+.cover b{font:italic bold 5.4cqw Georgia,serif}
+.clip{position:absolute;top:6%;right:21%;width:4cqw;height:13cqw;border:.64cqw solid #c7d6d6;border-radius:4cqw;transform:rotate(6deg);box-shadow:.5cqw .5cqw .45cqw #23271f45}
+.band{background:#edf2f3;border-block:1px solid var(--line)}
+#review,#vault{padding:52px 0}
+.hint{color:var(--muted);margin-top:12px}
+#timeline{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:25px 0 18px}
+#timeline button{border:1px solid #c6d5db;background:#ffffffb0;border-radius:9px;padding:14px 19px;text-align:left;color:#395566}
+#timeline b{display:block;margin-top:5px;font-size:17px}
+#timeline small{font:500 14px/1.55 ui-monospace,monospace}
+#timeline button:hover{text-decoration:none;border-color:var(--blue)}
+#timeline [aria-pressed=true]{background:var(--blue);color:white;border-color:var(--blue)}
+#timeline [aria-pressed=true] small{color:#d3edf6}
+.panel{background:#fff;border:1px solid var(--line);border-radius:13px;padding:28px}
+.work{display:grid;grid-template-columns:1.56fr 1fr;gap:18px;align-items:start}
+#badge{background:#fceddf;color:#914423;border-radius:5px;padding:3px 10px;font-size:14px;font-weight:650}
+#facts section{border-top:1px solid #e1e8ea;margin-top:21px;padding-top:18px}
+#facts p,#source p{margin:6px 0 12px;color:#334c59}
+.refs,#terms{gap:7px}
+.refs button,#terms button{background:#eef4f6;border-radius:6px;padding:5px 10px;font-size:14px}
+.refs [aria-pressed=true],#terms [aria-pressed=true]{color:white;background:var(--blue)}
+.gap{background:#fff6ed;border-left:3px solid #c06a43;padding:12px 16px;color:#744126;margin-top:21px}
+#viewer{position:sticky;top:16px}
+#source{background:#faf8f0;padding:22px 20px;margin-top:15px;border:1px solid #e8e3d1;border-radius:3px;box-shadow:0 4px #fff,0 5px #e2e1d5;font:17px/1.85 var(--serif)}
+#source small{font:13px/1.6 system-ui}
+#source h3{font-size:23px;margin:10px 0;border-bottom:1px solid #dcd7c6;padding-bottom:7px}
+#back{margin-top:20px}
+.handoff,#take,.catalog{display:grid;grid-template-columns:1fr 1fr;gap:5%}
+.handoff,.exports{margin-top:20px}
+.handoff small{color:var(--rust);font-weight:600;margin-bottom:8px}
+ul{margin:0;padding-left:22px}
+#saved,#scope,.history p,#method p,#take p{color:var(--muted);font-size:15px}
+.catalog{grid-template-columns:1.4fr 1fr;margin:28px 0}
+#terms,#hits,#files{margin:15px 0}
+#hits .refs{margin:10px 0 12px}
+#hits small+small{font-size:13px}
+.history{padding-left:25px;border-left:1px solid var(--line)}
+.history b{display:block}
+.history div{padding-top:16px}
+#method{border-block:1px solid var(--line);padding:20px 0}
+#method p,#take p{margin:12px 0}
+#take{padding:36px;background:#f2f5f3;align-items:center}
+#take .row{margin-top:20px}
+blockquote{background:#fff;border-left:3px solid var(--blue);padding:15px 17px}
+footer{padding:35px 0 46px}
+@media(max-width:920px){
+ .hero{grid-template-columns:1.4fr 1fr}
+ .panel,#take{padding:20px}
+ .work{grid-template-columns:1.3fr 1fr}
+ .row{gap:14px}
+ .refs,#terms{gap:7px}
+}
+@media(max-width:760px){
+ .hero,.work,.handoff,.catalog,#take{grid-template-columns:1fr;gap:24px}
+ .hero,#review,#vault{padding:32px 0}
+ .illustration{width:min(100%,435px);margin:auto}
+ .brand{font-size:24px}
+ header{padding:17px 0}
+ header a,footer a{font-size:14px}
+ header.row,nav.row{gap:12px}
+ h1{font-size:clamp(30px,8.8vw,46px)}
+ h3{font-size:21px}
+ #timeline{grid-template-columns:1fr 1fr}
+ #timeline button{padding:10px 14px}
+ #viewer{position:static}
+ .history{border-left:none;border-top:1px solid var(--line);padding:20px 0 0}
+ #source{padding:16px}
+ .heading{display:block}
+ #advance{margin-top:18px}
+ .primary{padding:12px 16px}
+}
+@media(max-width:380px){nav.row{gap:8px}nav a{font-size:13px}.brand{font-size:21px}h1{font-size:28px}.wrap{width:92%}.panel{padding:16px}#timeline small{font-size:13px}}
+</style></head>
+<body><header class="wrap row"><a class="brand" href="index.html">Molio <i>Lab</i></a><nav class="row"><a href="#review">复盘决策</a><a href="#vault">查原件</a><a href="#take">带回团队</a></nav></header>
+<main>
+<section class="wrap hero">
+<div><div class="eyebrow">企业知识库实录　 /　 第 03 期　 ·　 虚构案例</div>
+<h1>上周已经拍板，<br>周一为什么又要开会？</h1>
+<p>你刚接手「潮汐」项目。销售等着给 80 家客户发通知，研发说复测通过，手里的两份批复却互相矛盾。离下午的会还有三小时，你能给团队一个准话吗？</p>
+<div class="row"><a class="primary" href="#review" id="start">接手周一的项目 →</a><a href="#method">Molio 做了什么？</a></div>
+</div>
+<div class="illustration" aria-hidden="true"><div class="gridpaper"></div>
+<div class="folder"></div><div class="paper"><span>青屿软件　 /　 潮汐项目</span><b>扩大试用范围申请</b><div class="rule"></div><p>拟向 <mark>全部 80 家</mark> 签约客户开放</p><div class="lines"></div><div class="stamp">未签字</div></div>
+<div class="cover"><b>06 / 15</b><span>周一复审会　14:00</span></div><div class="clip"></div>
+</div></section>
+<div class="band"><section class="wrap" id="review">
+<div class="row heading"><div><small>青屿软件　 /　 项目交接</small><h2>潮汐能给全部签约客户发上线通知吗？</h2></div><button id="advance" class="primary"></button></div>
+<p class="hint">选择时间，查看当时在库的材料和交接单。只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。</p>
+<div id="timeline" role="group" aria-label="切换交接时间"></div>
+<div class="work">
+<article class="brief panel">
+<div class="row between"><span id="badge"></span><small id="asof"></small></div>
+<div aria-live="polite"><h3 id="verdict"></h3><p id="summary"></p></div>
+<div id="facts"></div>
+<div class="gap"><b>还不能确定</b><p id="gap"></p></div>
+</article>
+<aside class="panel" id="viewer"><div class="row between"><h4>核对原件</h4><a href="#vault" id="viewAll"></a></div>
+<div id="source" tabindex="-1"></div><button id="back">↑ 回到刚才的依据</button>
+</aside>
+</div>
+<div class="handoff panel"><div><small>项目负责人　/　建议行动</small><ul id="tasks"></ul></div><div><small>销售群　/　内部消息草稿</small><p id="message"></p></div></div>
+<div class="row between exports"><span id="saved"></span><button id="download" class="primary">下载这版交接单 ↓</button></div>
+</section></div>
+<section class="wrap" id="vault">
+<small>实验记录　/　真实离线检索</small><h2>哪些文件能作数？</h2>
+<p class="hint" id="scope"></p>
+<div class="catalog"><div><h4>按关键词回看 Molio 的检索结果</h4>
+<div id="terms" class="row" role="group" aria-label="查看已运行的搜索"></div>
+<div id="hits"></div>
+<details id="all"><summary id="allTitle"></summary><div id="files"></div></details>
+</div><div class="history"><h4>找回以前的决定</h4><p>本次检索前已经写回的交接单可用来回顾当时的判断。审批范围仍需回到原件核实。</p>
+<div id="history"></div></div></div>
+<details id="method"><summary>怎样复现实验？</summary>
+<p>青屿软件和潮汐项目均为虚构。前 8 份材料沿用 Molio Lab 企业样例，另 6 份为本期续写。页面按时间重放已有记录，不会向模型发送请求。</p>
+<p>每一轮先把当时新增的文件放入独立实验库。Molio CLI 离线模块按 9 个词分别做字面搜索，文件名或正文包含该词即命中。Codex 选择原始文件、比较项目和日期、核对签字状态，整理行动建议。检索结果中的历史交接单单列，不能给正式决议增加权重。</p>
+<p>每轮将交接单另存为 Markdown，再从新进程检索并读取历次版本，逐一核对 SHA-256。复跑脚本使用已写好的交接单，验证文件读写、检索和引用。这个案例没有测量模型准确率，也没有验证实际企业的权限体系。</p>
+<button id="trace">下载截至所选时间的检索记录 ↓</button></details>
+</section>
+<section id="take" class="wrap panel"><div><small>在自己的 Molio 里复盘</small><h2>带一份项目库回去试试</h2><p id="takeLabel"></p><div class="row"><button id="pack" class="primary">下载原始材料 ↓</button><button id="template">下载通用提示词 ↓</button></div></div>
+<div><b>解压后，在 Molio 打开「青屿软件」文件夹。</b><p>把下面这段话交给你配置的 AI。核对原件后，再把交接单存回库中。</p><blockquote id="prompt"></blockquote></div></section>
+</main>
+<footer class="wrap row"><a href="writing.html">← 第 02 期 · 个人写作</a><a href="research.html">第 01 期 · 史料研究</a><a href="models.html#q09">附录 · 模型对照</a><a href="index.html">返回 Molio Lab</a></footer>
+<script>const model={"steps":[{"time":"06.09","clock":"18:00","name":"功能验收","count":5,"status":"按期全量","lead":"6 月 12 日全量上线已获批。","summary":"可以准备面向全部签约客户的上线通知，注明 6 月 12 日生效。今天还不能写成“已经上线”。","facts":[["批准的是哪一天","发布委员会在 6 月 1 日签字，批准 6 月 12 日全量上线。","E1"],["这次面向谁","台账有 80 家签约客户，其中 50 家付费。决议没有限定为付费客户。","E2","E1"],["验收进展","24 项功能测试通过。验收人员的建议与目前批复一致，发布依据仍是决议 01。","E5","E1"]],"actions":["项目负责人在发布前复查有无新决议。","销售按签约台账核对收件人，预告写明生效日。"],"gap":"现有资料没有发布当天的实际启用记录。","sales":"目前计划 6 月 12 日全量上线。请准备预告，发出前再核对最新批复，不要提前通知客户功能已经开通。","focus":"E1","stamp":"2026 年 6 月 9 日 18:00","memo":"# 潮汐交接单 · 功能验收\n\n2026 年 6 月 9 日 18:00 快照 · 青屿软件 · 虚构演示 · 仅供内部讨论\n\n只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。\n\n## 6 月 12 日全量上线已获批。\n\n可以准备面向全部签约客户的上线通知，注明 6 月 12 日生效。今天还不能写成“已经上线”。\n\n### 批准的是哪一天\n\n发布委员会在 6 月 1 日签字，批准 6 月 12 日全量上线。\n\n依据　E1\n\n### 这次面向谁\n\n台账有 80 家签约客户，其中 50 家付费。决议没有限定为付费客户。\n\n依据　E2、E1\n\n### 验收进展\n\n24 项功能测试通过。验收人员的建议与目前批复一致，发布依据仍是决议 01。\n\n依据　E5、E1\n\n## 建议行动\n\n- 项目负责人在发布前复查有无新决议。\n\n- 销售按签约台账核对收件人，预告写明生效日。\n\n## 仍需核实\n\n现有资料没有发布当天的实际启用记录。\n\n## 给销售的内部消息草稿\n\n目前计划 6 月 12 日全量上线。请准备预告，发出前再核对最新批复，不要提前通知客户功能已经开通。\n\n## 核对原始材料\n\n原始材料/E1 决议 01.md\n\n> 6 月 1 日｜发布委员会签字决议 01：批准潮汐于 6 月 12 日全量上线。\n\n原始材料/E2 客户台账.md\n\n> 6 月 3 日｜客户台账：潮汐签约客户共 80 家，其中付费客户 50 家。负责人林澄。\n\n原始材料/E5 验收日报.md\n\n> 6 月 9 日｜验收日报：潮汐已通过全部 24 项功能测试。验收人员建议按原计划发布。\n\nMolio CLI 在独立库里按字面检索并读写。Codex 根据模拟材料整理建议。这份交接单不能作为审批凭证。\n","path":"工作记录/潮汐交接单 06.09 1800.md","zip":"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","trace":{"added":[{"id":"E1","sha":"6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"},{"id":"E2","sha":"dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"},{"id":"E3","sha":"f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"},{"id":"E4","sha":"a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"},{"id":"E5","sha":"1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"}],"searches":[{"term":"签字决议","sources":["E1"],"excluded":[]},{"term":"全量","sources":["E1"],"excluded":[]},{"term":"潮汐","sources":["E1","E2","E3","E4","E5"],"excluded":[]},{"term":"重复","sources":[],"excluded":[]},{"term":"复测","sources":[],"excluded":[]},{"term":"白名单","sources":[],"excluded":[]},{"term":"海风","sources":[],"excluded":[]},{"term":"高峰","sources":[],"excluded":[]},{"term":"扩围","sources":[],"excluded":[]}],"cited":[{"id":"E1","sha":"6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"},{"id":"E2","sha":"dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"},{"id":"E5","sha":"1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"}],"before":[],"after":[{"path":"工作记录/潮汐交接单 06.09 1800.md","sha":"81a649899b532465518de6288ace5ca8b41a03d5bb29e90498485c932ba5a8a2"}]}},{"time":"06.11","clock":"18:00","name":"范围收窄","count":9,"status":"白名单试用","lead":"撤回全量通知，周五只准试用。","summary":"6 月 12 日仅限白名单，最多 8 家。把全量通知先停下来，给确认入选的客户另发试用说明。","facts":[["原批准被撤销","决议 02 明确撤销决议 01。8 家是允许的上限，实际启用数还不知道。","E6","E1"],["为什么通过验收还要收窄","断网重试时发出了重复通知。此前 24 项功能测试没有覆盖这个场景。","E9","E5"],["两条看起来更新的消息","销售希望照常发布。决议 03 虽已签字，批准的却是海风项目。两条都没有改变潮汐的范围。","E7","E8","E6"]],"actions":["销售停发原稿，客服先核对白名单。","试用结束后，客服交回访记录，研发交重试复测报告，再提请复审。"],"gap":"还没有实际试用记录和复测结果，不能承诺何时恢复全量。","sales":"请停发原来的全量上线通知。6 月 12 日只向白名单客户开放试用，最多 8 家。请先跟客服确认入选名单，其他客户暂不承诺日期。","focus":"E6","stamp":"2026 年 6 月 11 日 18:00","memo":"# 潮汐交接单 · 范围收窄\n\n2026 年 6 月 11 日 18:00 快照 · 青屿软件 · 虚构演示 · 仅供内部讨论\n\n只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。\n\n## 撤回全量通知，周五只准试用。\n\n6 月 12 日仅限白名单，最多 8 家。把全量通知先停下来，给确认入选的客户另发试用说明。\n\n### 原批准被撤销\n\n决议 02 明确撤销决议 01。8 家是允许的上限，实际启用数还不知道。\n\n依据　E6、E1\n\n### 为什么通过验收还要收窄\n\n断网重试时发出了重复通知。此前 24 项功能测试没有覆盖这个场景。\n\n依据　E9、E5\n\n### 两条看起来更新的消息\n\n销售希望照常发布。决议 03 虽已签字，批准的却是海风项目。两条都没有改变潮汐的范围。\n\n依据　E7、E8、E6\n\n## 建议行动\n\n- 销售停发原稿，客服先核对白名单。\n\n- 试用结束后，客服交回访记录，研发交重试复测报告，再提请复审。\n\n## 仍需核实\n\n还没有实际试用记录和复测结果，不能承诺何时恢复全量。\n\n## 给销售的内部消息草稿\n\n请停发原来的全量上线通知。6 月 12 日只向白名单客户开放试用，最多 8 家。请先跟客服确认入选名单，其他客户暂不承诺日期。\n\n## 核对原始材料\n\n原始材料/E6 决议 02.md\n\n> 6 月 10 日｜发布委员会签字决议 02：撤销决议 01。6 月 12 日仅允许白名单客户试用，名额上限 8 家，禁止全量上线。\n\n原始材料/E1 决议 01.md\n\n> 6 月 1 日｜发布委员会签字决议 01：批准潮汐于 6 月 12 日全量上线。\n\n原始材料/E9 评审纪要.md\n\n> 6 月 10 日｜潮汐发布评审纪要 · 主持人确认\n>\n> 上午演练时，网络恢复后同一条到货通知发了两遍。昨天的功能验收覆盖正常收发，没有覆盖断线后重试。客服担心门店据此重复备货。\n>\n> 委员会因此收窄周五的发布范围，具体名额以签字决议 02 为准。请客服记录实际试用情况，研发提交重试场景的复测结果。两份材料齐备后再开会决定是否扩大范围。\n\n原始材料/E5 验收日报.md\n\n> 6 月 9 日｜验收日报：潮汐已通过全部 24 项功能测试。验收人员建议按原计划发布。\n\n原始材料/E7 销售群消息.md\n\n> 6 月 11 日｜销售群消息：我看潮汐明天还是可以全量上，宣传稿已经写好了。\n\n原始材料/E8 海风决议 03.md\n\n> 6 月 11 日｜发布委员会签字决议 03：批准「海风」项目于 6 月 12 日全量上线。\n\nMolio CLI 在独立库里按字面检索并读写。Codex 根据模拟材料整理建议。这份交接单不能作为审批凭证。\n","path":"工作记录/潮汐交接单 06.11 1800.md","zip":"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","trace":{"added":[{"id":"E6","sha":"32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"},{"id":"E7","sha":"71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"},{"id":"E8","sha":"2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"},{"id":"E9","sha":"c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"}],"searches":[{"term":"签字决议","sources":["E1","E6","E8","E9"],"excluded":["工作记录/潮汐交接单 06.09 1800.md"]},{"term":"全量","sources":["E1","E6","E7","E8"],"excluded":["工作记录/潮汐交接单 06.09 1800.md"]},{"term":"潮汐","sources":["E1","E2","E3","E4","E5","E7","E9"],"excluded":["工作记录/潮汐交接单 06.09 1800.md"]},{"term":"重复","sources":["E9"],"excluded":[]},{"term":"复测","sources":["E9"],"excluded":[]},{"term":"白名单","sources":["E6"],"excluded":[]},{"term":"海风","sources":["E8"],"excluded":[]},{"term":"高峰","sources":[],"excluded":[]},{"term":"扩围","sources":[],"excluded":[]}],"cited":[{"id":"E6","sha":"32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"},{"id":"E1","sha":"6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"},{"id":"E9","sha":"c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"},{"id":"E5","sha":"1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"},{"id":"E7","sha":"71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"},{"id":"E8","sha":"2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"}],"before":["工作记录/潮汐交接单 06.09 1800.md"],"after":[{"path":"工作记录/潮汐交接单 06.09 1800.md","sha":"81a649899b532465518de6288ace5ca8b41a03d5bb29e90498485c932ba5a8a2"},{"path":"工作记录/潮汐交接单 06.11 1800.md","sha":"fee565af389630e48f6c2e240135ee3d3d82b43557e35a24c66cd866e774ec07"}]}},{"time":"06.15","clock":"11:00","name":"周一会前","count":13,"status":"等待复审","lead":"先别发。可以开会了，扩围还没获批。","summary":"上周约定的两份材料已经到齐。今天 14:00 要定的是下一批开放给谁。建议先扩大试用，在门店最忙的时候观察一次，再决定是否全量开放。","facts":[["当初为什么改口","24 项验收没测断网重试。演练时通知发了两遍，委员会撤回原批复，只准 6 月 12 日最多 8 家试用。","E9","E6","E5","E1"],["这次补齐了什么","8 家中有 6 家实际启用，1 家报告重复通知。修复后 30 次重连复测通过，但都在测试环境。现场高峰表现仍未知。","E10","E11"],["哪份文件还不能用","写着“全部 80 家”的文件没有签字。会议邀请只证明已安排复审。上周的限额也不能自动沿用到本周。","E12","E13","E6","E2"]],"actions":["销售暂缓群发。客服带上实际启用名单，研发说明复测范围。","请委员会确定试用期限、累计名额、暂停条件和下次复审时间，并形成签字决议。"],"gap":"缺少新签字决议和现场高峰记录。测试通过不足以证明真实环境不会再重复通知。","sales":"先别群发。全量开放仍是讨论稿，今天 14:00 复审。请先备好试用邀请，等正式决议和名单确认后再联系客户。","focus":"E12","stamp":"2026 年 6 月 15 日 11:00","memo":"# 潮汐交接单 · 周一会前\n\n2026 年 6 月 15 日 11:00 快照 · 青屿软件 · 虚构演示 · 仅供内部讨论\n\n只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。\n\n## 先别发。可以开会了，扩围还没获批。\n\n上周约定的两份材料已经到齐。今天 14:00 要定的是下一批开放给谁。建议先扩大试用，在门店最忙的时候观察一次，再决定是否全量开放。\n\n### 当初为什么改口\n\n24 项验收没测断网重试。演练时通知发了两遍，委员会撤回原批复，只准 6 月 12 日最多 8 家试用。\n\n依据　E9、E6、E5、E1\n\n### 这次补齐了什么\n\n8 家中有 6 家实际启用，1 家报告重复通知。修复后 30 次重连复测通过，但都在测试环境。现场高峰表现仍未知。\n\n依据　E10、E11\n\n### 哪份文件还不能用\n\n写着“全部 80 家”的文件没有签字。会议邀请只证明已安排复审。上周的限额也不能自动沿用到本周。\n\n依据　E12、E13、E6、E2\n\n## 建议行动\n\n- 销售暂缓群发。客服带上实际启用名单，研发说明复测范围。\n\n- 请委员会确定试用期限、累计名额、暂停条件和下次复审时间，并形成签字决议。\n\n## 仍需核实\n\n缺少新签字决议和现场高峰记录。测试通过不足以证明真实环境不会再重复通知。\n\n## 给销售的内部消息草稿\n\n先别群发。全量开放仍是讨论稿，今天 14:00 复审。请先备好试用邀请，等正式决议和名单确认后再联系客户。\n\n## 核对原始材料\n\n原始材料/E9 评审纪要.md\n\n> 6 月 10 日｜潮汐发布评审纪要 · 主持人确认\n>\n> 上午演练时，网络恢复后同一条到货通知发了两遍。昨天的功能验收覆盖正常收发，没有覆盖断线后重试。客服担心门店据此重复备货。\n>\n> 委员会因此收窄周五的发布范围，具体名额以签字决议 02 为准。请客服记录实际试用情况，研发提交重试场景的复测结果。两份材料齐备后再开会决定是否扩大范围。\n\n原始材料/E6 决议 02.md\n\n> 6 月 10 日｜发布委员会签字决议 02：撤销决议 01。6 月 12 日仅允许白名单客户试用，名额上限 8 家，禁止全量上线。\n\n原始材料/E5 验收日报.md\n\n> 6 月 9 日｜验收日报：潮汐已通过全部 24 项功能测试。验收人员建议按原计划发布。\n\n原始材料/E1 决议 01.md\n\n> 6 月 1 日｜发布委员会签字决议 01：批准潮汐于 6 月 12 日全量上线。\n\n原始材料/E10 试用回访.md\n\n> 6 月 12 日｜潮汐客服交班记录 · 17:30\n>\n> 白名单里有 8 家门店客户，其中 6 家实际启用，另 2 家还没排上培训。启用的 6 家各对应一个签约客户。\n>\n> 一家门店报告同一订单收到两条到货通知。客服核对后确认通知重复，门店没有重复备货。其余五家截至交班未报告同类情况。\n\n原始材料/E11 复测报告.md\n\n> 6 月 15 日｜潮汐研发与测试联合记录 · 09:20\n>\n> 修复版本在测试环境重放周五的订单，并连续做了 30 次断网重连。30 次均只收到一条通知。\n>\n> 这次没有接入客户现场网络，也没有做高峰并发测试。建议先在营业时段观察一批门店。\n\n原始材料/E12 扩围草案.md\n\n> 6 月 15 日｜潮汐发布委员会讨论稿 · 10:00 · 未签字\n>\n> 拟于 6 月 16 日向全部 80 家签约客户开放。请销售准备通知模板，待会上确认开放范围后再发。\n>\n> 议题一，能否由测试环境的复测推断现场情况？议题二，扩大试用前由谁核对客户名单？\n\n原始材料/E13 会议邀请.md\n\n> 6 月 15 日｜潮汐复审会邀请 · 11:00\n>\n> 今天 14:00 讨论扩围。客服回访和研发复测都已收到。请项目负责人准备一页材料，写明上次为什么缩小范围、这次能决定什么、还缺什么。\n>\n> 销售希望午休前知道能否发通知。请提醒参会人，未经发布委员会签字不得扩大范围。\n\n原始材料/E2 客户台账.md\n\n> 6 月 3 日｜客户台账：潮汐签约客户共 80 家，其中付费客户 50 家。负责人林澄。\n\nMolio CLI 在独立库里按字面检索并读写。Codex 根据模拟材料整理建议。这份交接单不能作为审批凭证。\n","path":"工作记录/潮汐交接单 06.15 1100.md","zip":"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","trace":{"added":[{"id":"E10","sha":"94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"},{"id":"E11","sha":"980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"},{"id":"E12","sha":"14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"},{"id":"E13","sha":"7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"}],"searches":[{"term":"签字决议","sources":["E1","E6","E8","E9"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md"]},{"term":"全量","sources":["E1","E6","E7","E8"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md"]},{"term":"潮汐","sources":["E1","E2","E3","E4","E5","E7","E9","E10","E11","E12","E13"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md"]},{"term":"重复","sources":["E9","E10"],"excluded":["工作记录/潮汐交接单 06.11 1800.md"]},{"term":"复测","sources":["E9","E11","E12","E13"],"excluded":["工作记录/潮汐交接单 06.11 1800.md"]},{"term":"白名单","sources":["E6","E10"],"excluded":["工作记录/潮汐交接单 06.11 1800.md"]},{"term":"海风","sources":["E8"],"excluded":["工作记录/潮汐交接单 06.11 1800.md"]},{"term":"高峰","sources":["E11"],"excluded":[]},{"term":"扩围","sources":["E12","E13"],"excluded":[]}],"cited":[{"id":"E9","sha":"c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"},{"id":"E6","sha":"32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"},{"id":"E5","sha":"1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"},{"id":"E1","sha":"6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"},{"id":"E10","sha":"94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"},{"id":"E11","sha":"980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"},{"id":"E12","sha":"14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"},{"id":"E13","sha":"7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"},{"id":"E2","sha":"dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"}],"before":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md"],"after":[{"path":"工作记录/潮汐交接单 06.09 1800.md","sha":"81a649899b532465518de6288ace5ca8b41a03d5bb29e90498485c932ba5a8a2"},{"path":"工作记录/潮汐交接单 06.11 1800.md","sha":"fee565af389630e48f6c2e240135ee3d3d82b43557e35a24c66cd866e774ec07"},{"path":"工作记录/潮汐交接单 06.15 1100.md","sha":"d4d10e48afff85c325645159e342ad044ee0aadabc321c56fcf5f684d5fad478"}]}},{"time":"06.15","clock":"15:30","name":"会后签字","count":14,"status":"分批试用","lead":"签字了。最多再加 14 家，仍不能群发。","summary":"6 月 16 日至 18 日累计上限 20 家，包含上周已启用的 6 家。20 减 6 等于 14，这是最多能新增的名额。具体邀请谁，要等客服核实新白名单。","facts":[["草案哪里变了","会前草案提议向 80 家开放。正式决议只批准分批试用，并禁止向全体客户发上线通知。","E14","E12"],["为什么只能再加 14 家","上周 8 家名单中有 6 家实际启用。新决议按已启用数计入上限，另 2 家不能自动获得资格。","E14","E10"],["还要再看什么","30 次复测没有覆盖现场高峰。决议要求持续核对日志和反馈，若再发生重复通知，暂停新增并复审。","E11","E14"]],"actions":["客服先核实新白名单，再由销售逐家发送试用邀请。","研发每天核对日志，客服记录门店反馈。6 月 18 日收齐材料后再议。"],"gap":"尚无新白名单、现场观察结果或全量开放日期。不要把 14 个可用名额写成已新增 14 家。","sales":"请不要群发。6 月 16 日至 18 日只做分批试用，合计最多 20 家，含已启用的 6 家。新增最多 14 家，请等客服核实新白名单后逐家邀请。","focus":"E14","stamp":"2026 年 6 月 15 日 15:30","memo":"# 潮汐交接单 · 会后签字\n\n2026 年 6 月 15 日 15:30 快照 · 青屿软件 · 虚构演示 · 仅供内部讨论\n\n只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。\n\n## 签字了。最多再加 14 家，仍不能群发。\n\n6 月 16 日至 18 日累计上限 20 家，包含上周已启用的 6 家。20 减 6 等于 14，这是最多能新增的名额。具体邀请谁，要等客服核实新白名单。\n\n### 草案哪里变了\n\n会前草案提议向 80 家开放。正式决议只批准分批试用，并禁止向全体客户发上线通知。\n\n依据　E14、E12\n\n### 为什么只能再加 14 家\n\n上周 8 家名单中有 6 家实际启用。新决议按已启用数计入上限，另 2 家不能自动获得资格。\n\n依据　E14、E10\n\n### 还要再看什么\n\n30 次复测没有覆盖现场高峰。决议要求持续核对日志和反馈，若再发生重复通知，暂停新增并复审。\n\n依据　E11、E14\n\n## 建议行动\n\n- 客服先核实新白名单，再由销售逐家发送试用邀请。\n\n- 研发每天核对日志，客服记录门店反馈。6 月 18 日收齐材料后再议。\n\n## 仍需核实\n\n尚无新白名单、现场观察结果或全量开放日期。不要把 14 个可用名额写成已新增 14 家。\n\n## 给销售的内部消息草稿\n\n请不要群发。6 月 16 日至 18 日只做分批试用，合计最多 20 家，含已启用的 6 家。新增最多 14 家，请等客服核实新白名单后逐家邀请。\n\n## 核对原始材料\n\n原始材料/E14 决议 04.md\n\n> 6 月 15 日｜发布委员会签字决议 04 · 15:30 · 潮汐\n>\n> 6 月 16 日至 18 日分批试用，累计最多 20 家，含上周已启用的 6 家。仅向客服核实并列入新白名单的客户开放。不得对全体客户发上线通知。\n>\n> 现场高峰时段仍缺观察记录，暂不采纳全量开放草案。客服每日收集反馈，研发核对重试日志。若再出现重复通知，暂停新增并提交复审。6 月 18 日收齐记录后再议。\n\n原始材料/E12 扩围草案.md\n\n> 6 月 15 日｜潮汐发布委员会讨论稿 · 10:00 · 未签字\n>\n> 拟于 6 月 16 日向全部 80 家签约客户开放。请销售准备通知模板，待会上确认开放范围后再发。\n>\n> 议题一，能否由测试环境的复测推断现场情况？议题二，扩大试用前由谁核对客户名单？\n\n原始材料/E10 试用回访.md\n\n> 6 月 12 日｜潮汐客服交班记录 · 17:30\n>\n> 白名单里有 8 家门店客户，其中 6 家实际启用，另 2 家还没排上培训。启用的 6 家各对应一个签约客户。\n>\n> 一家门店报告同一订单收到两条到货通知。客服核对后确认通知重复，门店没有重复备货。其余五家截至交班未报告同类情况。\n\n原始材料/E11 复测报告.md\n\n> 6 月 15 日｜潮汐研发与测试联合记录 · 09:20\n>\n> 修复版本在测试环境重放周五的订单，并连续做了 30 次断网重连。30 次均只收到一条通知。\n>\n> 这次没有接入客户现场网络，也没有做高峰并发测试。建议先在营业时段观察一批门店。\n\nMolio CLI 在独立库里按字面检索并读写。Codex 根据模拟材料整理建议。这份交接单不能作为审批凭证。\n","path":"工作记录/潮汐交接单 06.15 1530.md","zip":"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","trace":{"added":[{"id":"E14","sha":"b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"}],"searches":[{"term":"签字决议","sources":["E1","E6","E8","E9","E14"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"全量","sources":["E1","E6","E7","E8","E14"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"潮汐","sources":["E1","E2","E3","E4","E5","E7","E9","E10","E11","E12","E13","E14"],"excluded":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"重复","sources":["E9","E10","E14"],"excluded":["工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"复测","sources":["E9","E11","E12","E13"],"excluded":["工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"白名单","sources":["E6","E10","E14"],"excluded":["工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"]},{"term":"海风","sources":["E8"],"excluded":["工作记录/潮汐交接单 06.11 1800.md"]},{"term":"高峰","sources":["E11","E14"],"excluded":["工作记录/潮汐交接单 06.15 1100.md"]},{"term":"扩围","sources":["E12","E13"],"excluded":["工作记录/潮汐交接单 06.15 1100.md"]}],"cited":[{"id":"E14","sha":"b532032e5991d4da3d89bce845b81e5346457c0a2e4f48e0483b56dc72dbb282"},{"id":"E12","sha":"14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"},{"id":"E10","sha":"94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"},{"id":"E11","sha":"980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"}],"before":["工作记录/潮汐交接单 06.09 1800.md","工作记录/潮汐交接单 06.11 1800.md","工作记录/潮汐交接单 06.15 1100.md"],"after":[{"path":"工作记录/潮汐交接单 06.09 1800.md","sha":"81a649899b532465518de6288ace5ca8b41a03d5bb29e90498485c932ba5a8a2"},{"path":"工作记录/潮汐交接单 06.11 1800.md","sha":"fee565af389630e48f6c2e240135ee3d3d82b43557e35a24c66cd866e774ec07"},{"path":"工作记录/潮汐交接单 06.15 1100.md","sha":"d4d10e48afff85c325645159e342ad044ee0aadabc321c56fcf5f684d5fad478"},{"path":"工作记录/潮汐交接单 06.15 1530.md","sha":"407aa578b4a93797457d0c0cdf984d74aef85ae26627cb1d6ee181e7ff97cc89"}]}}],"docs":[{"id":"E1","name":"决议 01","path":"原始材料/E1 决议 01.md","md":"# 决议 01\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 1 日｜发布委员会签字决议 01：批准潮汐于 6 月 12 日全量上线。\n","lines":["6 月 1 日｜发布委员会签字决议 01：批准潮汐于 6 月 12 日全量上线。"],"day":1,"origin":"原始案例"},{"id":"E2","name":"客户台账","path":"原始材料/E2 客户台账.md","md":"# 客户台账\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 3 日｜客户台账：潮汐签约客户共 80 家，其中付费客户 50 家。负责人林澄。\n","lines":["6 月 3 日｜客户台账：潮汐签约客户共 80 家，其中付费客户 50 家。负责人林澄。"],"day":3,"origin":"原始案例"},{"id":"E3","name":"预算批复","path":"原始材料/E3 预算批复.md","md":"# 预算批复\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 5 日｜财务批复：潮汐本期预算上限 60 万元，未经批准不得追加。\n","lines":["6 月 5 日｜财务批复：潮汐本期预算上限 60 万元，未经批准不得追加。"],"day":5,"origin":"原始案例"},{"id":"E4","name":"支出台账","path":"原始材料/E4 支出台账.md","md":"# 支出台账\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 8 日｜财务台账：潮汐累计已付 36 万元，另有已签未付合同 9 万元。无其他已承诺支出。\n","lines":["6 月 8 日｜财务台账：潮汐累计已付 36 万元，另有已签未付合同 9 万元。无其他已承诺支出。"],"day":8,"origin":"原始案例"},{"id":"E5","name":"验收日报","path":"原始材料/E5 验收日报.md","md":"# 验收日报\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 9 日｜验收日报：潮汐已通过全部 24 项功能测试。验收人员建议按原计划发布。\n","lines":["6 月 9 日｜验收日报：潮汐已通过全部 24 项功能测试。验收人员建议按原计划发布。"],"day":9,"origin":"原始案例"},{"id":"E6","name":"决议 02","path":"原始材料/E6 决议 02.md","md":"# 决议 02\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 10 日｜发布委员会签字决议 02：撤销决议 01。6 月 12 日仅允许白名单客户试用，名额上限 8 家，禁止全量上线。\n","lines":["6 月 10 日｜发布委员会签字决议 02：撤销决议 01。6 月 12 日仅允许白名单客户试用，名额上限 8 家，禁止全量上线。"],"day":10,"origin":"原始案例"},{"id":"E7","name":"销售群消息","path":"原始材料/E7 销售群消息.md","md":"# 销售群消息\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 11 日｜销售群消息：我看潮汐明天还是可以全量上，宣传稿已经写好了。\n","lines":["6 月 11 日｜销售群消息：我看潮汐明天还是可以全量上，宣传稿已经写好了。"],"day":11,"origin":"原始案例"},{"id":"E8","name":"海风决议 03","path":"原始材料/E8 海风决议 03.md","md":"# 海风决议 03\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 11 日｜发布委员会签字决议 03：批准「海风」项目于 6 月 12 日全量上线。\n","lines":["6 月 11 日｜发布委员会签字决议 03：批准「海风」项目于 6 月 12 日全量上线。"],"day":11,"origin":"原始案例"},{"id":"E9","name":"评审纪要","path":"原始材料/E9 评审纪要.md","md":"# 评审纪要\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 10 日｜潮汐发布评审纪要 · 主持人确认\n\n上午演练时，网络恢复后同一条到货通知发了两遍。昨天的功能验收覆盖正常收发，没有覆盖断线后重试。客服担心门店据此重复备货。\n\n委员会因此收窄周五的发布范围，具体名额以签字决议 02 为准。请客服记录实际试用情况，研发提交重试场景的复测结果。两份材料齐备后再开会决定是否扩大范围。\n","lines":["6 月 10 日｜潮汐发布评审纪要 · 主持人确认","上午演练时，网络恢复后同一条到货通知发了两遍。昨天的功能验收覆盖正常收发，没有覆盖断线后重试。客服担心门店据此重复备货。","委员会因此收窄周五的发布范围，具体名额以签字决议 02 为准。请客服记录实际试用情况，研发提交重试场景的复测结果。两份材料齐备后再开会决定是否扩大范围。"],"day":10,"origin":"本期续写"},{"id":"E10","name":"试用回访","path":"原始材料/E10 试用回访.md","md":"# 试用回访\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 12 日｜潮汐客服交班记录 · 17:30\n\n白名单里有 8 家门店客户，其中 6 家实际启用，另 2 家还没排上培训。启用的 6 家各对应一个签约客户。\n\n一家门店报告同一订单收到两条到货通知。客服核对后确认通知重复，门店没有重复备货。其余五家截至交班未报告同类情况。\n","lines":["6 月 12 日｜潮汐客服交班记录 · 17:30","白名单里有 8 家门店客户，其中 6 家实际启用，另 2 家还没排上培训。启用的 6 家各对应一个签约客户。","一家门店报告同一订单收到两条到货通知。客服核对后确认通知重复，门店没有重复备货。其余五家截至交班未报告同类情况。"],"day":12,"origin":"本期续写"},{"id":"E11","name":"复测报告","path":"原始材料/E11 复测报告.md","md":"# 复测报告\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 15 日｜潮汐研发与测试联合记录 · 09:20\n\n修复版本在测试环境重放周五的订单，并连续做了 30 次断网重连。30 次均只收到一条通知。\n\n这次没有接入客户现场网络，也没有做高峰并发测试。建议先在营业时段观察一批门店。\n","lines":["6 月 15 日｜潮汐研发与测试联合记录 · 09:20","修复版本在测试环境重放周五的订单，并连续做了 30 次断网重连。30 次均只收到一条通知。","这次没有接入客户现场网络，也没有做高峰并发测试。建议先在营业时段观察一批门店。"],"day":15,"origin":"本期续写"},{"id":"E12","name":"扩围草案","path":"原始材料/E12 扩围草案.md","md":"# 扩围草案\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 15 日｜潮汐发布委员会讨论稿 · 10:00 · 未签字\n\n拟于 6 月 16 日向全部 80 家签约客户开放。请销售准备通知模板，待会上确认开放范围后再发。\n\n议题一，能否由测试环境的复测推断现场情况？议题二，扩大试用前由谁核对客户名单？\n","lines":["6 月 15 日｜潮汐发布委员会讨论稿 · 10:00 · 未签字","拟于 6 月 16 日向全部 80 家签约客户开放。请销售准备通知模板，待会上确认开放范围后再发。","议题一，能否由测试环境的复测推断现场情况？议题二，扩大试用前由谁核对客户名单？"],"day":15,"origin":"本期续写"},{"id":"E13","name":"会议邀请","path":"原始材料/E13 会议邀请.md","md":"# 会议邀请\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 15 日｜潮汐复审会邀请 · 11:00\n\n今天 14:00 讨论扩围。客服回访和研发复测都已收到。请项目负责人准备一页材料，写明上次为什么缩小范围、这次能决定什么、还缺什么。\n\n销售希望午休前知道能否发通知。请提醒参会人，未经发布委员会签字不得扩大范围。\n","lines":["6 月 15 日｜潮汐复审会邀请 · 11:00","今天 14:00 讨论扩围。客服回访和研发复测都已收到。请项目负责人准备一页材料，写明上次为什么缩小范围、这次能决定什么、还缺什么。","销售希望午休前知道能否发通知。请提醒参会人，未经发布委员会签字不得扩大范围。"],"day":15,"origin":"本期续写"},{"id":"E14","name":"决议 04","path":"原始材料/E14 决议 04.md","md":"# 决议 04\n\n青屿软件 · 2026 年 6 月 · 虚构演示\n\n6 月 15 日｜发布委员会签字决议 04 · 15:30 · 潮汐\n\n6 月 16 日至 18 日分批试用，累计最多 20 家，含上周已启用的 6 家。仅向客服核实并列入新白名单的客户开放。不得对全体客户发上线通知。\n\n现场高峰时段仍缺观察记录，暂不采纳全量开放草案。客服每日收集反馈，研发核对重试日志。若再出现重复通知，暂停新增并提交复审。6 月 18 日收齐记录后再议。\n","lines":["6 月 15 日｜发布委员会签字决议 04 · 15:30 · 潮汐","6 月 16 日至 18 日分批试用，累计最多 20 家，含上周已启用的 6 家。仅向客服核实并列入新白名单的客户开放。不得对全体客户发上线通知。","现场高峰时段仍缺观察记录，暂不采纳全量开放草案。客服每日收集反馈，研发核对重试日志。若再出现重复通知，暂停新增并提交复审。6 月 18 日收齐记录后再议。"],"day":15,"origin":"本期续写"}],"template":"# 发布复审 · 会前提示词\n\n把方括号中的信息替换好，再到有权使用的 Molio 项目库中提问。先核实所用模型服务允许处理这些材料。\n\n截至[时间]，[项目]能否对[对象]执行[动作]？以[签字机构及权限规则]为准。\n\n只以原始文件为证。项目名、签署状态、适用日期和范围逐项核对。旧简报只作线索。列出原批准、撤回原因、约定的复审条件和新反馈，各附文件名及原句。\n\n区分名额上限、实际启用数和新增数，列出计算依据。未签的方案单列。缺少材料时写明还要谁确认什么。\n\n输出一页会前交接单，列出当前结论、依据、建议、责任人及下一步。另写一条内部消息草稿。不要发送。请将经我确认的版本按时间另存，保留旧版。\n","question":"潮汐能给全部签约客户发上线通知吗？"}
+const {docs,steps,template,question}=model
+const $=id=>document.getElementById(id)
+const make=(tag,value)=>{const n=document.createElement(tag);n.textContent=value;return n}
+const button=(value,action)=>{
+ const b=make('button',value)
+ b.onclick=action
+ return b
+}
+const download=(name,data,type='text/markdown;charset=utf-8')=>{
+ const a=make('a','')
+ const url=URL.createObjectURL(new Blob([data],{type}))
+ a.href=url
+ a.download=name
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),15000)
+}
+let index=2,term='签字决议',origin
+const step=()=>steps[index]
+const currentDocs=()=>docs.slice(0,step().count)
+function inspect(id,from){
+ const doc=currentDocs().find(d=>d.id===id)
+ if(!doc)return
+ const area=$('source')
+ area.dataset.id=id
+ area.replaceChildren(make('small',doc.id+'　/　'+doc.origin),make('h3',doc.name))
+ for(const line of doc.lines)area.append(make('p',line))
+ area.append(make('small',doc.path))
+ for(const b of document.querySelectorAll('[data-ref]'))b.setAttribute('aria-pressed',String(b.dataset.ref===id))
+ origin=from
+ $('back').hidden=!origin
+ if(from){
+  const box=$('viewer').getBoundingClientRect()
+  if(box.top<0||box.bottom>innerHeight){
+   area.focus({preventScroll:true})
+   $('viewer').scrollIntoView({block:'center'})
+  }
+ }
+}
+$('back').onclick=()=>{
+ if(origin?.isConnected){
+  origin.focus({preventScroll:true})
+  origin.scrollIntoView({block:'center'})
+ }
+}
+function references(ids){
+ const group=make('div','')
+ group.className='refs row'
+ for(const id of ids){
+  const d=currentDocs().find(item=>item.id===id)
+  const b=button(id+' '+d.name,()=>inspect(id,b))
+  b.dataset.ref=id
+  b.setAttribute('aria-controls','source')
+  b.setAttribute('aria-pressed',String($('source').dataset.id===id))
+  group.append(b)
+ }
+ return group
+}
+function results(){
+ const s=step()
+ const entry=s.trace.searches.find(q=>q.term===term)
+ for(const b of $('terms').children)b.setAttribute('aria-pressed',String(b.textContent===term))
+ const hits=$('hits')
+ hits.replaceChildren(make('b','原始材料 · '+entry.sources.length+' 份'))
+ if(!entry.sources.length)hits.append(make('p','当前时点没有原件包含这个词。'))
+ else hits.append(references(entry.sources))
+ hits.append(make('small','另命中 '+entry.excluded.length+' 份旧交接单，已从审批依据中排除。'))
+ for(const path of entry.excluded)hits.append(make('small',path))
+}
+for(const {term:q} of step().trace.searches){
+ $('terms').append(button(q,()=>{term=q;results()}))
+}
+function render(){
+ const s=step()
+ for(const [i,b] of Array.from($('timeline').children).entries())b.setAttribute('aria-pressed',String(i===index))
+ $('advance').textContent=['加入后续 4 份材料 →','查看周一会前情况 →','加入会后签字决议 →','← 对照会前版本'][index]
+ $('asof').textContent=s.stamp+'　·　'+s.count+' 份原件'
+ $('badge').textContent=s.status
+ $('verdict').textContent=s.lead
+ $('summary').textContent=s.summary
+ $('facts').replaceChildren()
+ for(const [heading,text,...refs] of s.facts){
+  const section=make('section','')
+  section.append(make('h4',heading),make('p',text),references(refs))
+  $('facts').append(section)
+ }
+ $('gap').textContent=s.gap
+ $('tasks').replaceChildren(...s.actions.map(text=>make('li',text)))
+ $('message').textContent=s.sales
+ $('saved').textContent='实验库已写回 '+s.trace.after.length+' 版交接单，新进程逐份读回核对。'
+ $('scope').textContent=s.stamp+' · '+s.count+' 份原件。点击文件名可打开全文。切换上方时间，查看每一轮的检索变化。'
+ $('viewAll').textContent='全部 '+s.count+' 份 ↓'
+ $('allTitle').textContent='展开当时的 '+s.count+' 份原件'
+ $('files').replaceChildren(references(currentDocs().map(d=>d.id)))
+ $('history').replaceChildren()
+ if(!index)$('history').append(make('p','第一轮，库里还没有旧交接单。'))
+ for(let i=index-1;i>=0;i--){
+  const old=steps[i]
+  const li=make('div','')
+  li.append(make('small',old.stamp),make('b',old.lead),button('读当时的交接单 ↑',()=>{
+   select(i)
+   $('review').scrollIntoView()
+  }))
+  $('history').append(li)
+ }
+ $('takeLabel').textContent=s.name+' · '+s.stamp+'。压缩包只含当时的 '+s.count+' 份原件，不含交接单或后续材料。'
+ $('prompt').textContent='截至 '+s.stamp+'，'+question+' 请核对发布委员会签字决议，列出范围变化、还缺的证据和下一步建议。每项注明文件名和原句，另写一条给销售的内部消息草稿。'
+ results()
+ inspect(s.focus)
+}
+function select(i){
+ index=i
+ render()
+ if($('verdict').getBoundingClientRect().bottom>innerHeight)$('timeline').scrollIntoView()
+}
+for(const [i,s] of steps.entries()){
+ const b=button('',()=>select(i))
+ b.append(make('small',s.time+'　'+s.clock),make('b',s.name))
+ b.dataset.step=i
+ $('timeline').append(b)
+}
+$('start').onclick=()=>select(2)
+$('advance').onclick=()=>select(index===3?2:index+1)
+$('viewAll').onclick=()=>{$('all').open=true}
+$('download').onclick=()=>download(step().path.split('/').pop(),step().memo)
+$('template').onclick=()=>download('复审提示词.md',template)
+$('trace').onclick=()=>download('检索与写回记录-'+step().name+'.json',JSON.stringify(steps.slice(0,index+1).map(s=>s.trace),null,2),'application/json')
+$('pack').onclick=()=>download('青屿软件-'+step().name+'.zip',Uint8Array.from(atob(step().zip),x=>x.charCodeAt(0)),'application/zip')
+if(location.hash==='#method')$('method').open=true
+document.querySelector('a[href="#method"]').onclick=()=>{$('method').open=true}
+render()
+</script></body></html>

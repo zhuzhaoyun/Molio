@@ -6,6 +6,8 @@
   "type": "module",
   "packageManager": "pnpm@11.5.0",
   "scripts": {
+    "lab": "node docs/prototype/molio-lab/lab.mjs",
+    "test:lab": "node --test docs/molio-bench/bench.test.mjs docs/molio-bench/standard.test.mjs docs/prototype/molio-lab/automation/pipeline.test.mjs docs/prototype/molio-lab/field/study.test.mjs docs/prototype/molio-lab/writing/study.test.mjs docs/prototype/molio-lab/decision/study.test.mjs docs/prototype/molio-lab/evidence.test.mjs docs/prototype/molio-lab/grounding.test.mjs apps/landing-page/test/lab.test.mjs",
     "build:contracts": "pnpm --filter @molio/contracts build:fresh",
     "dev": "pnpm build:contracts && concurrently \"pnpm --filter @molio/daemon dev\" \"pnpm --filter @molio/web dev\" --names daemon,web --prefix-colors auto",
     "dev:daemon": "pnpm build:contracts && pnpm --filter @molio/daemon dev",

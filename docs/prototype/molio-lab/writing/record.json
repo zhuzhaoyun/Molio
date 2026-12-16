@@ -1,0 +1,257 @@
+{
+  "inputs": [
+    {
+      "name": "旧稿/knowledge-graph-building-tools.md",
+      "sha": "a93dde7f62197058bb1e9b0ffe07fcd5e77065e001872dada612b0c0dcfeaedd"
+    },
+    {
+      "name": "旧稿/knowledge-graph-resource-sites.md",
+      "sha": "822d77858dd76977aa9d63a8db3846a68c59f57e47bba0299cc86336de7364f8"
+    },
+    {
+      "name": "旧稿/workbuddy-obsidian-knowledge-base.md",
+      "sha": "beb5959b1682ea96242368b0b16ee9269bc033a12ecf26852d5e87f4afa4b03f"
+    },
+    {
+      "name": "旧稿/drawing-data-extraction.md",
+      "sha": "826b7944c7862923d9ab1ed0df1842f666b632d38c833266a96305bd679772f8"
+    },
+    {
+      "name": "旧稿/sanguo-people-graph.md",
+      "sha": "a01f5b62f0d2d3ae80bdcd0e54e3b7d2704e072da1b44f1089c1e211e1ed233a"
+    },
+    {
+      "name": "旧稿/own-materials-to-knowledge-base.md",
+      "sha": "620074542f63f786049db15c012ba9214766d788c5b21dd800819917862433e8"
+    },
+    {
+      "name": "旧稿/ontology-modeling-guide.md",
+      "sha": "ad20f97430f0571a5dc7528cec2e8ac717ae526c7d78d17dd9a25b4885d0a404"
+    },
+    {
+      "name": "旧稿/western-philosophy-history-map.md",
+      "sha": "c6ef0cb30639a80dc6cbf6ab88d0459a6453caad342d32f18235d4e71d7a54a0"
+    },
+    {
+      "name": "旧稿/hongloumeng-knowledge-graph.md",
+      "sha": "036b326873a89fcd17c133ab10cf2b05392cfa7a13f37a4fa79d4d387d4ff089"
+    },
+    {
+      "name": "旧稿/mingshi-people-and-institutions.md",
+      "sha": "f06a81e46e20b40a7dcfe0fc4d188ec16abd21c65c3bdbbb801a4addc55fa49b"
+    },
+    {
+      "name": "旧稿/shiji-knowledge-system.md",
+      "sha": "87d54ff0462e79bf31a94fe68f7619d41c5af3feec36d2577aaa482c5c5fbaeb"
+    },
+    {
+      "name": "旧稿/zizhitongjian-people-graph.md",
+      "sha": "342f683a98e4c167a3a554b47744fda8f3d1ede8cb29fe7121df03241e16210c"
+    },
+    {
+      "name": "旧稿/knowledge-engineering-green-paper.md",
+      "sha": "39b23f4440c05a343e3ae90403c191cf2b0a3db380ac8e58e0471c80d69b5f1b"
+    },
+    {
+      "name": "旧稿/molio-vs-obsidian.md",
+      "sha": "beaa9e59a0d3d991abc4bf5064675d9a5eed099d3760b24f5b6742332a278117"
+    },
+    {
+      "name": "旧稿/wechat-formatting.md",
+      "sha": "b64fe376e3d0de4a14e678e0ab025df6db07d67afde38dc3f38b1b98c80865c3"
+    },
+    {
+      "name": "旧稿/web-clipper-guide.md",
+      "sha": "2b266574de28bdf9c53d027ff48bafae369dadfeac7aba16ed665bdf08f8ad1e"
+    },
+    {
+      "name": "旧稿/obsidian-alternative.md",
+      "sha": "70537ca4fc37a700b829e01b86db45461ca29d24b1468ff7319c2a738edf52b7"
+    },
+    {
+      "name": "旧稿/claude-code-gui-guide.md",
+      "sha": "bbd30c182d86a0103927735049e86fedbd1444a44c1d22a5b745e99de28fe09f"
+    },
+    {
+      "name": "旧稿/local-knowledge-base.md",
+      "sha": "8aa6f181c2582002cbc7605ffac42241bf10b359ada5041ea01b1f4f443718e7"
+    },
+    {
+      "name": "魏徵碑/642年-用魏徵安定人心.md",
+      "sha": "30355d73b1323da7c3414b2e2a5b9a91ab955e962b994b87a3a6ac2f659b4dac"
+    },
+    {
+      "name": "魏徵碑/643年-亲撰碑文.md",
+      "sha": "e0e17d71989b8408e3f689dcd015a26a1817450bed91b9cfb3d3ebf919f579a1"
+    },
+    {
+      "name": "魏徵碑/643年-疑心与推碑.md",
+      "sha": "6ef462cc82d94d79be03f6a49ad231e1e835921b0a92d874240d5f3e7b104edd"
+    },
+    {
+      "name": "魏徵碑/644年-听劝之后也后悔.md",
+      "sha": "f218e206e117cb2f361c8c1a7092eda42d2b2110e9d10508b7028c4895798387"
+    },
+    {
+      "name": "魏徵碑/644年-褚遂良明确劝过.md",
+      "sha": "6ae5e6ed72bc4cbca1c587dfacd91cb8d2cc6e6339e82e6d63a31cdca4c7f192"
+    },
+    {
+      "name": "魏徵碑/644年-被问及时的另一种提醒.md",
+      "sha": "2c7614c3851b3a2a08ad129d64c617d6f35332dfc811988d5b685ecaf7521ac6"
+    },
+    {
+      "name": "魏徵碑/645年-悔恨与复碑.md",
+      "sha": "b10f2255f905f91eb1a6ba809cb9387a97f8179362caf8576679793d863641e9"
+    },
+    {
+      "name": "魏徵碑/推碑与复碑.md",
+      "sha": "9e93d57116637823bd671bf8d4dad849331ab502ad49c293ddc85da9f356ac9f"
+    },
+    {
+      "name": "魏徵碑/两次后悔.md",
+      "sha": "94aa20695f7222cf3bae56f3f2efd4dc39abac7a210520c76b910aa7875c9102"
+    }
+  ],
+  "search": [
+    {
+      "term": "当初为什么收藏",
+      "hits": []
+    },
+    {
+      "term": "剪藏",
+      "hits": [
+        "旧稿/knowledge-engineering-green-paper.md",
+        "旧稿/molio-vs-obsidian.md",
+        "旧稿/web-clipper-guide.md"
+      ]
+    },
+    {
+      "term": "不存在的信息",
+      "hits": [
+        "旧稿/knowledge-engineering-green-paper.md"
+      ]
+    },
+    {
+      "term": "并排放",
+      "hits": [
+        "旧稿/hongloumeng-knowledge-graph.md"
+      ]
+    },
+    {
+      "term": "魏徵若在",
+      "hits": [
+        "魏徵碑/645年-悔恨与复碑.md",
+        "魏徵碑/两次后悔.md",
+        "魏徵碑/推碑与复碑.md"
+      ]
+    },
+    {
+      "term": "两次后悔",
+      "hits": [
+        "魏徵碑/644年-听劝之后也后悔.md",
+        "魏徵碑/644年-被问及时的另一种提醒.md",
+        "魏徵碑/644年-褚遂良明确劝过.md",
+        "魏徵碑/两次后悔.md"
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "id": "clip",
+      "key": "剪藏",
+      "file": "旧稿/web-clipper-guide.md",
+      "title": "2026 年最佳网页剪藏工具推荐：从碎片化信息到结构化知识",
+      "date": "2026-06-22",
+      "url": "https://molio.cn/blog/web-clipper-guide.html",
+      "label": "网页剪藏指南",
+      "quote": "剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。",
+      "change": "旧稿把“剪藏”写成一个起点。新稿停在按下收藏键的那几秒，设想两种截然不同的动机。开头的高亮也是虚构场景。",
+      "lines": [
+        13
+      ],
+      "excerpts": [
+        "剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。Molio 设计了完整的“收集（Collect）→ 沉淀（Deposit）→ 创作（Create）→ 发布（Publish）”四步循环："
+      ]
+    },
+    {
+      "id": "gap",
+      "key": "不存在的信息",
+      "file": "旧稿/knowledge-engineering-green-paper.md",
+      "title": "知识工程绿皮书：RAG、本体与 Agent 全景指南",
+      "date": "2026-09-08",
+      "url": "https://molio.cn/blog/knowledge-engineering-green-paper.html",
+      "label": "知识工程绿皮书",
+      "quote": "AI Agent 没有组织记忆，只能读你明确给它的东西。",
+      "change": "旧稿谈的是组织里没写下来的约定。这里借用它来谈个人动机。模型可以提出猜测，收藏记录本身无法证实其中哪一个。",
+      "lines": [
+        23
+      ],
+      "excerpts": [
+        "AI Agent 没有组织记忆，只能读你明确给它的东西。大量关键知识不在代码里，而散落在仓库、配置、历史 PR、口头约定中——“模型再强，也无法推断不存在的信息”（来源：高复用高风险高隐性、后端系统AI知识库体系建设实践）。把这些知识显式化，成了 Agent 落地的前置工程。"
+      ]
+    },
+    {
+      "id": "turn",
+      "key": "两次后悔",
+      "file": "魏徵碑/两次后悔.md",
+      "title": "两次后悔",
+      "date": "2026-12-16",
+      "label": "两次后悔",
+      "quote": "太宗说“魏徵若在”，当时还在的人说了什么？",
+      "change": "这句追问沿用上期笔记。褚遂良劝谏和两次后悔也来自同一份记录。把它当作一种记笔记的办法，是这次写作的新想法。",
+      "lines": [
+        3,
+        5,
+        43,
+        45
+      ],
+      "excerpts": [
+        "接着读 [[推碑与复碑]] 时，有一句值得再问。太宗说“魏徵若在”，当时还在的人说了什么？",
+        "有。褚遂良上疏劝他别亲自远行，太宗没有听。郑元也当面说过路途和粮运的困难。把这两段放回去，问题就变了。太宗怀念的，或许是一个能让他改变决定的人。",
+        "同样是劝阻，方向却反了。644 年，太宗追悔先前听了魏徵的话，放弃追击薛延陀。645 年，他又遗憾魏徵没能劝住辽东之行。两次说的是不同的事。把它们放在一起，才能看出他对同一个人、同一种直言的评价，怎样随着决定的结果而改变。",
+        "对读 [[645年-悔恨与复碑]]。“若在”只是一句事后设想。我们知道有人劝过，也知道太宗没听，却无法证明魏徵在世一定能改变决定。"
+      ]
+    },
+    {
+      "id": "pair",
+      "key": "并排放",
+      "file": "旧稿/hongloumeng-knowledge-graph.md",
+      "title": "红楼梦知识图谱：60 个人物、6 组对照，怎么把人物读明白",
+      "date": "2026-09-19",
+      "url": "https://molio.cn/blog/hongloumeng-knowledge-graph.html",
+      "label": "重读《红楼梦》",
+      "quote": "你得把两个人并排放在一起看，才看得出作者在写什么。",
+      "change": "旧稿主张把黛玉和宝钗放在一起读。新稿把这条读法移到两次后悔上，再改成读者可以带走的一个问题。",
+      "lines": [
+        13,
+        21
+      ],
+      "excerpts": [
+        "《红楼梦》第五回的判词，是把林黛玉和薛宝钗合写在一首里的：",
+        "这不是记不记得住的问题。你得把两个人并排放在一起看，才看得出作者在写什么。"
+      ]
+    }
+  ],
+  "reuse": [
+    {
+      "name": "新稿/当初为什么收藏这篇文章？.md",
+      "term": "同一条黄线",
+      "before": [],
+      "hits": [
+        "新稿/当初为什么收藏这篇文章？.md"
+      ],
+      "sha": "fca600667e761b852028566fa41b28b3e689869f1ee87ed4bee45e8320c3a203"
+    },
+    {
+      "name": "选题/哪些收藏，找得到就够了？.md",
+      "term": "找得到就够了",
+      "before": [],
+      "hits": [
+        "新稿/当初为什么收藏这篇文章？.md",
+        "选题/哪些收藏，找得到就够了？.md"
+      ],
+      "sha": "25c6f2598e13506124debac029c27702faf9fc00dabbad0ff5b5dbcb7893739b"
+    }
+  ]
+}
