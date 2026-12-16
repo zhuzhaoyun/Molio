@@ -163,11 +163,16 @@ test('changing knowledge tabs stops the hidden recorder and preserves its file r
   const vault = await createTempVault('e2e-voice');
   try {
     await installVoice(page, 'ok');
+    await page.addInitScript(() => localStorage.setItem('molio.kb.chatPanelWidth', '320'));
     await page.goto('/knowledge?vault=' + vault.id + '&file=test.md');
     await expect(page.locator('.kb-header-filename-center').first()).toBeVisible();
     await page.getByTestId('kb-btn-ask-tab').click();
     const session = page.locator('.file-chat-session:visible');
     await expect(session.getByTestId('composer-file-ref')).toHaveCount(1);
+    const chip = session.getByTestId('composer-file-ref');
+    await expect(chip.locator('.composer-file-ref-name')).toBeVisible();
+    await expect(session.getByTestId('composer-file-ref-remove')).toBeInViewport();
+    expect(await chip.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await session.getByTestId('composer-input').fill('保留草稿');
     await session.getByTestId('composer-voice').click();
     await expect(session.getByTestId('voice-finish')).toBeVisible();
@@ -370,5 +375,30 @@ test('reopening a knowledge chat restores the latest running transfer, without a
     expect(await page.evaluate(() => (window as any).actions)).toEqual([]);
   } finally {
     await cleanupTempVault(vault);
+  }
+});
+
+test('composer tools share icon sizing and dictation sits next to send at both widths', async ({ page }) => {
+  await installVoice(page, 'ok');
+  await gotoHome(page);
+  const shell = page.locator('.home-page .composer-shell');
+  await expect(shell.getByTestId('composer-model-pill')).toBeVisible();
+  for (const width of [592, 320]) {
+    await shell.evaluate((el, w) => { el.style.width = w + 'px'; }, width);
+    const buttons = ['upload-btn', 'history-btn', 'voice'];
+    for (const name of buttons) {
+      const button = shell.getByTestId('composer-' + name);
+      const hit = await button.boundingBox();
+      const icon = await button.locator('svg').boundingBox();
+      expect([hit?.width, hit?.height], name).toEqual([36, 36]);
+      expect([icon?.width, icon?.height], name).toEqual([20, 20]);
+    }
+    const model = (await shell.getByTestId('composer-model-pill').boundingBox())!;
+    const mic = (await shell.getByTestId('composer-voice').boundingBox())!;
+    const send = (await shell.getByTestId('composer-send').boundingBox())!;
+    expect(model.x + model.width).toBeLessThanOrEqual(mic.x);
+    expect(send.x - mic.x - mic.width).toBeCloseTo(6);
+    expect(Math.abs(mic.y + mic.height / 2 - send.y - send.height / 2)).toBeLessThan(1);
+    expect(await shell.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
 });

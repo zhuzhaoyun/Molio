@@ -621,9 +621,7 @@ export function ChatComposer({
 
         {voice.panel}
         <div className="composer-row">
-          {/* 文档引用 chip：占工具条左端，**不新增一行**（旧版放在输入框上方会多出
-              一条专门显示文档的横条，浪费页面高度）。运行中也保留——排队消息仍需
-              能看到并摘掉引用。 */}
+          {/* 文档引用放在工具栏左端，窄侧栏内单独成行。排队时也能查看和移除。 */}
           {fileRefs.length > 0 && (
             <div className="composer-file-refs" data-testid="composer-file-refs">
               {fileRefs.map((ref) => (
@@ -652,9 +650,8 @@ export function ChatComposer({
               ))}
             </div>
           )}
-          {/* 两段式布局（对齐 workbuddy/Codex 惯例）：左簇 = 输入辅助（添加/历史/帮助），
-              右簇 = 这条消息的配置与动作（模型 pill 紧贴发送键——发送前最后确认）。
-              运行中隐藏左簇（附件/历史无意义），pill 常驻（可为排队消息挑模型）。 */}
+          {/* 左侧放图片和历史，右侧依次为模型、语音输入、发送。
+              回复期间保留模型和语音输入，方便准备下一条消息。 */}
           {!isRunning && (
             <>
               <input
@@ -692,9 +689,9 @@ export function ChatComposer({
               )}
             </>
           )}
-          {voice.button}
           <span className="composer-spacer" />
           <RuntimeModelPill />
+          {voice.button}
           {isRunning ? (
             <>
               {canSend && (

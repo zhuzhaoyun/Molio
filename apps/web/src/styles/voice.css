@@ -99,7 +99,6 @@
 }
 .voice-recorder .voice-finish:hover:not(:disabled) { background: light-dark(var(--accent-hover), #ffcfbc); }
 .voice-recorder button:focus-visible { outline-color: light-dark(var(--accent-strong), #ffab90); }
-.composer-row .voice-trigger { padding: 0; }
 .composer-row .voice-trigger[aria-pressed="true"] {
   color: var(--accent-strong);
   background: var(--accent-tint);
