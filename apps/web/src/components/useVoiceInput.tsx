@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useI18n } from '../i18n';
 import { useActiveVaultId } from '../stores/vaultStore';
+import { voiceSuggestions } from './voiceSuggestions';
 import { captureVoice } from './captureVoice';
 import { VoiceWaveform, type VoiceMeter } from './VoiceWaveform';
 import { refreshVoiceModel, useVoiceModel, VoiceModelPanel } from './VoiceModelPanel';
@@ -12,6 +13,7 @@ type Phase =
   | 'permission'
   | 'recording'
   | 'processing'
+  | 'suggest'
   | 'review'
   | 'error';
 
@@ -26,6 +28,7 @@ export function useVoiceInput(
   const vault = useActiveVaultId();
   const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>('idle');
+  const [dictation, setDictation] = useState<{ prefix: string; text: string; suffix: string } | null>(null);
   const [note, setNote] = useState('');
   const model = useVoiceModel();
   const [hidden, setHidden] = useState(false);
@@ -44,12 +47,18 @@ export function useVoiceInput(
     stop.current = null;
     setPhase('idle');
     setNote('');
+    setDictation(null);
   }, []);
 
   useLayoutEffect(() => {
     setHidden(false);
     return cancel;
   }, [cancel, key, conversationId, vault, enabled]);
+
+  // Any edit invalidates the recorded offsets, including programmatic changes.
+  useLayoutEffect(() => {
+    if (dictation && input.current?.value !== dictation.prefix + dictation.text + dictation.suffix) cancel();
+  });
 
   const hideModel = useCallback(() => {
     if (model?.state === 'downloading') window.dispatchEvent(new Event('voice-background'));
@@ -80,15 +89,33 @@ export function useVoiceInput(
   function insert(text: string) {
     const el = input.current;
     if (!el || composing.current) return;
-    const pos = el.selectionStart + text.length;
-    setText(el.value.slice(0, el.selectionStart) + text + el.value.slice(el.selectionEnd));
+    writeDictation(el, el.value.slice(0, el.selectionStart), text, el.value.slice(el.selectionEnd));
+  }
+
+  function writeDictation(el: HTMLTextAreaElement, prefix: string, text: string, suffix: string) {
+    const pos = prefix.length + text.length;
+    const draft = prefix + text + suffix;
+    setText(draft);
     cancel();
+    if (voiceSuggestions(text).length) {
+      setDictation({ prefix, text, suffix });
+      setPhase('suggest');
+    }
     requestAnimationFrame(() => {
-      if (el === input.current && el.isConnected) {
+      if (el === input.current && el.isConnected && el.value === draft) {
         el.focus();
         el.setSelectionRange(pos, pos);
       }
     });
+  }
+
+  function accept(index: number, from: string, to: string) {
+    const el = input.current;
+    if (!el || !dictation || composing.current) return;
+    const { prefix, text, suffix } = dictation;
+    if (el.value !== prefix + text + suffix) return cancel();
+    const corrected = text.slice(0, index) + to + text.slice(index + from.length);
+    writeDictation(el, prefix, corrected, suffix);
   }
 
   async function start(manage = false) {
@@ -179,7 +206,7 @@ export function useVoiceInput(
 
   const recording = phase === 'recording';
   const soon = seconds >= 25;
-  const closeLabel = t(phase === 'error' ? 'voice.dismiss' : 'voice.cancel');
+  const closeLabel = t(phase === 'error' || phase === 'suggest' ? 'voice.dismiss' : 'voice.cancel');
   const close = (
     <button
       type="button"
@@ -201,7 +228,20 @@ export function useVoiceInput(
     </div>
   ) : phase !== 'idle' && (
     <div className="voice-panel" data-phase={phase} data-testid="voice-panel">
-      {recording ? (
+      {phase === 'suggest' && dictation ? (
+        <div className="voice-suggestions">
+          <div className="voice-options" role="group" aria-label={t('voice.suggest')}>
+            <span>{t('voice.suggest')}</span>
+            {voiceSuggestions(dictation.text).map(({ index, from, to }) => (
+              <button key={index} type="button" data-testid="voice-suggestion"
+                onClick={() => accept(index, from, to)}>
+                <span>{from}</span> → <strong>{to}</strong>
+              </button>
+            ))}
+          </div>
+          {close}
+        </div>
+      ) : recording ? (
         <div className="voice-recorder" data-ending={soon}>
           <span className="voice-indicator" role="status">
             <span className="voice-state">{t(soon ? 'voice.soon' : 'voice.recording')}</span>

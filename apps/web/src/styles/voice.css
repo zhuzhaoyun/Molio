@@ -104,6 +104,34 @@
   background: var(--accent-tint);
 }
 
+.voice-suggestions, .voice-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.voice-options {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  max-height: 104px;
+  overflow-y: auto;
+}
+.voice-options button {
+  height: 28px;
+  padding-inline: 9px;
+  gap: 5px;
+  border-radius: 8px;
+  background: var(--accent-tint);
+  color: var(--text-muted);
+  max-width: 100%;
+}
+.voice-options button span { overflow: hidden; text-overflow: ellipsis; }
+.voice-options strong { color: var(--accent-strong); font-weight: 600; }
+.voice-options button:hover { background: var(--accent-soft); }
+.voice-suggestions .voice-close:hover { background: var(--bg-muted); }
+
 .voice-notice {
   flex-wrap: wrap;
   background: var(--bg-subtle);

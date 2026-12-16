@@ -8,6 +8,7 @@
       "paths": [
         "apps/web/src/components/ChatComposer.*",
         "apps/web/src/components/useVoiceInput.*",
+        "apps/web/src/components/voiceSuggestions.*",
         "apps/web/src/components/VoiceWaveform.*",
         "apps/web/src/components/VoiceModelPanel.*",
         "apps/web/src/components/settings/SettingsPage.tsx",

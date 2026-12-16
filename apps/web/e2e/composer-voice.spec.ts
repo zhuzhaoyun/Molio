@@ -8,7 +8,7 @@ import { gotoHome } from './helpers/navigation';
 
 import { createTempVault, cleanupTempVault } from './helpers/cleanup';
 
-type Mode = 'ok' | 'denied' | 'late' | 'silent' | 'missing';
+type Mode = 'terms' | 'ok' | 'denied' | 'late' | 'silent' | 'missing';
 async function installVoice(page: Page, mode: Mode) {
   await page.addInitScript((mode) => {
     const w = window as any;
@@ -35,7 +35,7 @@ async function installVoice(page: Page, mode: Mode) {
             await new Promise<void>((resolve) => {
               w.respond = resolve;
             });
-          return { text: mode === 'silent' ? '' : '语音' };
+          return { text: mode === 'silent' ? '' : mode === 'terms' ? '用codeex整理代办事项。' : '语音' };
         },
       },
     };
@@ -110,8 +110,46 @@ for (const mode of ['silent', 'denied'] as const)
     await expect(page.getByTestId('voice-panel')).toBeVisible();
   });
 
+test('voice suggestions are optional and apply to the new dictation only', async ({ page }) => {
+  await installVoice(page, 'terms');
+  await gotoHome(page);
+  const input = page.getByTestId('composer-input');
+  await input.fill('codeex 旧内容');
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 8));
+  await page.getByTestId('composer-voice').click();
+  await finish(page);
+  const suggestions = page.getByTestId('voice-suggestion');
+  await expect(input).toHaveValue('codeex 用codeex整理代办事项。内容');
+  await expect(suggestions).toHaveCount(2);
+  await expect(suggestions.first()).toContainText('Codex');
+  await suggestions.first().click();
+  await expect(input).toHaveValue('codeex 用Codex整理代办事项。内容');
+  await suggestions.last().click();
+  await expect(input).toHaveValue('codeex 用Codex整理待办事项。内容');
+  await expect(suggestions).toHaveCount(0);
+  await expect(page.getByTestId('user-message')).toHaveCount(0);
+});
+
+test('voice suggestions disappear on a draft edit or Escape without changing the text', async ({ page }) => {
+  await open(page, 'terms');
+  const input = page.getByTestId('composer-input');
+  const suggestions = page.getByTestId('voice-suggestion');
+  await finish(page);
+  await expect(suggestions).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(suggestions).toHaveCount(0);
+  await expect(input).toHaveValue('测试用codeex整理代办事项。');
+  await page.getByTestId('composer-voice').click();
+  await finish(page);
+  await expect(suggestions).toHaveCount(2);
+  await input.fill('手动更改');
+  await expect(suggestions).toHaveCount(0);
+  await expect(input).toHaveValue('手动更改');
+});
+
 test('model download requires consent and never starts the microphone', async ({ page }) => {
   await open(page, 'missing');
+  await expect(page.getByTestId('voice-model')).toContainText('Beta');
   await page.getByTestId('voice-download').click();
   await expect(page.getByTestId('voice-download')).toHaveCount(0);
   await expect(page.getByTestId('composer-voice')).toBeEnabled();
