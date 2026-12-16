@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {readFileSync} from 'node:fs'
+import {packets} from './trial.mjs'
 import {cases,taskFor} from './cases.mjs'
 const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url))
 const {chromium}=require('@playwright/test')
@@ -51,6 +52,14 @@ test('offline controls, per-file provenance, isolated downloads and narrow scree
    await click('[data-mode="0"]')
    assert.equal(await el('#terms>div').count(),7)
    await click('#hits summary')
+   await click('#see-packet')
+   assert.ok(await el('#packet').isVisible())
+   const input=packets[c.id+'-'+i].content
+   assert.equal(await el('#packet').textContent(),input)
+   const textFile=page.waitForEvent('download')
+   await click('#save-packet')
+   assert.equal(readFileSync(await (await textFile).path(),'utf8'),input)
+   await click('#packet-title')
    const download=page.waitForEvent('download')
    await click('#download')
    const zip=await download

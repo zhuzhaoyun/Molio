@@ -27,6 +27,7 @@
 #lookup p{color:#465b62}
 .edit pre{background:#fff;padding:15px;border-radius:7px}
 #download{background:#1f5267;color:#fff;border-radius:7px;padding:11px 20px}
+#payload{margin-top:24px}#packet{max-height:45vh;overflow:auto}
 footer{margin-top:32px}
 @media(max-width:850px){
 #desk{grid-template-columns:1fr;gap:20px;padding-top:22px}

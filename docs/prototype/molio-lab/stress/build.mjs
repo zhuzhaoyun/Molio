@@ -2,6 +2,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
+import {packets,rubric} from './trial.mjs'
 import {digest} from '../grounding.mjs'
 import {cases,baseline,words,taskFor,summarize} from './cases.mjs'
 const {zipSync,strToU8}=createRequire(new URL('../../../../apps/web/package.json',import.meta.url))('fflate')
@@ -16,7 +17,7 @@ const data=cases.map(c=>({...c,sides:c.sides.map((side,i)=>{
  const results=[baseline,words].map(terms=>summarize(side,searches,terms))
  const source=Object.fromEntries(side.files.map(d=>['青屿软件/'+d.path,strToU8(d.md)]))
  const zip=Buffer.from(zipSync(source,{mtime:new Date(2026,11,16)})).toString('base64')
- return {...side,results,searches,zip,prompt:taskFor(c,side)}
+ return {...side,results,searches,zip,prompt:taskFor(c,side),input:packets[c.id+'-'+i].content}
 })}))
 const css=read('../compare/style.css')+read('style.css')
 const js='const baselineCount='+baseline.length+',data='+JSON.stringify(data).replaceAll('<','\\u003c')+'\n'+read('reader.js')
@@ -30,7 +31,7 @@ const html=`<!doctype html>
 <section class="intro">
 <small>企业知识库　/　潮汐项目　·　虚构情境</small>
 <h1>只改一个条件，销售还能照办吗？</h1>
-<p>先切换条件，看给销售的答复会不会变。再点“补搜”，核对 Molio 找回了哪些原件。</p>
+<p>先切换条件，看给销售的答复会不会变。再点“补搜”，核对 Molio 找回了哪些原件。 <a href="#payload" id="see-packet">核对模型输入 ↓</a></p>
 </section>
 <nav id="scenarios" aria-label="选择情境"></nav>
 <section id="desk">
@@ -59,7 +60,13 @@ const html=`<!doctype html>
 </section>
 <section class="edit"><small>在自己的 Molio 里复现</small><h2>把这份文件夹交给你的模型</h2>
 <p>解压后单独打开「青屿软件」文件夹，用下面的提问生成销售答复。换条件时请另建库，避免把两组文件混在一起。只下载原件不会发起模型请求。</p>
-<pre id="request"></pre><button id="download">下载当前原件</button></section>
+<pre id="request"></pre><button id="download">下载当前原件</button>
+<details id="payload"><summary id="packet-title">核对模型输入</summary>
+<p>这里始终采用补搜后的 9 个词，切换上方检索方式只影响检索回放。正文按原件顺序排列，保留文件路径，同一条件下两家模型的输入完全相同。</p>
+<button id="save-packet">下载这次提问和材料 ↓</button>
+<pre id="packet" tabindex="0"></pre>
+</details>
+<details><summary>如何复核两次答复？</summary><ol>${rubric.map(item=>'<li>'+item+'</li>').join('')}</ol></details></section>
 </main><footer><a href="decision.html#review">← 潮汐项目时间线</a><a href="compare.html">模型实测对照 →</a></footer>
 <script>${js}</script></body></html>`
 const dest=new URL('../../../../apps/landing-page/lab/stress.html',import.meta.url)
