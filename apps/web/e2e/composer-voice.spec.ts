@@ -255,3 +255,28 @@ test('narrow dark recorder keeps actions usable with reduced motion', async ({ p
   await finish(page);
   await expect(page.getByTestId('composer-input')).toHaveValue('测试语音');
 });
+
+test('recording uses the light accent palette and respects a theme change mid-session', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await open(page);
+  const wave = page.getByTestId('voice-wave');
+  await expect(wave).toBeVisible();
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  const recorder = page.getByTestId('voice-panel').locator('.voice-recorder');
+  const finishButton = page.getByTestId('voice-finish');
+  const token = (name: string) => recorder.evaluate((el, name) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(' + name + ')';
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, name);
+  await expect(recorder).toHaveCSS('background-color', await token('--accent-tint'));
+  await expect(wave).toHaveCSS('color', await token('--accent'));
+  await expect(finishButton).toHaveCSS('background-color', await token('--accent-strong'));
+  await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  await expect(recorder).toHaveCSS('background-color', 'rgb(33, 33, 35)');
+  await expect(wave).toHaveCSS('color', 'rgb(255, 149, 121)');
+  await page.getByTestId('voice-cancel').click();
+});
