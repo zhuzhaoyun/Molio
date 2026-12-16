@@ -62,6 +62,9 @@ function choose(i){
  set('why',side.reason)
  set('next',side.next)
  set('request',side.prompt)
+ set('packet-title','核对模型输入 · '+side.results[1].hits.length+' 份命中原件 · '+[...side.input].length+' 字符')
+ set('packet',side.input)
+ $('packet').scrollTop=0
  set('download','下载当前 '+side.files.length+' 份原件 ↓')
  $('refs').replaceChildren(...side.quotes.map(([id])=>{
   const d=doc(id)
@@ -90,13 +93,20 @@ for(const [i,c] of data.entries()){
 }
 for(const b of all('[data-side]'))b.onclick=()=>choose(Number(b.dataset.side))
 for(const b of all('[data-mode]'))b.onclick=()=>search(Number(b.dataset.mode))
-$('download').onclick=()=>{
+function download(blob,extension){
  const a=element('a','')
- const blob=new Blob([Uint8Array.from(atob(side.zip),c=>c.charCodeAt(0))],{type:'application/zip'})
  a.href=URL.createObjectURL(blob)
- a.download='青屿软件-'+(data.indexOf(scenario)+1)+'-'+(scenario.sides.indexOf(side)+1)+'.zip'
+ a.download='青屿软件-'+(data.indexOf(scenario)+1)+'-'+(scenario.sides.indexOf(side)+1)+extension
  a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),15000)
+}
+$('download').onclick=()=>download(new Blob([Uint8Array.from(atob(side.zip),c=>c.charCodeAt(0))],{type:'application/zip'}),'.zip')
+$('save-packet').onclick=()=>download(new Blob([side.input],{type:'text/plain;charset=utf-8'}),'.txt')
+$('see-packet').onclick=e=>{
+ e.preventDefault()
+ $('payload').open=true
+ $('packet-title').focus({preventScroll:true})
+ $('payload').scrollIntoView({block:'start'})
 }
 window.addEventListener('hashchange',navigate)
 navigate()
