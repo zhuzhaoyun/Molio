@@ -405,54 +405,21 @@ export class AcpTransport {
     }
   }
 
-  /**
-   * Answer a server-initiated JSON-RPC request.
-   *
-   * `session/request_permission`: Molio runs agents in an auto-approve posture
-   * (claude --dangerously-skip-permissions, codex danger-full-access on Win,
-   * dsh DSH_PERMISSION_MODE=workspace-write), and the UI has no permission
-   * dialog — so pick the most permissive allow option (allow_always →
-   * allow_once → any allow-ish option → first option). The decision is logged
-   * as a `raw` event for diagnosis. With no selectable options, answer
-   * `cancelled` so the agent proceeds down its rejection path instead of
-   * hanging until the idle timeout.
-   *
-   * Unknown server requests get a spec-compliant -32601 so a well-behaved
-   * agent can degrade instead of waiting forever.
-   */
+  // A protocol request is not a user decision. Never select an allow option
+  // (or even the first option) on behalf of a missing or disconnected user.
   private handleServerRequest(msg: any): void {
     const sessionId: string | undefined = msg.params?.sessionId;
     if (msg.method === 'session/request_permission') {
-      const options: any[] = Array.isArray(msg.params?.options) ? msg.params.options : [];
-      const byKind = (kind: string) => options.find((o) => o?.kind === kind);
-      const chosen =
-        byKind('allow_always')
-        ?? byKind('allow_once')
-        ?? options.find((o) => typeof o?.kind === 'string' && o.kind.startsWith('allow'))
-        ?? options.find((o) => typeof o?.optionId === 'string' && o.optionId.startsWith('allow'))
-        ?? options[0];
-      const toolTitle = msg.params?.toolCall?.title ?? msg.params?.toolCall?.kind ?? '';
-      if (chosen && typeof chosen.optionId === 'string') {
-        this.emitForSessionOrTransport(sessionId, {
-          type: 'raw',
-          line: `[acp] auto-approved permission request${toolTitle ? ` (${toolTitle})` : ''}: ${chosen.optionId}`,
-        });
-        this.send(JSON.stringify({
-          jsonrpc: '2.0',
-          id: msg.id,
-          result: { outcome: { outcome: 'selected', optionId: chosen.optionId } },
-        }) + '\n');
-      } else {
-        this.emitForSessionOrTransport(sessionId, {
-          type: 'raw',
-          line: `[acp] permission request has no selectable options — answering cancelled${toolTitle ? ` (${toolTitle})` : ''}`,
-        });
-        this.send(JSON.stringify({
-          jsonrpc: '2.0',
-          id: msg.id,
-          result: { outcome: { outcome: 'cancelled' } },
-        }) + '\n');
-      }
+      const hasOptions = Array.isArray(msg.params?.options) && msg.params.options.length > 0;
+      this.emitForSessionOrTransport(sessionId, {
+        type: 'raw',
+        line: hasOptions ? '[acp] permission denied' : '[acp] no selectable options — permission denied',
+      });
+      this.send(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { outcome: { outcome: 'cancelled' } },
+      }) + '\n');
       return;
     }
 

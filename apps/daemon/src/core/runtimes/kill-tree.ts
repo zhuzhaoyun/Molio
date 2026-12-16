@@ -52,9 +52,12 @@ export function killAgentProcessTree(child: ChildProcess | null | undefined): vo
 
   // POSIX: graceful term, then escalate to kill if it lingers.
   try { child.kill('SIGTERM'); } catch { /* already dead */ }
-  setTimeout(() => {
-    if (!child.killed) {
+  // child.killed only acknowledges signal delivery, not process exit.
+  const escalation = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
       try { child.kill('SIGKILL'); } catch { /* ignore */ }
     }
   }, 5000);
+  escalation.unref();
+  child.once('exit', () => clearTimeout(escalation));
 }

@@ -21,6 +21,7 @@ import { buildSpawnEnv, createStderrDecoder } from './runtimes/env.js';
 import { codexLaunch, codexSettings } from './runtimes/codex-settings.js';
 import { classifyStderrChunk } from './runtimes/stderr.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
+import { checkShimArgs, FILE_PROPOSAL_HINT, requireProtectedRuntime } from './runtimes/file-policy.js';
 import { killAgentProcessTree } from './runtimes/kill-tree.js';
 import { resolveClaudeModels } from './runtimes/claude-models.js';
 import { createClaudeStreamHandler } from './streams/claude-stream.js';
@@ -202,6 +203,32 @@ const DEFAULT_AGENT_CACHE_TTL_MS = 30_000;
 
 export class RunManager {
   private runs = new Map<string, RunState>();
+  private readonly stopping = new Map<string, Promise<void>>();
+
+  async waitForStop(id: string): Promise<boolean> {
+    const done = this.stopping.get(id);
+    if (!done) return true;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), 8000);
+      void done.then(() => { clearTimeout(timer); resolve(true); });
+    });
+  }
+
+  private stopProcess(run: RunState, afterExit: () => void): void {
+    const child = run.child;
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
+      afterExit();
+      return;
+    }
+    this.stopping.set(run.id, new Promise<void>(resolve => {
+      child.once('exit', () => {
+        this.stopping.delete(run.id);
+        afterExit();
+        resolve();
+      });
+    }));
+    killAgentProcessTree(child);
+  }
   private runsLogDir: string;
   /**
    * Shared warm-process pool for ACP agents (hermes/dsh): one long-running
@@ -222,7 +249,10 @@ export class RunManager {
   /** In-flight dedup — concurrent callers share one probe round. */
   private agentProbeInFlight: Promise<AgentInfo[]> | null = null;
 
-  constructor(detectDeps: AgentDetectDeps = {}) {
+  constructor(
+    detectDeps: AgentDetectDeps = {},
+    private readonly checkRuntime: (id: string) => void = requireProtectedRuntime,
+  ) {
     this.runsLogDir = path.join(molioDataDir(), 'runs');
     this.detectDeps = detectDeps;
   }
@@ -451,7 +481,7 @@ export class RunManager {
     return {
       id: run.id,
       agentId: run.agentId,
-      status: run.status,
+      status: this.stopping.has(run.id) ? 'running' : run.status,
       createdAt: run.createdAt,
       lastStopReason: run.lastStopReason,
       error: run.error,
@@ -472,7 +502,7 @@ export class RunManager {
     return Array.from(this.runs.values()).map((run) => ({
       id: run.id,
       agentId: run.agentId,
-      status: run.status,
+      status: this.stopping.has(run.id) ? 'running' : run.status,
       createdAt: run.createdAt,
       lastStopReason: run.lastStopReason,
       error: run.error,
@@ -531,6 +561,7 @@ export class RunManager {
     const def = getAgentDef(opts.agentId);
     if (!def) throw new Error(`Unknown agent: ${opts.agentId}`);
 
+    this.checkRuntime(def.id);
     const agentConfig = getAgentConfig(opts.agentId);
     const configuredEnv = agentConfig.env || {};
     // 与探测一致的候选选择：探测认定的可用二进制必须也是运行时启动的那个。
@@ -544,7 +575,32 @@ export class RunManager {
       );
     }
 
+    // Resolve the provider's CLI home before selecting the permitted config
+    // fields. Validate the complete launch before registering an active run.
     const codex = def.id === 'codex' ? (codexProbe ?? codexLaunch()) : null;
+    const env = buildSpawnEnv(def, buildAgentEnv(opts.agentId, agentConfig));
+    if (codex) {
+      if (codex.managed) {
+        for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'MOLIO_CODEX_PROVIDER_KEY']) delete env[key];
+      }
+      Object.assign(env, codex.env);
+    }
+    const args = def.buildArgs(
+      opts.message,
+      { model: codex && (!opts.model || opts.model === 'default') ? codex.model : opts.model },
+      {
+        cwd: opts.cwd,
+        codexHome: env['CODEX_HOME'],
+        codexProvider: codex?.managed ? (codex.nativeLogin ? 'openai' : 'molio') : undefined,
+      },
+    );
+    if (codex) {
+      args.push(...codex.args);
+      if (codexProbe) args.push('--ephemeral');
+    }
+    const isCmd = needsShellOnWindows(result.binary);
+    if (isCmd) checkShimArgs([result.binary, ...args]);
+
     const runId = randomUUID();
     const now = Date.now();
     const eventsLogPath = path.join(this.runsLogDir, runId, 'events.jsonl');
@@ -579,29 +635,7 @@ export class RunManager {
     };
     this.runs.set(runId, run);
 
-    const mergedEnv = buildAgentEnv(opts.agentId, agentConfig);
-    const env = buildSpawnEnv(def, mergedEnv);
-    const args = def.buildArgs(
-      opts.message,
-      { model: codex && (!opts.model || opts.model === 'default') ? codex.model : opts.model },
-      { cwd: opts.cwd },
-    );
-
-    if (codex) {
-      if (codex.managed) {
-        for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'MOLIO_CODEX_PROVIDER_KEY']) delete env[key];
-      }
-      Object.assign(env, codex.env);
-      args.push(...codex.args);
-      if (codexProbe) {
-        const sandbox = args.indexOf('--sandbox');
-        if (sandbox >= 0) args[sandbox + 1] = 'read-only';
-        args.push('--ephemeral');
-      }
-    }
-
     const stdinMode = def.promptViaStdin || def.transport === 'acp-jsonrpc' ? 'pipe' : 'ignore';
-    const isCmd = needsShellOnWindows(result.binary);
     // On Windows with shell: true, Node.js concatenates args with spaces.
     // Wrap args containing spaces in double quotes so they remain single arguments.
     const spawnArgs = isCmd
@@ -720,7 +754,7 @@ export class RunManager {
       // with shell: true — see launch.ts:needsShellOnWindows. Without it,
       // CreateProcess fails with EINVAL/ENOENT (D8 root cause).
       shell: isCmd,
-      windowsVerbatimArguments: process.platform === 'win32' && !isCmd,
+      // Let Node preserve argument boundaries for native executables on Windows.
     });
     run.child = child;
     run.binaryPath = result.binary;
@@ -735,7 +769,8 @@ export class RunManager {
 
     // Runtime identity hint — prepended to the first message so the agent
     // CLI knows which runtime it is running as inside Molio.
-    const runtimeHint = buildRuntimeHint(def);
+    const runtimeHint = buildRuntimeHint(def)
+      + (opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
 
     if (def.promptViaStdin && child.stdin) {
       const prompt = this.composePrompt(runtimeHint + opts.message, opts.history, opts.agentId);
@@ -760,7 +795,7 @@ export class RunManager {
       // a late turn_end from triggering emitEvent → turnText.flush() →
       // onTurnComplete (which would append an orphan assistant reply after
       // the conversation has been truncated + a new run started).
-      if (TERMINAL_STATUSES.has(run.status)) return;
+      if (this.stopping.has(run.id) || TERMINAL_STATUSES.has(run.status)) return;
 
       this.emitEvent(run, ev);
 
@@ -812,6 +847,7 @@ export class RunManager {
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
+      if (this.stopping.has(run.id) || TERMINAL_STATUSES.has(run.status)) return;
       const text = stderrDecoder ? stderrDecoder(chunk) : chunk.toString('utf8');
       // Classify the chunk: Codex info lines are dropped, Claude Code
       // `[claude-code:*]` diagnostics (e.g. unrecognized_model for any
@@ -823,6 +859,7 @@ export class RunManager {
     });
 
     child.on('error', (err) => {
+      if (this.stopping.has(run.id)) return;
       this.emitEvent(run, { type: 'error', message: `Spawn error: ${err.message}` });
       this.finishRun(run, 'failed', 1, null);
     });
@@ -1306,6 +1343,7 @@ export class RunManager {
       `[runs] cancel run=${runId} reason=${reason} agent=${run.agentId}`
         + ` status=${run.status}${wasTerminal ? ' (already terminal — no-op)' : ''}`,
     );
+    if (this.stopping.has(runId)) return;
     if (!wasTerminal) {
       run.status = 'canceled';
       run.stdinOpen = false;
@@ -1344,24 +1382,20 @@ export class RunManager {
       return;
     }
 
-    // Tree-kill on Windows (reap the cmd.exe wrapper's agent grandchild);
-    // SIGTERM→SIGKILL on POSIX. See runtimes/kill-tree.ts.
-    killAgentProcessTree(run.child);
-    if (run.stdinOpen && run.child?.stdin?.writable) {
-      try { run.child.stdin.end(); } catch { /* ignore */ }
-      run.stdinOpen = false;
-    }
-
-    // Emit the canceled status event so SSE listeners (frontend EventSource)
-    // close cleanly. Mirror how finishRun emits succeeded/failed status. Only
-    // emit if we transitioned in this call (avoid duplicate on repeated cancel).
-    if (!wasTerminal) {
+    if (wasTerminal) return;
+    run.activityWatcher?.stop();
+    run.activityWatcher = undefined;
+    // The internal terminal flag rejects late replies immediately. Clients
+    // only see the terminal event after the child has actually exited.
+    this.stopProcess(run, () => {
       this.emitEvent(run, { type: 'status', label: 'canceled' });
-      // Close the JSONL log stream — the child's later 'close' handler will
-      // call finishRun, which short-circuits via the terminal guard.
       try { run.eventsLogStream?.end(); } catch { /* ignore */ }
       run.eventsLogStream = null;
-    }
+      setTimeout(() => {
+        this.runs.delete(run.id);
+        this.noSubscriberWarn.delete(run.id);
+      }, RUN_TTL_MS).unref();
+    });
   }
 
   cancelAll(reason = 'unspecified'): void {
@@ -1614,12 +1648,10 @@ export class RunManager {
     );
     this.emitEvent(run, {
       type: 'error',
-      message: `模型无响应：agent 已 ${mins} 分钟无任何输出（${phase}阶段）—— 判定为挂起，已终止该 run${binarySuffix}`,
+      message: `模型无响应：agent 已 ${mins} 分钟无任何输出（${phase}阶段）—— 判定为挂起，正在停止该任务${binarySuffix}`,
     });
-    this.finishRun(run, 'failed', 1, null);
-    // finishRun does not kill the child (the normal callers are child-driven:
-    // close/error handlers). Here the child IS the problem — reap it.
-    killAgentProcessTree(run.child);
+    run.stdinOpen = false;
+    this.stopProcess(run, () => this.finishRun(run, 'failed', 1, null));
     if (run.child?.stdin?.writable) {
       try { run.child.stdin.end(); } catch { /* ignore */ }
     }

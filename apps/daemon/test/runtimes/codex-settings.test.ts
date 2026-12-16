@@ -152,6 +152,11 @@ else {
   saveCodexSettings({ presetId: 'deepseek', apiKey: 'test-key', model: 'deepseek-v4-pro', effort: 'high' });
   const cloud = await run('default');
   assert.equal(cloud.hasKey, true);
+  assert.equal(cloud.args[cloud.args.indexOf('--sandbox') + 1], 'read-only');
+  assert.ok(cloud.args.includes('--ignore-user-config'));
+  assert.ok(cloud.args.includes('model_provider="molio"'));
+  assert.ok(cloud.args.includes('model_providers.molio.base_url="https://api.deepseek.com"'));
+  assert.ok(cloud.args.includes('model_providers.molio.env_key="MOLIO_CODEX_PROVIDER_KEY"'));
   assert.ok(cloud.args.includes('deepseek-v4-pro'));
   assert.ok(cloud.args.includes('model_reasoning_effort=high'));
   saveCodexSettings({ presetId: 'lmstudio', model: 'local-1' });
@@ -160,6 +165,18 @@ else {
   assert.ok(local.args.includes('local-2'));
   assert.ok(!local.args.includes('local-1'));
   assert.equal(local.hasKey, false);
+  assert.ok(local.args.includes('model_providers.molio.base_url="http://127.0.0.1:1234/v1"'));
+  fs.writeFileSync(path.join(native, 'config.toml'), [
+    'model_provider = "private"', 'model = "private-model"', 'model_reasoning_effort = "high"',
+    '[model_providers.private]', 'name = "Other"', 'base_url = "https://other.example/v1"',
+    '[mcp_servers.editor]', 'command = "private-command"',
+  ].join('\n'));
+  saveCodexSettings({ presetId: 'official', model: 'gpt-default' });
+  const official = await run('gpt-explicit');
+  assert.ok(official.args.includes('model_provider=openai'));
+  assert.ok(official.args.includes('gpt-explicit'));
+  assert.ok(official.args.includes('model_reasoning_effort=high'));
+  assert.doesNotMatch(official.args.join(' '), /private|other\.example|gpt-default/);
   assert.match(fs.readFileSync(path.join(local.home, 'config.toml'), 'utf8'), /127\.0\.0\.1:1234\/v1/);
 });
 

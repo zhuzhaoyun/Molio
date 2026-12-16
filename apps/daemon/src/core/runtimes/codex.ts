@@ -1,3 +1,4 @@
+import { protectedCodexArgs } from './file-policy.js';
 import type { RuntimeAgentDef } from '@molio/contracts';
 
 export const codexAgentDef: RuntimeAgentDef = {
@@ -9,11 +10,7 @@ export const codexAgentDef: RuntimeAgentDef = {
   fallbackModels: [],
 
   buildArgs: (_prompt, options = {}, runtimeContext = {}) => {
-    const needsDanger = process.platform === 'win32'
-      || !!process.env['WSL_DISTRO_NAME'];
-    const args = needsDanger
-      ? ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'danger-full-access']
-      : ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write'];
+    const args = protectedCodexArgs(runtimeContext.codexHome, runtimeContext.codexProvider, options.model);
 
     if (runtimeContext.cwd) {
       args.push('-C', runtimeContext.cwd);

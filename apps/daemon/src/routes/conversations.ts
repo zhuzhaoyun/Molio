@@ -1,3 +1,4 @@
+import { requireProtectedRuntime } from '../core/runtimes/file-policy.js';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import type { RewindResendRequest, DeleteMessagesRequest, UpdateConversationRequest, BatchDeleteConversationsRequest } from '@molio/contracts';
@@ -120,16 +121,6 @@ export function conversationRoutes(
       return c.json({ error: { code: 'BAD_REQUEST', message: 'No user message to rewind to' } }, 400);
     }
 
-    // Cancel the active run if it is still alive (streaming). The active run is
-    // the one that produced the most recent assistant message.
-    if (
-      point.activeRunId &&
-      runManager.getRunContext(point.activeRunId) &&
-      !runManager.isTerminal(point.activeRunId)
-    ) {
-      runManager.cancelRun(point.activeRunId, 'conversation:rewind-resend');
-    }
-
     // Resolve agentId: body > last assistant message's agentId.
     let agentId = body.agentId;
     if (!agentId) {
@@ -140,6 +131,25 @@ export function conversationRoutes(
     }
     if (!agentId) {
       return c.json({ error: { code: 'BAD_REQUEST', message: 'agentId could not be determined' } }, 400);
+    }
+
+    try {
+      requireProtectedRuntime(agentId);
+    } catch (err) {
+      return c.json({ error: { code: 'FILE_PROTECTION', message: (err as Error).message } }, 409);
+    }
+
+    // Cancel the active run if it is still alive (streaming). The active run is
+    // the one that produced the most recent assistant message.
+    if (
+      point.activeRunId &&
+      runManager.getRunContext(point.activeRunId) &&
+      !runManager.isTerminal(point.activeRunId)
+    ) {
+      runManager.cancelRun(point.activeRunId, 'conversation:rewind-resend');
+    }
+    if (point.activeRunId && !(await runManager.waitForStop(point.activeRunId))) {
+      return c.json({ error: { code: 'STOPPING', message: '旧任务仍在停止，未重发。' } }, 409);
     }
 
     // Surviving history (everything before the last user message).

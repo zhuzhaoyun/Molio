@@ -223,8 +223,9 @@ export function codexLaunch(draft?: Record<string, unknown>) {
   const env: Record<string, string> = {};
   const args: string[] = [];
   if (process.env.MOLIO_CODEX_HOME) env.CODEX_HOME = process.env.MOLIO_CODEX_HOME;
+  const nativeLogin = saved?.presetId === 'official' && !saved.apiKey;
   if (saved) {
-    if (saved.presetId === 'official' && !saved.apiKey) {
+    if (nativeLogin) {
       args.push('-c', 'model_provider=openai');
     } else {
       // A different endpoint always gets a different CLI home. In-flight runs
@@ -243,7 +244,12 @@ export function codexLaunch(draft?: Record<string, unknown>) {
       env.CODEX_HOME = home;
       if (saved.apiKey) env.MOLIO_CODEX_PROVIDER_KEY = saved.apiKey;
     }
-    if (saved.effort) args.push('-c', 'model_reasoning_effort=' + saved.effort);
   }
-  return { model: saved?.model, env, args, managed: !!saved };
+  // --ignore-user-config also suppresses the native effort shown in the UI.
+  // Only inherit it when using the native home, never across isolated providers.
+  const effort = saved?.effort ?? ((!saved || nativeLogin) ? readNative('config.toml').model_reasoning_effort : undefined);
+  if (typeof effort === 'string' && CODEX_EFFORTS.includes(effort)) {
+    args.push('-c', 'model_reasoning_effort=' + effort);
+  }
+  return { model: saved?.model, env, args, managed: !!saved, nativeLogin };
 }

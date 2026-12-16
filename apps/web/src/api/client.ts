@@ -230,16 +230,17 @@ export const api = {
   },
 
   async getRun(runId: string): Promise<RunInfo> {
-    const res = await fetch(`${BASE}/runs/${runId}`);
+    const res = await fetch(`${BASE}/runs/${runId}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Run not found: ${runId}`);
     return res.json();
   },
 
   async cancelRun(runId: string): Promise<void> {
-    await fetch(`${BASE}/runs/${runId}`, { method: 'DELETE' });
+    const response = await fetch(`${BASE}/runs/${runId}`, { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('停止任务未获确认，请检查后台状态。');
   },
 
-  async sendMessage(runId: string, message: string): Promise<void> {
+  async sendMessage(runId: string, message: string): Promise<'accepted' | 'inactive'> {
     const res = await fetch(`${BASE}/runs/${runId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -247,8 +248,10 @@ export const api = {
     });
     if (!res.ok) {
       const err = await res.json();
+      if (res.status === 409 && err.error?.code === 'RUN_INACTIVE') return 'inactive';
       throw new Error(err.error?.message ?? 'Failed to send message');
     }
+    return 'accepted';
   },
 
   async submitToolResult(runId: string, req: ToolResultRequest): Promise<void> {
