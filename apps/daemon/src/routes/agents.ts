@@ -4,12 +4,8 @@ import type { RunManager } from '../core/RunManager.js';
 import { getAgentConfig, setAgentConfig } from '../core/config.js';
 import { getAgentDef } from '../core/runtimes/registry.js';
 import { installAgent } from '../core/runtimes/install.js';
-import {
-  applyCodexProvider,
-  getCodexProviderState,
-  CodexConfigError,
-  type ApplyCodexProviderOpts,
-} from '../core/runtimes/codex-config.js';
+import { CodexConfigError } from '../core/runtimes/codex-config.js';
+import { codexSettings, discoverLocal, saveCodexSettings } from '../core/runtimes/codex-settings.js';
 import {
   applyHermesProvider,
   getHermesProviderState,
@@ -211,8 +207,19 @@ export function agentsRoutes(runManager: RunManager): Hono {
     });
   });
 
-  // GET /:agentId/provider — current provider state (reads live native config:
-  // ~/.codex for codex, <hermes home>/config.yaml+.env for hermes)
+  app.get('/codex/models/:provider', async (c) => {
+    const provider = c.req.param('provider');
+    try {
+      if (provider === 'official') {
+        runManager.invalidateAgentCache();
+        return c.json({ models: codexSettings(true).models });
+      }
+      return c.json({ models: await discoverLocal(provider) });
+    } catch (err) {
+      return c.json({ error: 'Model catalog unavailable' }, err instanceof CodexConfigError ? 400 : 503);
+    }
+  });
+
   app.get('/:agentId/provider', (c) => {
     const agentId = c.req.param('agentId');
     if (!PROVIDER_AGENTS.has(agentId)) {
@@ -232,18 +239,13 @@ export function agentsRoutes(runManager: RunManager): Hono {
       return c.json(state);
     }
 
-    const state = getCodexProviderState();
-    // No override in live files → fall back to last preset saved in Molio config
-    if (state.presetHint === 'official' && !state.model && !state.baseUrl) {
-      const saved = getAgentConfig('codex').provider;
-      if (saved?.presetId && saved.presetId !== 'official') {
-        return c.json({ ...state, presetHint: saved.presetId });
-      }
+    try {
+      return c.json(codexSettings());
+    } catch {
+      return c.json({ error: 'Cannot read Codex settings' }, 500);
     }
-    return c.json(state);
   });
 
-  // PUT /:agentId/provider — apply provider config (writes native config files)
   app.put('/:agentId/provider', async (c) => {
     const agentId = c.req.param('agentId');
     if (!PROVIDER_AGENTS.has(agentId)) {
@@ -294,35 +296,12 @@ export function agentsRoutes(runManager: RunManager): Hono {
       return c.json({ ok: true });
     }
 
-    const opts = body as unknown as ApplyCodexProviderOpts;
     try {
-      applyCodexProvider(opts);
+      saveCodexSettings(body);
+      runManager.invalidateAgentCache();
     } catch (err) {
-      if (err instanceof CodexConfigError) {
-        return c.json({ error: err.message }, 400);
-      }
-      return c.json({ error: `Failed to apply provider config: ${(err as Error).message}` }, 500);
-    }
-    // Persist selection meta (no secrets) for the UI's default selection.
-    // ~/.codex files are already updated at this point — a persist failure
-    // must surface as a JSON error (not a plain-text 500) so the UI can
-    // tell the user the provider was applied but the selection wasn't saved.
-    try {
-      const existing = getAgentConfig('codex');
-      setAgentConfig('codex', {
-        ...existing,
-        provider: {
-          presetId: opts.presetId,
-          baseUrl: opts.baseUrl,
-          model: opts.model,
-          wireApi: opts.wireApi,
-        },
-      });
-    } catch (err) {
-      return c.json(
-        { error: `Provider applied, but failed to persist selection: ${(err as Error).message}` },
-        500,
-      );
+      if (err instanceof CodexConfigError) return c.json({ error: err.message }, 400);
+      return c.json({ error: 'Cannot save Codex settings' }, 500);
     }
     return c.json({ ok: true });
   });

@@ -209,9 +209,9 @@ export {
   MARKET_TINTS,
 } from './market.js';
 
-export { CODEX_PROVIDER_PRESETS, getCodexPreset } from './codex-provider.js';
+export { CODEX_EFFORTS, CODEX_PROVIDER_PRESETS, getCodexPreset } from './codex-provider.js';
 export type {
-  CodexWireApi,
+  CodexModel, CodexSettings, CodexWireApi,
   CodexPresetId,
   CodexProviderPreset,
 } from './codex-provider.js';

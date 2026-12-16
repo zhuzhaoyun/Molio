@@ -203,154 +203,107 @@ test.describe('Runtime provider config', () => {
 });
 
 test.describe('Codex provider config', () => {
-  const codexDir = process.env.MOLIO_CODEX_HOME!;
-  const configToml = path.join(codexDir, 'config.toml');
-  const authJson = path.join(codexDir, 'auth.json');
-  let backupDir = '';
-  const backups: { src: string; bak: string }[] = [];
-  const suiteCreated: string[] = []; // 跑前不存在的文件，afterAll 删掉
-
-  test.beforeAll(() => {
-    backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-e2e-backup-'));
-    for (const src of [configToml, authJson]) {
-      if (fs.existsSync(src) && fs.statSync(src).isFile()) {
-        const bak = path.join(backupDir, path.basename(src));
-        fs.copyFileSync(src, bak);
-        backups.push({ src, bak });
-      } else {
-        suiteCreated.push(src);
-      }
-    }
-  });
-
-  test.afterAll(() => {
-    for (const { src, bak } of backups) {
-      fs.copyFileSync(bak, src);
-    }
-    for (const src of suiteCreated) {
-      fs.rmSync(src, { force: true }); // 本来就不存在的，删掉而不是留下测试垃圾
-    }
-    fs.rmSync(backupDir, { recursive: true, force: true });
-  });
-
-  test.beforeEach(async ({ page }) => {
-    // ProviderConfig loads live ~/.codex state ON MOUNT (the agent card mounts
-    // during navigation below). If we seeded state in the test body instead, the
-    // mount-load would already be in flight reading the PREVIOUS test's leftover
-    // and could clobber the selection — a race. So write the deterministic
-    // precondition via the daemon API BEFORE goto, guaranteeing the mount-load
-    // reads exactly this state.
-    const title = test.info().title;
-    const precondition = title.includes('switch to official')
-      ? { presetId: 'deepseek', model: 'deepseek-v4-pro' }
-      : title.includes('saved-key hint')
-        // apiKey so hasKey=true at mount — the hint under test reads it
-        ? { presetId: 'deepseek', model: 'deepseek-v4-flash', apiKey: 'sk-e2e-saved' }
-        : { presetId: 'official' };
-    const seedRes = await fetch(`${DAEMON_API}/agents/codex/provider`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(precondition),
+  const native = process.env.MOLIO_CODEX_HOME!;
+  const files = ['config.toml', 'auth.json', 'models_cache.json'].map(name => path.join(native, name));
+  const saved = new Map<string, Buffer | null>();
+  const config = 'model = "gpt-6-test"\nmodel_reasoning_effort = "high"';
+  const auth = '{"auth_mode":"chatgpt","tokens":{"access_token":"test-only"}}';
+  const catalog = [
+    { slug: 'gpt-6-test', display_name: 'GPT Test', visibility: 'list' },
+    { slug: 'gpt-6-next', display_name: 'GPT Next', visibility: 'list', supported_reasoning_levels: [{ effort: 'medium' }] },
+    { slug: 'hidden', visibility: 'hide' },
+  ];
+  const reset = async () => {
+    const res = await fetch(DAEMON_API + '/agents/codex/provider', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ presetId: 'inherit' }),
     });
-    expect(seedRes.ok, `failed to seed codex provider precondition: ${seedRes.status}`).toBeTruthy();
-
+    expect(res.ok).toBeTruthy();
+  };
+  test.beforeAll(() => {
+    expect(path.dirname(native)).toEqual(process.env.MOLIO_E2E_DATA_DIR);
+    fs.mkdirSync(native, { recursive: true });
+    for (const file of files) saved.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+    fs.writeFileSync(files[0]!, config);
+    fs.writeFileSync(files[1]!, auth);
+  });
+  test.afterAll(async () => {
+    for (const [file, data] of saved) {
+      if (data) fs.writeFileSync(file, data);
+      else fs.rmSync(file, { force: true });
+    }
+    await reset();
+  });
+  test.beforeEach(async ({ page }) => {
+    fs.writeFileSync(files[2]!, JSON.stringify({ models: catalog }));
+    await reset();
+    // Only the initial probe is stubbed. Use a synchronous fixture so
+    // late background scans cannot race with browser teardown.
+    const data = await (await fetch(DAEMON_API + '/agents')).json();
+    const codex = data.agents.find((a: { id: string }) => a.id === 'codex');
+    codex.available = true;
+    await page.route(/\/api\/agents(?:\?.*)?$/, route => route.fulfill({ json: data }));
     await page.goto('/');
     await page.locator('[data-view="settings"]').click();
-    await expect(page.locator('.settings-shell')).toBeVisible();
-    await page.locator('.settings-tab-btn').filter({ hasText: /Runtime|运行时/ }).click({ timeout: 5_000 });
-    await expect(page.locator('.rt-shell')).toBeVisible();
-
-    const codexCard = page.locator('.rt-agent-card').filter({ hasText: 'Codex' });
-    // agent 列表是异步扫描渲染的，先等卡片出现再判断安装状态
-    await codexCard.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
-    const installed = await codexCard.count() > 0
-      && await codexCard.locator('.rt-badge--ok').count() > 0;
-    test.skip(!installed, 'Codex CLI not installed in this environment');
+    await page.locator('.settings-tab-btn').filter({ hasText: /Runtime|运行时/ }).click();
+    await expect(page.getByTestId('codex-summary')).toContainText('GPT Test');
+    await expect(page.getByTestId('codex-summary')).toContainText('ChatGPT');
+    await page.getByTestId('codex-expand').click();
+    await expect(page.getByTestId('codex-model-field')).toBeEnabled();
   });
 
-  test('save DeepSeek provider and verify ~/.codex files', async ({ page }) => {
-    // beforeEach seeded 'official' before mount, so the mount-load shows
-    // 'official' — the select defaults to 'deepseek', so it only reads
-    // 'official' once the async load has been applied.
-    const codexCard = page.locator('.rt-agent-card').filter({ hasText: 'Codex' });
-    await codexCard.locator('.rt-provider-toggle').click();
-    const panel = codexCard.locator('.rt-provider-config');
-    await expect(panel).toBeVisible();
-
-    // codex file hint shown
-    await expect(panel.locator('.rt-provider-form__hint').first()).toContainText('.codex/config.toml');
-
-    // async state load applied — safe to interact without being overwritten
-    await expect(panel.locator('.rt-provider-form__select').first()).toHaveValue('official');
-
-    await panel.locator('.rt-provider-form__select').first().selectOption('deepseek');
-
-    const modelField = panel.locator('[data-testid="codex-model-field"]');
-    await expect(modelField).toBeVisible();
-    // select default model if it's a <select>
-    if (await modelField.evaluate((el) => el.tagName) === 'SELECT') {
-      await modelField.selectOption('deepseek-v4-flash');
-    } else {
-      await modelField.fill('deepseek-v4-flash');
-    }
-
-    await panel.locator('.rt-provider-form__input[type="password"]').fill('sk-e2e-codex-test');
-    await panel.locator('.rt-provider-form__actions .rt-btn').first().click();
-    await expect(panel.locator('.rt-provider-form__status--ok')).toBeVisible({ timeout: 5_000 });
-
-    // daemon wrote the live files
-    const toml = fs.readFileSync(configToml, 'utf8');
-    expect(toml).toContain('base_url = "https://api.deepseek.com"');
-    expect(toml).toContain('model_provider = "custom"');
-    expect(toml).toContain('model = "deepseek-v4-flash"');
-    const auth = JSON.parse(fs.readFileSync(authJson, 'utf8'));
-    expect(auth['OPENAI_API_KEY']).toBe('sk-e2e-codex-test');
-
-    // GET provider reflects live state
-    const state = await page.evaluate(async (api) => {
-      const res = await fetch(`${api}/agents/codex/provider`);
-      return res.json();
-    }, DAEMON_API);
-    expect(state.presetHint).toBe('deepseek');
-    expect(state.hasKey).toBe(true);
+  test('refreshes visible models and saves the Molio default and effort', async ({ page }) => {
+    const field = page.getByTestId('codex-model-field');
+    await expect(field.locator('option[value="hidden"]')).toHaveCount(0);
+    fs.writeFileSync(files[2]!, JSON.stringify({ models: [...catalog, { slug: 'new', visibility: 'list' }] }));
+    await page.getByTestId('codex-refresh').click();
+    await expect(field.locator('option[value="new"]')).toHaveCount(1);
+    await field.selectOption('gpt-6-next');
+    await page.getByTestId('codex-effort').selectOption('medium');
+    await page.getByTestId('codex-save').click();
+    await expect(page.getByTestId('codex-summary')).toContainText('GPT Next');
+    const state = await (await fetch(DAEMON_API + '/agents/codex/provider')).json();
+    expect(state.effort).toBe('medium');
+    const data = await (await fetch(DAEMON_API + '/agents')).json();
+    expect(data.agents.find((a: { id: string }) => a.id === 'codex').defaultModel.id).toBe('gpt-6-next');
+    expect(fs.readFileSync(files[0]!, 'utf8')).toBe(config);
   });
 
-  test('shows saved-key hint when auth.json already has a key', async ({ page }) => {
-    // beforeEach seeded deepseek + apiKey BEFORE mount, so the mount-load of
-    // GET /codex/provider sees hasKey=true.
-    const codexCard = page.locator('.rt-agent-card').filter({ hasText: 'Codex' });
-    await codexCard.locator('.rt-provider-toggle').click();
-    const panel = codexCard.locator('.rt-provider-config');
-    await expect(panel).toBeVisible();
-
-    // Secrets never round-trip to the UI — the field stays empty…
-    const keyInput = panel.locator('.rt-provider-form__input[type="password"]');
-    await expect(keyInput).toHaveValue('');
-    // …but the saved-key hint makes that explicit instead of looking "unsaved"
-    await expect(panel.locator('[data-testid="codex-key-saved-hint"]')).toBeVisible();
-
-    // Typing a replacement key hides the hint
-    await keyInput.fill('sk-replacement');
-    await expect(panel.locator('[data-testid="codex-key-saved-hint"]')).toHaveCount(0);
+  test('saves DeepSeek independently, never returns the key, restores native login', async ({ page }) => {
+    const provider = page.getByTestId('codex-provider');
+    await provider.selectOption('deepseek');
+    await page.getByTestId('codex-model-field').selectOption('deepseek-v4-pro');
+    await page.getByTestId('codex-key').fill('sk-e2e-saved');
+    await page.getByTestId('codex-save').click();
+    await expect(page.getByTestId('codex-key-saved-hint')).toBeVisible();
+    await expect(page.getByTestId('codex-key')).toHaveValue('');
+    expect(await (await fetch(DAEMON_API + '/agents/codex/provider')).text()).not.toContain('sk-e2e-saved');
+    await page.getByTestId('codex-key').fill('sk-replacement');
+    await expect(page.getByTestId('codex-key-saved-hint')).toHaveCount(0);
+    await provider.selectOption('custom');
+    await expect(page.getByTestId('codex-key')).toHaveValue('');
+    await expect(page.getByTestId('codex-url')).toBeVisible();
+    await expect(page.getByTestId('codex-key-change')).toBeVisible();
+    await provider.selectOption('official');
+    await page.getByTestId('codex-save').click();
+    await expect(page.getByTestId('codex-summary')).toContainText('GPT Test');
+    expect(fs.readFileSync(files[0]!, 'utf8')).toBe(config);
+    expect(fs.readFileSync(files[1]!, 'utf8')).toBe(auth);
   });
 
-  test('switch to official clears the override', async ({ page }) => {
-    // beforeEach seeded deepseek + 非默认模型 deepseek-v4-pro；加载完成前模型
-    // 下拉框显示默认第一项 deepseek-v4-flash，因此 deepseek-v4-pro 可作为
-    // 「异步状态加载已应用」的可观测标记
-    const codexCard = page.locator('.rt-agent-card').filter({ hasText: 'Codex' });
-    await codexCard.locator('.rt-provider-toggle').click();
-    const panel = codexCard.locator('.rt-provider-config');
-    // 等异步状态加载完成，避免晚到的响应覆盖下面的 official 选择
-    await expect(panel.locator('[data-testid="codex-model-field"]')).toHaveValue('deepseek-v4-pro');
-    await panel.locator('.rt-provider-form__select').first().selectOption('official');
-    await panel.locator('.rt-provider-form__actions .rt-btn').first().click();
-    await expect(panel.locator('.rt-provider-form__status--ok')).toBeVisible({ timeout: 5_000 });
-
-    const toml = fs.readFileSync(configToml, 'utf8');
-    // 用行首锚定正则，避免被保留的 [model_providers.X] 段（含 "model_provider" 子串）误伤
-    expect(toml).not.toMatch(/^model_provider\s*=/m);
-    expect(toml).not.toContain('https://api.deepseek.com');
+  test('detects local servers and does not switch models when unavailable', async ({ page }) => {
+    await page.route('**/agents/codex/models/ollama', route => route.fulfill({ json: {
+      models: [{ id: 'qwen:8b', label: 'qwen:8b', efforts: [] }],
+    } }));
+    await page.route('**/agents/codex/models/lmstudio', route => route.fulfill({ status: 503 }));
+    await page.getByTestId('codex-provider').selectOption('ollama');
+    await expect(page.getByTestId('codex-key')).toHaveCount(0);
+    await page.getByTestId('codex-model-field').selectOption('qwen:8b');
+    await page.getByTestId('codex-save').click();
+    await expect(page.getByTestId('codex-summary')).toContainText('qwen:8b');
+    await page.getByTestId('codex-provider').selectOption('lmstudio');
+    await expect(page.getByTestId('codex-model-field')).toBeEnabled();
+    await expect(page.getByTestId('codex-save')).toBeDisabled();
+    await expect(page.getByTestId('codex-summary')).toContainText('qwen:8b');
   });
 });
 

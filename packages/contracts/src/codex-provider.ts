@@ -1,17 +1,6 @@
-/**
- * Codex CLI provider presets — single source of truth shared by:
- *
- * - daemon (`apps/daemon/src/core/runtimes/codex-config.ts`): writes the
- *   selected provider into ~/.codex/config.toml + auth.json (cc-switch style)
- * - web (`apps/web/src/components/runtimes/providers.ts`): renders the
- *   provider config UI (models list, key/links)
- *
- * Both sides MUST import from here — never duplicate preset data (baseUrl
- * drift between daemon and web was the reason this moved to contracts).
- */
-
+/** Shared provider metadata. Overrides are stored only in Molio. */
 export type CodexWireApi = 'responses' | 'chat';
-export type CodexPresetId = 'deepseek' | 'dashscope' | 'official' | 'custom';
+export type CodexPresetId = 'deepseek' | 'dashscope' | 'official' | 'custom' | 'ollama' | 'lmstudio' | 'inherit';
 
 export interface CodexProviderPreset {
   id: CodexPresetId;
@@ -24,9 +13,10 @@ export interface CodexProviderPreset {
   apiKeyHint?: string;
   apiKeyUrl?: string;
   docsUrl?: string;
-  /** Official = clear Molio's override and restore Codex defaults. */
+  /** Use the built-in OpenAI provider. */
   isOfficial?: boolean;
   isCustom?: boolean;
+  local?: boolean;
 }
 
 export const CODEX_PROVIDER_PRESETS: CodexProviderPreset[] = [
@@ -58,6 +48,9 @@ export const CODEX_PROVIDER_PRESETS: CodexProviderPreset[] = [
     models: [],
     isOfficial: true,
   },
+  { id: 'ollama', name: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', local: true, wireApi: 'responses', models: [] },
+  { id: 'lmstudio', name: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', local: true, wireApi: 'responses', models: [] },
+  { id: 'inherit', name: 'Codex CLI', baseUrl: '', wireApi: 'responses', models: [] },
   {
     id: 'custom',
     name: '自定义',
@@ -71,4 +64,23 @@ export const CODEX_PROVIDER_PRESETS: CodexProviderPreset[] = [
 /** Lookup a preset by id. Returns undefined for unknown ids. */
 export function getCodexPreset(id: string): CodexProviderPreset | undefined {
   return CODEX_PROVIDER_PRESETS.find((p) => p.id === id);
+}
+
+export const CODEX_EFFORTS: readonly string[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+
+export interface CodexModel { id: string; label: string; efforts: string[] }
+export interface CodexSettings {
+  presetHint: CodexPresetId;
+  model: string | null;
+  modelOverride: string | null;
+  nativeModel: string | null;
+  externalModel: boolean;
+  models: CodexModel[];
+  baseUrl: string | null;
+  auth: 'chatgpt' | 'apiKey' | 'none' | 'unknown';
+  nativeAuth: 'chatgpt' | 'apiKey' | 'unknown';
+  hasKey: boolean;
+  wireApi: 'responses';
+  effort: string | null;
+  inheritedEffort: string | null;
 }

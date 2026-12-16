@@ -18,6 +18,7 @@ import {
   type BinaryCandidate,
 } from './runtimes/launch.js';
 import { buildSpawnEnv, createStderrDecoder } from './runtimes/env.js';
+import { codexLaunch, codexSettings } from './runtimes/codex-settings.js';
 import { classifyStderrChunk } from './runtimes/stderr.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
 import { killAgentProcessTree } from './runtimes/kill-tree.js';
@@ -269,8 +270,14 @@ export class RunManager {
     }
     if (this.agentProbeInFlight) return this.agentProbeInFlight;
 
-    const promise = this.runAgentDetection().finally(() => {
-      this.agentProbeInFlight = null;
+    const promise = this.runAgentDetection().then(agents => {
+      // A provider save can invalidate this round while other CLIs are probing.
+      if (this.agentProbeInFlight === promise) {
+        this.agentCache = { at: (this.detectDeps.now ?? Date.now)(), agents };
+      }
+      return agents;
+    }).finally(() => {
+      if (this.agentProbeInFlight === promise) this.agentProbeInFlight = null;
     });
     this.agentProbeInFlight = promise;
     return promise;
@@ -279,6 +286,7 @@ export class RunManager {
   /** Drop the detection cache — next detectAgentsAsync re-probes. */
   invalidateAgentCache(): void {
     this.agentCache = null;
+    this.agentProbeInFlight = null;
     this.verifiedBinaries.clear();
   }
 
@@ -367,7 +375,6 @@ export class RunManager {
         return this.toAgentInfo(def, result, probeResult, configuredEnv);
       }),
     );
-    this.agentCache = { at: (this.detectDeps.now ?? Date.now)(), agents };
     return agents;
   }
 
@@ -390,6 +397,19 @@ export class RunManager {
     // 合并顺序 settings.json → Molio agent env → 进程 env，与 spawn 一致。
     let models = def.fallbackModels;
     let defaultModel: AgentInfo['defaultModel'];
+    if (def.id === 'codex') {
+      try {
+        const { models: catalog, model } = codexSettings();
+        models = catalog.map(({ id, label }) => ({ id, label }));
+        if (model) {
+          defaultModel = models.find(m => m.id === model) ?? { id: model, label: model };
+          if (!models.includes(defaultModel)) models.unshift(defaultModel);
+        }
+      } catch {
+        // A malformed private selection must not break other runtimes.
+        // The provider API and run creation still report the error.
+      }
+    }
     if (def.id === 'claude') {
       const mergedEnv: Record<string, string> = { ...configuredEnv };
       for (const [k, v] of Object.entries(process.env)) {
@@ -524,6 +544,7 @@ export class RunManager {
       );
     }
 
+    const codex = def.id === 'codex' ? codexLaunch() : null;
     const runId = randomUUID();
     const now = Date.now();
     const eventsLogPath = path.join(this.runsLogDir, runId, 'events.jsonl');
@@ -562,9 +583,17 @@ export class RunManager {
     const env = buildSpawnEnv(def, mergedEnv);
     const args = def.buildArgs(
       opts.message,
-      { model: opts.model },
+      { model: codex && (!opts.model || opts.model === 'default') ? codex.model : opts.model },
       { cwd: opts.cwd },
     );
+
+    if (codex) {
+      if (codex.managed) {
+        for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'MOLIO_CODEX_PROVIDER_KEY']) delete env[key];
+      }
+      Object.assign(env, codex.env);
+      args.push(...codex.args);
+    }
 
     const stdinMode = def.promptViaStdin || def.transport === 'acp-jsonrpc' ? 'pipe' : 'ignore';
     const isCmd = needsShellOnWindows(result.binary);

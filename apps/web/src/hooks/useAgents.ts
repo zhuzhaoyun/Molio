@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { AgentInfo } from '@molio/contracts';
 import { api } from '../api/client';
 
@@ -23,14 +23,16 @@ export function useAgents(enabled = true) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const requestId = useRef(0);
   const fetchAgents = () => {
+    const id = ++requestId.current;
     setLoading(true);
     api.listAgents()
       // 成功必须清掉 error：否则失败一次后 error 永久残留，重试成功后
       // 界面仍按「取不到」渲染（错误是粘性的，而状态不是）。
-      .then((list) => { setAgents(list); setError(null); })
-      .catch((err) => setError((err as Error).message))
-      .finally(() => setLoading(false));
+      .then((list) => { if (id === requestId.current) { setAgents(list); setError(null); } })
+      .catch((err) => { if (id === requestId.current) setError((err as Error).message); })
+      .finally(() => { if (id === requestId.current) setLoading(false); });
   };
 
   useEffect(() => {
