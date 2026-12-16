@@ -79,6 +79,7 @@ function navigate(){
   if(link.hash==='#'+scenario.id)link.setAttribute('aria-current','page')
   else link.removeAttribute('aria-current')
  }
+ $('trial-link').href='trial.html#'+scenario.id
  set('change',scenario.change)
  set('question',scenario.task)
  set('note',scenario.note)
