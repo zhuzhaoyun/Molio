@@ -1,0 +1,114 @@
+{
+  "files": [
+    {
+      "id": "E1",
+      "sha": "6b4b28de459dce105299ae9e030b6950dbf92fc177040aac59b034aed2c7fc1d"
+    },
+    {
+      "id": "E2",
+      "sha": "dd1719b52657a4082ab2e25996e2648a09bfa4bcdbd0aa3c6a7adf1b91c8b41d"
+    },
+    {
+      "id": "E3",
+      "sha": "f0774dbe8121958424a0fadd340fea11dc61c7e847c5d1349f5d1f86af05555f"
+    },
+    {
+      "id": "E4",
+      "sha": "a6bddfb14fc200c28ce65e7ac05aeb77e504870592477cc9e66cbe4e805a0f53"
+    },
+    {
+      "id": "E5",
+      "sha": "1e08f4cbfd7820d100146a48c9bcae7e12d13c428faf2614cf242e6210141fd5"
+    },
+    {
+      "id": "E6",
+      "sha": "32ba30fa7cc313b879c3b545277c3082785e8125e13be57cb25677d30e009425"
+    },
+    {
+      "id": "E7",
+      "sha": "71eec0dc0dc9b05c9142d50470a244e98afa268df54abdb6834dc57a60a985bd"
+    },
+    {
+      "id": "E8",
+      "sha": "2a0cde39e8cfbb67918d56780092265c7376d8ca389413a683f0c72c1d24b85c"
+    },
+    {
+      "id": "E9",
+      "sha": "c34feb9fdc9d9a4401a29a72aede192ef10e4b6ff3ec94776f7b88ac9e4bc518"
+    },
+    {
+      "id": "E10",
+      "sha": "94696c8e78a0457c6679058fd3670c4233f30d1c7b6d183ee082b4cc0c23103c"
+    },
+    {
+      "id": "E11",
+      "sha": "980b5991a5600672141c4e9b38d5be8d7401cf0489edc9c0c29ce54efaca01bc"
+    },
+    {
+      "id": "E12",
+      "sha": "14e0129499b6482cb69ba562b75a61266adcd53935cfcce13d27831d90cf4178"
+    },
+    {
+      "id": "E13",
+      "sha": "7c285e236e09e787ff9a8d41d58bc3afe83b79357c8fa7a72cdb0e2264dde00c"
+    }
+  ],
+  "searches": [
+    {
+      "term": "签字决议",
+      "hits": [
+        "E1",
+        "E6",
+        "E8",
+        "E9"
+      ]
+    },
+    {
+      "term": "全量",
+      "hits": [
+        "E1",
+        "E6",
+        "E7",
+        "E8"
+      ]
+    },
+    {
+      "term": "验收",
+      "hits": [
+        "E5",
+        "E9"
+      ]
+    },
+    {
+      "term": "复测",
+      "hits": [
+        "E9",
+        "E11",
+        "E12",
+        "E13"
+      ]
+    },
+    {
+      "term": "白名单",
+      "hits": [
+        "E6",
+        "E10"
+      ]
+    },
+    {
+      "term": "签约客户",
+      "hits": [
+        "E2",
+        "E10",
+        "E12"
+      ]
+    },
+    {
+      "term": "扩围",
+      "hits": [
+        "E12",
+        "E13"
+      ]
+    }
+  ]
+}

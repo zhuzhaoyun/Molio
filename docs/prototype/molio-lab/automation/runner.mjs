@@ -29,9 +29,9 @@ function checkpoint(dir,group) {
   renameSync(path+'.tmp',path)
 }
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
-async function call(plan,job,secret,send) {
+export async function requestModel(plan,job,secret,send,content) {
   const [provider,model]=job.target.split(':')
-  const body={model,max_tokens:plan.maxTokens,messages:[{role:'user',content:promptFor(job.id)}]}
+  const body={model,max_tokens:plan.maxTokens,messages:[{role:'user',content}]}
   if(plan.thinking==='disabled')body.thinking={type:'disabled'}
   const signal=AbortSignal.timeout(plan.timeout)
   try {
@@ -81,7 +81,7 @@ export async function execute(dir,token,{env=process.env,send=fetch,notify=()=>{
     results[i]={...meta,error:'interrupted'}
     checkpoint(dir,group)
     const begin=performance.now()
-    const result=await call(plan,job,keys.get(job.target.split(':')[0]),send)
+    const result=await requestModel(plan,job,keys.get(job.target.split(':')[0]),send,promptFor(job.id))
     results[i]={...meta,...result,ms:Math.round(performance.now()-begin)}
     checkpoint(dir,group)
     notify(i+1,job,result.error||result.stop)
