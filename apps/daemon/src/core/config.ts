@@ -36,10 +36,8 @@ const CLAUDE_MANAGED_ENV_KEYS = new Set([
 ]);
 
 /**
- * 供应商选择元信息（不含密钥），codex / hermes 共用形状。活文件在各自原生
- * 配置（~/.codex/、<hermes home>/config.yaml+.env），这里只存 UI 默认选中，
- * 供 GET /:agentId/provider 在活文件无 provider 时回填 presetHint。
- * `wireApi` 仅 codex 使用。
+ * Hermes provider hint and legacy Codex metadata. New Codex settings are
+ * private to codex-settings.ts and never enter the general config API.
  */
 export interface AgentProviderMeta {
   presetId?: string;

@@ -1,14 +1,7 @@
 /**
- * Codex CLI provider config management (cc-switch style).
- *
- * Codex CLI reads only ~/.codex/config.toml + ~/.codex/auth.json — it ignores
- * ANTHROPIC_* env injection for provider routing. So Molio writes these files
- * directly when the user saves a provider in the Runtimes UI:
- *
- *   - config.toml: merged write — only `model`, `model_provider` and
- *     `[model_providers.custom]` are replaced; everything else (e.g.
- *     `[projects.*]` trust entries) is preserved.
- *   - auth.json: merged write — only OPENAI_API_KEY is set/updated.
+ * Legacy config import/export helpers. The runtime settings API uses
+ * codex-settings.ts and never writes to the global Codex home. Require
+ * an explicit destination for legacy exports.
  *
  * Both files are backed up before writing and restored on failure.
  *
@@ -250,10 +243,10 @@ function mergeAuthKey(codexDir: string, apiKey: string): void {
 
 export function applyCodexProvider(
   opts: ApplyCodexProviderOpts,
-  codexDir?: string,
+  codexDir: string,
   backupDir?: string,
 ): void {
-  const dir = codexDirOrDefault(codexDir);
+  const dir = codexDir;
   const bdir = backupDir ?? defaultBackupDir();
   const cfgPath = configTomlPath(dir);
   const authPath = authJsonPath(dir);

@@ -121,14 +121,14 @@ function AgentCard({
         </div>
         <div className="rt-agent-card__meta">
           {agent.version ? (
-            <span className="rt-agent-card__version">v{agent.version}</span>
+            <span className="rt-agent-card__version">{agent.id === 'codex' ? agent.version.replace(/^codex-cli /, 'v') : 'v' + agent.version}</span>
           ) : null}
           {agent.binary ? (
             <span className="rt-agent-card__binary" title={agent.binary}>{agent.binary}</span>
           ) : null}
           <span className="rt-agent-card__source">{sourceLabel}</span>
         </div>
-        {agent.models.length > 0 && (
+        {(agent.id !== 'codex' || !agent.available) && agent.models.length > 0 && (
           <div className="rt-agent-card__models">
             {agent.models.map((m) => (
               <span key={m.id} className="rt-chip">{m.label}</span>
@@ -137,13 +137,13 @@ function AgentCard({
         )}
         {/* Test result feedback */}
         <TestResult test={testState} />
-        {/* Provider config for installed agents (Claude Code) */}
+        {/* Provider config for installed agents */}
         {agent.available && agent.installable && (
           <ProviderConfig agentId={agent.id} />
         )}
       </div>
       <div className="rt-agent-card__actions">
-        {agent.available && (
+        {agent.available && agent.id !== 'codex' && (
           <button
             className="rt-btn rt-btn--sm rt-btn--ghost"
             onClick={onTest}
