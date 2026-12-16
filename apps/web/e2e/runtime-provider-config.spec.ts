@@ -325,6 +325,43 @@ test.describe('Codex provider config', () => {
     expect(sent[2]?.presetId).toBe('inherit');
   });
 
+  test('checks local connectivity before selecting a model and never invokes inference or saves', async ({ page }) => {
+    const reads: Record<string, string>[] = [];
+    const writes: string[] = [];
+    await page.route('**/agents/codex/models/ollama', route => {
+      reads.push(route.request().postDataJSON());
+      if (reads.length <= 2) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { models: reads.length === 3 ? [] : [{ id: 'qwen:8b', label: 'qwen:8b' }] } });
+    });
+    page.on('request', req => {
+      if (req.url().endsWith('/agents/codex/test') || req.method() === 'PUT' && req.url().endsWith('/agents/codex/provider')) {
+        writes.push(req.url());
+      }
+    });
+    const connect = page.getByTestId('codex-connect');
+    const result = page.getByTestId('codex-connection-result');
+    const infer = page.getByTestId('codex-test');
+    await page.getByTestId('codex-provider').selectOption('ollama');
+    await expect(page.getByTestId('codex-editor')).toContainText(/无法连接|Could not reach/);
+    await expect(connect).toBeEnabled({ timeout: 2500 });
+    await expect(infer).toBeDisabled();
+    await connect.click();
+    await expect(result).toContainText(/无法连接|Could not reach/);
+    const url = 'http://192.168.1.43:11434/v1';
+    await page.getByTestId('codex-url').fill(url);
+    await expect(result).toHaveCount(0);
+    await connect.click();
+    await expect(result).toContainText(/连接成功|Connected/);
+    expect(reads.at(-1)?.baseUrl).toBe(url);
+    await expect(page.getByTestId('codex-save')).toBeDisabled();
+    await expect(infer).toBeDisabled();
+    await page.getByTestId('codex-refresh').click();
+    await page.getByTestId('codex-model-field').selectOption('qwen:8b');
+    await expect(infer).toBeEnabled();
+    await expect(infer).toHaveText(/测试推理|Test inference/);
+    expect(writes).toEqual([]);
+  });
+
   test('uses the LAN address and optional key only on refresh, rejects failed authentication', async ({ page }) => {
     const address = 'http://192.168.1.20:1234/v1';
     const reads: Record<string, string>[] = [];
@@ -341,7 +378,7 @@ test.describe('Codex provider config', () => {
     await page.getByTestId('codex-auth').selectOption('apiKey');
     await page.getByTestId('codex-key').fill('invalid-test-key');
     expect(reads).toHaveLength(1);
-    await page.getByTestId('codex-refresh').click();
+    await page.getByTestId('codex-connect').click();
     await expect(page.getByTestId('codex-editor')).toContainText(/认证失败|API key and access/);
     await expect(testBtn).toBeDisabled();
     await page.getByTestId('codex-key').fill('valid-test-key');

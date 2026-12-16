@@ -56,7 +56,7 @@ function Probe({ body, label, disabled }: {
   return <>
     <button type="button" className="rt-btn rt-btn--sm rt-btn--ghost" data-testid="codex-test"
       disabled={disabled || running} onClick={test}>
-      {running ? t('runtimes.testing') : body ? t('codex.testDraft') : t('runtimes.test')}
+      {running ? t('runtimes.testing') : body ? t('codex.infer') : t('runtimes.test')}
     </button>
     {result && <span className={'rt-provider-form__status rt-provider-form__status--' + (result.ok ? 'ok' : 'err')}
       role="status" data-testid="codex-test-result">{label} · {result.message}</span>}
@@ -137,10 +137,25 @@ function Editor({ current, close, saved }: {
     ...(editableUrl ? { baseUrl: draft.url.trim() } : {}),
   };
   const [fetchOnEdit, setFetchOnEdit] = useState(true);
+  const [connectionCheck, setConnectionCheck] = useState(false);
+
+  // The authenticated models endpoint checks reachability without sending a prompt.
+  // An empty catalog is a valid connection, but cannot enable inference.
+  function requestCatalog(checkConnection: boolean) {
+    setConnectionCheck(checkConnection);
+    setLoading(canRefresh);
+    setProbeRevision(r => r + 1);
+    setFetchOnEdit(true);
+    setRevision(r => r + 1);
+  }
+
   function edit(changes: Partial<typeof draft>) {
     setProbeRevision(r => r + 1);
     setDraft(old => ({ ...old, ...changes }));
     setStatus('idle');
+    if (changes.id || 'url' in changes || 'auth' in changes || 'key' in changes) {
+      setConnectionCheck(false);
+    }
     if (changes.id) {
       setFetchOnEdit(true);
     } else if (local && ('url' in changes || 'auth' in changes || 'key' in changes)) {
@@ -237,7 +252,6 @@ function Editor({ current, close, saved }: {
           <input className="rt-provider-form__input" data-testid="codex-url" type="url" placeholder="https://example.com/v1"
             value={draft.url} onChange={e => edit({ url: e.target.value, key: '', ...(local ? { model: '' } : {}) })} />
         </label>}
-        {local && <p className="rt-provider-form__hint">{t('codex.local')}</p>}
         {draft.id === 'dashscope' && <p className="rt-provider-form__hint">{t('codex.dashscope')}</p>}
         {showKey && <label className="rt-provider-form__field">
           <span className="rt-provider-form__label">API Key</span>
@@ -245,6 +259,18 @@ function Editor({ current, close, saved }: {
             placeholder="sk-…" value={draft.key} onChange={e => edit({ key: e.target.value })} />
           {keepKey && !draft.key && <span className="rt-provider-form__hint" data-testid="codex-key-saved-hint">{t('codex.keep')}</span>}
         </label>}
+        {local && <div className="rt-codex-catalog">
+          <button type="button" data-testid="codex-connect" className="rt-btn rt-btn--sm"
+            disabled={!credentialsReady || (loading && connectionCheck)} onClick={() => requestCatalog(true)}>
+            {t(loading && connectionCheck ? 'codex.connecting' : 'codex.connect')}
+          </button>
+          {connectionCheck && !loading
+            ? <span role="status" data-testid="codex-connection-result"
+                className={'rt-provider-form__status rt-provider-form__status--' + (catalogError ? 'err' : 'ok')}>
+                {t('codex.provider.' + draft.id)} · {t('codex.' + (catalogError || 'connected'))}
+              </span>
+            : <span>{t('codex.local')}</span>}
+        </div>}
         {!inherit && <>
           <div className="rt-codex-grid">
             <label className="rt-provider-form__field">
@@ -276,14 +302,15 @@ function Editor({ current, close, saved }: {
             </label>
           </div>
           <div className="rt-codex-catalog">
-            <span role="status">{loading ? t('codex.loading') : catalogError ? t('codex.' + catalogError) :
+            <span role="status">{loading ? t('codex.loading') : catalogError ? (connectionCheck ? null : t('codex.' + catalogError)) :
               invalidEffort ? t('codex.invalidEffort') : local && !catalog.length ? t('codex.empty') :
               missingLocal && draft.model ? t('codex.missing') :
               official ? t('codex.cache', { n: catalog.length }) : local ? t('codex.count', { n: catalog.length }) :
               t('codex.responses')}</span>
             {(canRefresh || manual) && <button type="button" className="rt-btn rt-btn--sm rt-btn--ghost" data-testid="codex-refresh"
               disabled={loading || (local && !credentialsReady)} onClick={() => {
-                setManual(false); setProbeRevision(r => r + 1); setFetchOnEdit(true); setRevision(r => r + 1);
+                setManual(false);
+                requestCatalog(false);
               }}>{t(manual ? 'codex.back' : 'codex.refresh')}</button>}
           </div>
         </>}
