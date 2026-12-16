@@ -391,7 +391,7 @@ test('composer tools share icon sizing and dictation sits next to send at both w
       const hit = await button.boundingBox();
       const icon = await button.locator('svg').boundingBox();
       expect([hit?.width, hit?.height], name).toEqual([36, 36]);
-      expect([icon?.width, icon?.height], name).toEqual([20, 20]);
+      expect([icon?.width, icon?.height], name).toEqual([18, 18]);
     }
     const model = (await shell.getByTestId('composer-model-pill').boundingBox())!;
     const mic = (await shell.getByTestId('composer-voice').boundingBox())!;

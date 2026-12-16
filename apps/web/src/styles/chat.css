@@ -1045,7 +1045,7 @@
   background: color-mix(in srgb, var(--bg-panel) 80%, transparent);
 }
 
-/* Image, history and dictation share a 36px target and a 20px icon. */
+/* Image, history and dictation share a 36px target and an 18px icon. */
 .composer-upload-btn {
   display: inline-flex;
   align-items: center;
@@ -1064,6 +1064,8 @@
 
 .composer-upload-btn > svg {
   flex: none;
+  width: 18px;
+  height: 18px;
   stroke-width: 2;
 }
 

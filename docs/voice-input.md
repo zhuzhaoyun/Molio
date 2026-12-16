@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 点击输入框下方的麦克风。首次确认后下载约 242 MB 的模型文件。可以暂停、继续或转入后台。下载完毕仍需再次点击麦克风。
+1. 点击发送键左侧的麦克风。首次确认后下载约 242 MB 的模型文件。可以暂停、继续或转入后台。下载完毕仍需再次点击麦克风。
 2. 允许访问麦克风，看到计时后开始说话。再次点击麦克风或「完成」即可转写。每段最长 30 秒，最后 5 秒有提醒。按 Esc 或右侧的「×」丢弃本段。
 3. 校对文字后手动发送，也可以继续口述下一段。听写期间若编辑了草稿或移动了选区，转写结果会单独显示，点击「插入」才写入。切换会话或关闭面板会中止当前听写。
 4. 右键点击麦克风或打开「设置 → 通用 → 离线语音模型」可管理模型。下载时须先暂停，再点「删除」并二次确认。清理会移除本机的模型和续传文件，所有共用该目录的版本都要重新下载。
@@ -26,11 +26,15 @@
 
 在相同设备上依次试安静停顿、轻声起句、连续讲话、单次敲击和风扇背景音。观察起音、停顿时的回落以及轻声文字是否完整。系统开启“减少动态效果”时使用音量条。每 16 毫秒计算一次显示音量，连续两帧达到阈值后起波，稳定说话时每 32 毫秒绘一根柱，约 192 毫秒无活动后清空历史。音频处理窗口不包含麦克风和屏幕延迟。显示侧滤波、均方根和自适应门限只控制波形，不改写送给转写模型的音频。附近人声、音乐和强噪声仍可能触发波形。
 
+## 多句听写验收
+
+在同一次录音里轻声说“请帮我总结昨天的会议内容”，停一秒后用正常音量说“第一件事是整理用户反馈”，再停一秒说“第二件事是检查项目进度”。点「完成」，检查三句是否按顺序写入、开头有无遗漏或重复。再试连续朗读、有意重复同一句、先保持安静再说话，检查有没有丢句或凭空增加文字。
+
 ## 实现与分发
 
 - [输入框](../apps/web/src/components/ChatComposer.tsx)通过[语音钩子](../apps/web/src/components/useVoiceInput.tsx)管理选区、录音、取消和校对。Chromium 把音频转换为 16 kHz 单声道，[AudioWorklet](../apps/web/public/voice-capture.js)生成 PCM16，最多 960,000 字节。
 - 桌面首版使用 [Electron IPC](../apps/desktop/src/voice/ipc.js)。仅受信任的应用主框架可调用，单窗口占用，一次授权任务只能提交一次。没有新增 daemon HTTP 路由，也不会静默切换至云端。
-- [独立子进程](../apps/desktop/src/voice/engine.js)用 Silero VAD 过滤无语音片段，再使用 SenseVoiceSmall int8 对整段听写。超时 15 秒，闲置 60 秒后退出。启动失败不应影响键盘输入或向量检索。
+- [独立子进程](../apps/desktop/src/voice/engine.js)用 Silero VAD 判断是否有人声，在明显停顿处将原始录音分段，交给 SenseVoiceSmall int8 按顺序识别。首次检出人声较晚时，会检查前面是否还有轻声和停顿。单段返回空结果时会重试整段录音。超时 15 秒，闲置 60 秒后退出。启动失败不应影响键盘输入或向量检索。
 - [打包脚本](../apps/desktop/scripts/prepare-resources.mjs)把 worker、sherpa-onnx-node 1.13.8 和当前平台原生包放在 `Resources/voice/`（Windows 为 `resources/voice/`），与向量检索的动态库分开。第三方声明在 [voice-licenses](../apps/desktop/voice-licenses/NOTICE.txt)。
 - [模型清单及 SHA-256](../apps/desktop/src/voice/models.js)固定三份文件。SenseVoiceSmall 依次使用 HF Mirror 和 Hugging Face，Silero VAD 使用 jsDelivr 和 GitHub 原始文件。阿里云 OSS 尚未部署。内网可把校验一致的 `tokens.txt`、`silero_vad.onnx` 和 `model.int8.onnx` 放到用户主目录的 `.molio/models/voice/sensevoice-20240717-v1/`，无需调整知识库位置。
 

@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { fork } from 'node:child_process';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
@@ -82,5 +84,30 @@ test(
       if (audio === sample) assert.match(text, /时间.*早上/);
       else assert.equal(text, '');
     }
+
+    // Pauses and a quieter first utterance must not erase either copy.
+    const utterance = new Int16Array(sample);
+    const pair = new Int16Array(2 * utterance.length + 16000);
+    pair.set(utterance.map(x => x * 0.1));
+    pair.set(utterance, utterance.length + 16000);
+    const { text } = await engine.run(pair.buffer);
+    assert.match(text, /时间.*早上.*时间.*早上/s);
+    assert.equal((await engine.run(noise.buffer)).text, '');
+  },
+);
+
+test(
+  'Electron worker can read VAD segments without external buffers',
+  { skip: !dir || !['darwin', 'win32'].includes(process.platform), timeout: 30000 },
+  async (t) => {
+    const execPath = createRequire(import.meta.url)('electron');
+    const engine = createVoiceEngine({
+      dir, entry: process.env.MOLIO_TEST_VOICE_ENTRY,
+      spawn: (path, args, options) => fork(path, args, { ...options, execPath }),
+    });
+    t.after(() => engine.close());
+    const wav = readFileSync(join(dir, 'test_wavs', 'zh.wav'));
+    const result = await engine.run(wav.buffer.slice(wav.byteOffset + 44, wav.byteOffset + wav.length));
+    assert.match(result.text, /时间.*早上/);
   },
 );
