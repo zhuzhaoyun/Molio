@@ -106,19 +106,23 @@ export function classifyStderrChunk(agentId: string, text: string): AgentEvent[]
 }
 
 /**
- * Codex CLI informational stderr lines (observed on 0.149.0 headless runs).
- * These are terminal/startup diagnostics, not errors — the run proceeds
- * normally via stdout stream-json regardless.
- *
- * The `Warning:` prefix is matched broadly (not per-message) to avoid
- * breaking on every Codex CLI upgrade. Real API/auth errors never start
- * with "Warning:".
+ * Codex 0.177–0.178 prints a multiline human-review notice even on successful
+ * turns. Its hints may arrive separately. Match only the known lines so other
+ * diagnostics (including actual approval failures) still reach the user.
  */
 function isCodexInfoLine(line: string): boolean {
   return (
     line.includes('Reading prompt from stdin') ||
     line.includes('Reading additional input from stdin') ||
-    line.startsWith('Warning:')
+    line.startsWith('Warning:') ||
+    line.startsWith('WARNING: This thread is configured to ask a human for approval.') ||
+    line === '- To review requests yourself, run this turn from the TUI.' ||
+    line.startsWith("- To change the thread's saved reviewer, pass `--config ") ||
+    line.startsWith('- To disable approval prompts for this and future turns, pass `--config ') ||
+    /^\S+\s+WARN codex_skills::interface: ignoring interface\.icon_(small|large):/.test(line) ||
+    // A catalog refresh can time out while inference succeeds using cached models.
+    // Keep this specific timeout in the log and wait for the turn or process exit.
+    /^\S+\s+ERROR codex_models_manager::manager: failed to refresh available models: request timed out$/.test(line)
   );
 }
 
