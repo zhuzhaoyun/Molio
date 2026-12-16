@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-WQ8RbiUamfbDDVoKsGt/O+fjhjQhxiePorN5fthhXMs='; style-src 'sha256-W1lkE7pAOlSG465yWXZ4paq5mymJjil8ATb72CTblw0='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-WQ8RbiUamfbDDVoKsGt/O+fjhjQhxiePorN5fthhXMs='; style-src 'sha256-BJhmxb2Q6TbHNehN3ii9CrcpTtzmo1CUXMGgehm9sYs='; base-uri 'none'; form-action 'none'">
 <title>Molio Lab · 知识库工作实录与模型评测</title>
 <meta name="description" content="从项目交接、个人写作和史料研究出发，查看 Molio 怎样检索本地资料、让 AI 对照原文并把成果存回来。可下载 Markdown，另附模型答卷与评测记录。">
 <style>*{box-sizing:border-box}
@@ -46,7 +46,7 @@ h2 a{font:inherit;letter-spacing:inherit}
 .actions{margin-top:auto;padding-top:16px;border-top:1px solid var(--rule);color:var(--tone);gap:8px}
 .actions button{border:1px solid var(--rule);padding:6px 12px;border-radius:7px;font-size:14px}
 .actions button:hover{background:var(--paper);text-decoration:none}
-#models{margin:50px 0;display:grid;grid-template-columns:1fr 1.4fr;gap:6%;align-items:center;border-block:1px solid var(--rule);padding:42px 0}
+#models .featured{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:20px 24px;border-radius:12px;background:#e4eeee;color:#1c4b57;margin-bottom:28px}#models .featured span{font-size:14px}#models{margin:50px 0;display:grid;grid-template-columns:1fr 1.4fr;column-gap:6%;row-gap:0;align-items:center;border-block:1px solid var(--rule);padding:42px 0}
 .kicker{color:var(--accent);font-size:14px;font-weight:600}
 #models h2{font-size:clamp(25px,2.2vw,32px);margin:10px 0 14px}
 #models p a,.base a{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
@@ -81,7 +81,7 @@ dialog::backdrop{background:#17292280}
 #body blockquote{color:#5c4b36;border-left:3px solid #e0bb86;background:#faf5e9;padding:10px 18px}
 @media(max-width:1050px){
  .cases{gap:14px}.text{padding:18px}.meta{align-items:flex-start;flex-direction:column}
- #models{gap:3%;grid-template-columns:1fr 1.35fr}.matrix{padding:19px}
+ #models{column-gap:3%;grid-template-columns:1fr 1.35fr}.matrix{padding:19px}
  .matrix-row{grid-template-columns:62px repeat(10,1fr) 40px;gap:4px}
 }
 @media(max-width:880px){
@@ -247,6 +247,7 @@ dialog::backdrop{background:#17292280}
 <noscript>进入实录可阅读正文。预览、下载和交互需要启用 JavaScript。</noscript>
 </section>
 <section id="models" aria-labelledby="bench">
+<a class="featured" data-testid="enterprise-compare" href="compare.html"><span>企业实测　/　DeepSeek Flash × GLM 5.4</span><b>两个模型接手同一个项目，四份交接单都漏了什么？ →</b></a>
 <div><div class="kicker">模型评测　 /　 GLM 5.4 · 2026.12.15</div>
 <h2 id="bench">给同一个模型不同的材料，<br>答案会变好吗？</h2>
 <p>同一组《资治通鉴》问题，分三种方式各答一次。<a href="models.html#q09">第 9 题</a>找回了关键原文，<a href="models.html#q04">第 4 题</a>却在检索后引错了原文。</p>

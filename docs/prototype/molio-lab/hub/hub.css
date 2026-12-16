@@ -40,7 +40,7 @@ h2 a{font:inherit;letter-spacing:inherit}
 .actions{margin-top:auto;padding-top:16px;border-top:1px solid var(--rule);color:var(--tone);gap:8px}
 .actions button{border:1px solid var(--rule);padding:6px 12px;border-radius:7px;font-size:14px}
 .actions button:hover{background:var(--paper);text-decoration:none}
-#models{margin:50px 0;display:grid;grid-template-columns:1fr 1.4fr;gap:6%;align-items:center;border-block:1px solid var(--rule);padding:42px 0}
+#models .featured{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:20px 24px;border-radius:12px;background:#e4eeee;color:#1c4b57;margin-bottom:28px}#models .featured span{font-size:14px}#models{margin:50px 0;display:grid;grid-template-columns:1fr 1.4fr;column-gap:6%;row-gap:0;align-items:center;border-block:1px solid var(--rule);padding:42px 0}
 .kicker{color:var(--accent);font-size:14px;font-weight:600}
 #models h2{font-size:clamp(25px,2.2vw,32px);margin:10px 0 14px}
 #models p a,.base a{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
@@ -75,7 +75,7 @@ dialog::backdrop{background:#17292280}
 #body blockquote{color:#5c4b36;border-left:3px solid #e0bb86;background:#faf5e9;padding:10px 18px}
 @media(max-width:1050px){
  .cases{gap:14px}.text{padding:18px}.meta{align-items:flex-start;flex-direction:column}
- #models{gap:3%;grid-template-columns:1fr 1.35fr}.matrix{padding:19px}
+ #models{column-gap:3%;grid-template-columns:1fr 1.35fr}.matrix{padding:19px}
  .matrix-row{grid-template-columns:62px repeat(10,1fr) 40px;gap:4px}
 }
 @media(max-width:880px){
