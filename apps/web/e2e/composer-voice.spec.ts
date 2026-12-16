@@ -48,6 +48,7 @@ async function installVoice(page: Page, mode: Mode) {
       oscillator.connect(output);
       oscillator.start();
       w.track = output.stream.getAudioTracks()[0];
+      if (w.startMuted) w.track.enabled = false;
       return output.stream;
     };
   }, mode);
@@ -210,4 +211,47 @@ test('receiving a reply does not hide dictation or bypass manual queue confirmat
   } finally {
     await unmockAll(page);
   }
+});
+
+test('waveform follows live input and clears between recordings', async ({ page }) => {
+  await open(page);
+  const wave = page.getByTestId('voice-wave');
+  const path = wave.locator('svg path');
+  await expect(page.getByTestId('voice-time')).toHaveText(/^00:\d\d \/ 00:30$/);
+  await expect(path).toHaveAttribute('d', /M-2 /);
+  await expect.poll(() => path.evaluate((el: SVGPathElement) => el.getBBox().width)).toBeGreaterThan(8);
+  await page.evaluate(() => { (window as any).track.enabled = false; });
+  await expect.poll(() => wave.locator('meter').evaluate((m: HTMLMeterElement) => m.value)).toBe(0);
+  await expect(path).not.toHaveAttribute('d', /M-2 /);
+  await page.getByTestId('voice-cancel').click();
+  await expect(wave).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).startMuted = true;
+  });
+  await page.getByTestId('composer-voice').click();
+  await expect(page.getByTestId('voice-time')).toHaveText(/^00:0[1-9] /);
+  await expect(path).toHaveAttribute('d', '');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('composer-input')).toHaveValue('测试');
+});
+
+test('narrow dark recorder keeps actions usable with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const panel = page.getByTestId('voice-panel');
+  await panel.evaluate((el) => {
+    document.documentElement.dataset.theme = 'dark';
+    el.style.width = '246px';
+  });
+  await expect(page.getByTestId('voice-wave').locator('svg')).toBeHidden();
+  await expect.poll(() => panel.locator('meter').evaluate((el) => el.clientWidth)).toBeGreaterThan(32);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const id of ['voice-cancel', 'voice-finish']) {
+    const button = panel.getByTestId(id);
+    await expect(button).toHaveAccessibleName(/.+/);
+    await expect(button).toBeInViewport();
+    expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(32);
+  }
+  await finish(page);
+  await expect(page.getByTestId('composer-input')).toHaveValue('测试语音');
 });

@@ -5,6 +5,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     super();
     this.pcm = new Int16Array(30 * sampleRate);
     this.length = 0;
+    this.peak = 0;
     this.port.onmessage = () => this.finish();
   }
 
@@ -19,16 +20,18 @@ class VoiceCapture extends AudioWorkletProcessor {
     if (!this.pcm) return false;
     const frame = inputs[0]?.[0];
     if (!frame) return true;
-    let level = 0;
     for (const value of frame) {
-      level = Math.max(level, Math.abs(value));
+      this.peak = Math.max(this.peak, Math.abs(value));
       this.pcm[this.length++] = Math.round(Math.max(-1, Math.min(1, value)) * 32767);
       if (this.length === this.pcm.length) {
         this.finish();
         return false;
       }
     }
-    if (this.length % 1024 < frame.length) this.port.postMessage(level);
+    if (this.length % 1024 < frame.length) {
+      this.port.postMessage(this.peak);
+      this.peak = 0;
+    }
     return true;
   }
 }

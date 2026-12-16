@@ -111,7 +111,7 @@ const zh: Record<string, string> = {
   'voice.remove': '删除',
   'voice.permission': '请允许使用麦克风…',
   'voice.denied': '请在系统隐私设置中允许 Molio 使用麦克风。',
-  'voice.recording': '正在听',
+  'voice.recording': '录音中',
   'voice.level': '音量',
   'voice.soon': '即将停止',
   'voice.processing': '正在本机转文字…',
