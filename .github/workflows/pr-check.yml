@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 与 release.yml 使用同一 arm64 镜像。#480 两次在 macos-latest 排队 15 分钟后未获分配。
-        os: [windows-latest, macos-15]
+        # main 按矩阵生成的检查名保护分支。调整这两个标签前需同步必需检查（#480）。
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     # 35：windows 侧含 NSIS 安装器真打包验证（installer.nsh 语法只有真编译才验得
     # 出，本地 mac 打不了 win 包），electron-builder 首次下载 NSIS 工具链需数分钟
