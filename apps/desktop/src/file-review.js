@@ -152,7 +152,18 @@ export class FileReview {
     if (this.isReadOnly()) throw new Error('AI 文件写回已设为只读。请在「文件」菜单中检查设置。');
   }
 
+  discard(owner) {
+    for (const [id, plan] of this.#plans) {
+      if (plan.expires <= this.now() || plan.context.owner === owner) this.#plans.delete(id);
+    }
+  }
+
   async preview(context, ops) {
+    return this.#exclusive(() => this.#scan(context, ops));
+  }
+
+  async #scan(context, ops) {
+    this.discard(context.owner);
     this.#requireWritable();
     const { root } = context;
     const rootId = await checkRoot(root);
@@ -164,9 +175,6 @@ export class FileReview {
       key(root) === key(storage)
     )
       throw new Error('恢复区与工作目录必须分离。');
-    for (const [id, plan] of this.#plans) {
-      if (plan.expires <= this.now() || plan.context.owner === context.owner) this.#plans.delete(id);
-    }
     const operations = structuredClone(ops);
     const groups = await buildManifest(root, operations);
     const id = randomUUID();
@@ -220,17 +228,9 @@ export class FileReview {
     );
   }
 
-  async #capacity(context, need) {
-    let used = 0;
-    for (const { dir, log } of await this.#records()) {
-      if (
-        context.messageId &&
-        log.messageId === context.messageId &&
-        log.runId === context.runId &&
-        ['committed', 'restored', 'expired'].includes(log.state)
-      ) {
-        throw new Error('这条草稿已经处理过，请在文件历史中核对。');
-      }
+  async #checkedRecords(context) {
+    const records = await this.#records();
+    for (const { log } of records) {
       if (
         ['applying', 'restoring', 'needs_review'].includes(log.state) &&
         (key(context.root) === key(log.root) ||
@@ -238,6 +238,21 @@ export class FileReview {
           key(log.root).startsWith(key(context.root) + path.sep))
       ) {
         throw new Error('此目录有未完成的变更，请先核对恢复区。');
+      }
+    }
+    return records;
+  }
+
+  async #capacity(context, need) {
+    let used = 0;
+    for (const { dir, log } of await this.#checkedRecords(context)) {
+      if (
+        context.messageId &&
+        log.messageId === context.messageId &&
+        log.runId === context.runId &&
+        ['committed', 'restored', 'expired'].includes(log.state)
+      ) {
+        throw new Error('这条草稿已经处理过，请在文件历史中核对。');
       }
       if (
         ['committed', 'restored', 'rolled_back', 'preparing'].includes(log.state) &&
@@ -355,7 +370,9 @@ export class FileReview {
 
   async restore(context, id, confirm) {
     return this.#exclusive(async () => {
-      const { dir, log } = await this.#load(id);
+      const record = (await this.#checkedRecords(context)).find((row) => row.log.id === id);
+      if (!record) throw new Error('未找到恢复记录。');
+      const { dir, log } = record;
       if (
         log.state !== 'committed' ||
         log.root !== context.root ||
@@ -364,7 +381,7 @@ export class FileReview {
       )
         throw new Error('该批次无法恢复或已过期。');
       if (!(await confirm({ root: log.root, count: log.count, steps: log.steps }))) return null;
-      if ((await checkRoot(log.root)) !== log.rootId) throw changed();
+      if (this.now() - log.at >= 30 * day || (await checkRoot(log.root)) !== log.rootId) throw changed();
       const steps = [...log.steps].reverse();
       const absent = new Set();
       for (const step of steps) await checkUndo(log.root, step, dir, absent);

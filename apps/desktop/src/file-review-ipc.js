@@ -47,7 +47,8 @@ export function registerFileReview({
   async function vaultRoot(vaultId) {
     const { vaults } = await get('/api/knowledge/vaults');
     const vault = vaults.find((v) => v.id === vaultId);
-    if (!vault || vault.pathMissing || typeof vault.path !== 'string') throw new Error('原知识库不可用。');
+    if (!vault || vault.pathMissing || typeof vault.path !== 'string' || !path.isAbsolute(vault.path))
+      throw new Error('原知识库不可用。');
     return path.resolve(vault.path);
   }
 
@@ -81,9 +82,27 @@ export function registerFileReview({
     const owner = event.sender.id;
     const context = await contextOf(owner, conversationId, raw);
     const preview = await broker.preview(context, JSON.parse(raw));
-    windowFor(event);
-    if (!pending.has(owner)) event.sender.once('destroyed', () => pending.delete(owner));
-    pending.set(owner, { context, conversationId, raw, id: preview.id });
+    try {
+      windowFor(event);
+    } catch (error) {
+      broker.discard(owner);
+      throw error;
+    }
+    const discard = () => {
+      clearTimeout(pending.get(owner)?.timer);
+      pending.delete(owner);
+      broker.discard(owner);
+    };
+    if (!pending.has(owner)) event.sender.once('destroyed', discard);
+    clearTimeout(pending.get(owner)?.timer);
+    const timer = setTimeout(() => {
+      if (pending.get(owner)?.id === preview.id) {
+        pending.set(owner, null);
+        broker.discard(owner);
+      }
+    }, 15 * 60_000);
+    timer.unref();
+    pending.set(owner, { context, conversationId, raw, id: preview.id, timer });
     return preview;
   });
 
@@ -91,6 +110,7 @@ export function registerFileReview({
     const win = windowFor(event);
     const item = pending.get(event.sender.id);
     if (!item || item.id !== id) throw new Error('预览已失效，请重新核对。');
+    clearTimeout(item.timer);
     pending.set(event.sender.id, null);
     return broker.decide(item.context, id, indexes, async ({ root, count, groups }) => {
       const details = groups.map(
@@ -143,7 +163,10 @@ export function registerFileReview({
         cancelId: 0,
         noLink: true,
       });
-      return result.response === 1;
+      if (result.response !== 1) return false;
+      if (!appWindows.has(win) || root !== (await vaultRoot(entry.vaultId)))
+        throw new Error('知识库已变化，请重新核实。');
+      return true;
     });
   }
   ipcMain.handle('file-review:restore', (event, id) => restore(windowFor(event), id));

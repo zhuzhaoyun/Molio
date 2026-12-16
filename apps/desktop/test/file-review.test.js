@@ -35,6 +35,14 @@ test('OCR cleanup: deny, approve just the 500 files, then restore after restart'
   for (let i = 0; i < 72; i++) await writeFile(file('source' + i + '.md'), String(i));
   for (let i = 0; i < 500; i++) await writeFile(file('merged/' + i + '.md'), String(i));
   await writeFile(file('manifest.json'), '{}');
+  async function verifyFixture() {
+    assert.equal((await readdir(context.root)).length, 74);
+    assert.equal((await readdir(file('merged'))).length, 500);
+    assert.equal(await readFile(file('manifest.json'), 'utf8'), '{}');
+    for (let i = 0; i < 72; i++) assert.equal(await readFile(file('source' + i + '.md'), 'utf8'), String(i));
+    for (let i = 0; i < 500; i++)
+      assert.equal(await readFile(file('merged/' + i + '.md'), 'utf8'), String(i));
+  }
   const ops = [
     { op: 'remove', path: 'merged' },
     { op: 'remove', path: 'manifest.json' },
@@ -42,7 +50,7 @@ test('OCR cleanup: deny, approve just the 500 files, then restore after restart'
   const p = await preview(ops);
   assert.equal(p.groups[0].files.length, 500);
   await broker.decide(context, p.id, [], async () => assert.fail());
-  assert.equal((await readdir(file('merged'))).length, 500);
+  await verifyFixture();
   const q = await preview(ops);
   const b = await broker.decide(context, q.id, [0], async () => true);
   assert.equal(b.count, 500);
@@ -52,7 +60,7 @@ test('OCR cleanup: deny, approve just the 500 files, then restore after restart'
   await assert.rejects(broker.decide(context, q.id, [0], async () => true));
   const fresh = new FileReview(storage);
   await fresh.restore(context, b.id, async () => true);
-  for (let i = 0; i < 500; i++) assert.equal(await readFile(file('merged/' + i + '.md'), 'utf8'), String(i));
+  await verifyFixture();
   await assert.rejects(fresh.restore(context, b.id, async () => true));
 });
 
@@ -244,4 +252,32 @@ test('enabling read-only midway rolls back completed steps and leaves the next f
   assert.equal(await readFile(file('first.md'), 'utf8'), 'old');
   assert.equal(await readFile(file('second.md'), 'utf8'), 'still here');
   assert.equal(JSON.parse(await readFile(journal, 'utf8')).step, 0);
+});
+
+test('an interrupted batch freezes other restores in the same root', async (t) => {
+  const { file, preview, broker, context, storage } = await setup(t);
+  const first = await preview([{ op: 'write', path: 'one.md', content: 'first' }]);
+  const batch = await broker.decide(context, first.id, [0], async () => true);
+  const other = { ...context, messageId: 'next' };
+  const second = await broker.preview(other, [{ op: 'write', path: 'two.md', content: 'second' }]);
+  const b = await broker.decide(other, second.id, [0], async () => true);
+  const journal = path.join(storage, b.id, 'batch.json');
+  const entry = JSON.parse(await readFile(journal, 'utf8'));
+  await writeFile(journal, JSON.stringify({ ...entry, state: 'restoring' }));
+  const fresh = new FileReview(storage);
+  await assert.rejects(
+    fresh.restore(context, batch.id, async () => true),
+    /未完成/,
+  );
+  assert.equal(await readFile(file('one.md'), 'utf8'), 'first');
+});
+
+test('discarding a closed window invalidates its pending manifest', async (t) => {
+  const { preview, broker, context } = await setup(t);
+  const p = await preview([{ op: 'write', path: 'new.md', content: 'draft' }]);
+  broker.discard(context.owner);
+  await assert.rejects(
+    broker.decide(context, p.id, [0], async () => true),
+    /失效/,
+  );
 });
