@@ -1,0 +1,118 @@
+.v2{--bg:#faf7f1;--line:#dfd9cc;--rust:#9b4126;--accent:#ac4527}
+.v2 .bar{justify-content:space-between}
+.v2 nav{gap:34px}
+.v2 .btn{background:#273f37;border-color:#273f37;color:#fffaf1}
+.v2 .btn:hover{background:#395c4d}
+.v2 .text{color:var(--rust)}
+.siteIntro,.siteTitle,.leafLabel,.pickResults{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.siteIntro{padding:22px 0;color:#6a6356;font-size:14px}
+.siteIntro .folio,.siteTitle small{font:13px Menlo,monospace;letter-spacing:.09em;color:var(--rust)}
+.siteIntro .siteModels{color:#766f65}
+.showcase{display:grid;grid-template-columns:54% 46%;background:#eee6d6;border:1px solid #dbd2c1;border-radius:16px;overflow:hidden}
+.showCopy{padding:clamp(28px,4vw,62px) 0 clamp(28px,4vw,62px) clamp(28px,4vw,60px);align-self:center;z-index:1}
+.showCopy .eyebrow{letter-spacing:.055em;font-size:13px}
+.stamp{background:#a5442b;color:white;padding:3px 8px;letter-spacing:.18em;font-size:12px;border-radius:3px}
+.showCopy h1,.localIntro h1,.resultsV2 h1,.siteTitle h2,.leaf h2{font-family:"Songti SC","Noto Serif SC",serif;letter-spacing:.005em}
+.showCopy h1{font-size:clamp(34px,3.8vw,55px);line-height:1.3;margin:22px 0}
+.showCopy p,.resultsV2>p,.contextV2,.sampleShelf p,.validationLayout p{color:#615a51;line-height:1.85}
+.showCopy p{font-size:17px;max-width:458px}
+.showCopy p b{color:var(--rust)}
+.showCopy .actions{margin:28px 0 18px;gap:22px}
+.showCopy .btn{padding:13px 22px;font-size:16px}
+.showCopy small{font-size:12px;display:block}
+.bookSample{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;isolation:isolate;padding:45px 0 145px;background:linear-gradient(105deg,transparent,#ebe1d0)}
+.bookSample>svg{width:115%;left:-15%;position:absolute;bottom:0;mask-image:linear-gradient(to right,transparent,#000 25%);z-index:-1}
+.leaf{width:76%;padding:25px 28px;background:repeating-linear-gradient(0deg,#fffcf5f5 0 30px,#faf5e9ef 30px 31px);box-shadow:0 8px 20px #6a4e2114,4px 5px #d1c5ae,8px 9px #fff9ee;transform:rotate(1.25deg);border:1px solid #dbceba;border-radius:4px}
+.leafLabel{color:#766c5b;font:13px "Songti SC",serif;letter-spacing:.12em;padding-bottom:12px;border-bottom:1px solid #dbccb7}
+.leaf h2{font-size:22px;margin:18px 0 10px}
+.leaf p{font:17px/1.86 "Songti SC",serif}
+.leaf mark,.sourceV2 mark{background:#f6d4a9;color:#633b25}
+.leaf a{margin-top:12px}
+.siteTitle{margin:42px 0 20px}
+.siteTitle h2{font-size:30px;margin-top:7px}
+.sampleShelf{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.sampleShelf>a:hover{transform:translateY(-3px);box-shadow:0 14px 30px #59462c15}
+.shelfArt svg{width:100%}
+.sampleShelf a>div:last-child{padding:20px}
+.sampleShelf h3{margin:8px 0;display:flex;gap:8px;justify-content:space-between;align-items:center}
+.sampleShelf p{font-size:14px}
+.v2 .crumb{flex-wrap:wrap}
+.v2 .crumb button{margin-left:auto}
+.v2 .demo[hidden]{display:none}
+.localIntro{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:34px 0 22px}
+.localIntro h1{font-size:clamp(25px,3.1vw,36px);margin-top:8px}
+.workFrame{display:grid;grid-template-columns:210px minmax(0,1fr);border-radius:16px;border:1px solid var(--line);overflow:hidden;background:#fffdf8}
+.vRail{background:#f1ece2;border-right:1px solid var(--line);padding:24px 14px}
+.vRail h3{padding:0 10px 12px;font-size:14px;color:var(--mut)}
+.vRail>a,.noteRail button{display:flex;gap:9px;align-items:center;font-size:14px;padding:10px 12px;border-radius:8px;text-align:left;overflow-wrap:anywhere;max-width:100%}
+.vRail>a:hover,.noteRail button:hover{background:#fff8ed}
+.vRail>a[aria-current]{background:#fffefa;color:#28584c;box-shadow:var(--shadow);font-weight:600}
+.noteRail{margin-top:20px;border-top:1px solid var(--line);padding-top:18px}
+.noteRail small{padding-left:10px;font-size:12px}
+.localWork{padding:clamp(18px,3vw,40px);min-height:490px}
+.contextV2,#loadState,#verifyMsg{margin:9px 0 14px;font-size:14px}
+#localForm{display:flex;align-items:center;gap:10px}
+#localForm input,.localChoices select,#localQuote{min-width:0;background:white;outline-offset:2px;padding:12px 14px;border-radius:10px;border:1px solid #d8d0c2;font:inherit}
+#localForm input{flex:1}
+#localForm .btn{flex-shrink:0}
+.localChoices{margin:13px 0;display:flex;align-items:center;gap:8px}
+.localChoices label{flex-shrink:0}
+.localChoices select{font-size:14px;color:var(--rust);max-width:100%;padding:4px;background:none;border:none;text-overflow:ellipsis}
+.pickResults{margin:20px 0 10px}
+.pickResults button{font-size:14px;padding:5px 11px;border-radius:8px}
+.pickResults [aria-pressed=true]{background:#e0eee5;color:var(--sage)}
+.sourceV2{border:1px solid var(--line);background:#f9f5ee;border-radius:10px;padding:16px 20px;overflow-wrap:anywhere}
+.sourceV2 b{font-size:14px;color:#615849}
+.sourceV2 blockquote{font:17px/1.85 "Songti SC",serif;margin:9px 0;white-space:pre-wrap}
+.fieldV2{display:block;margin-top:18px}
+#localQuote{height:88px;margin-bottom:0}
+#verifyMsg,#loadState{color:var(--rust)}
+#verifyMsg.validV2{color:var(--sage)}
+.localWork [disabled]{opacity:.42;cursor:not-allowed}
+.nohit{font-size:16px;padding:50px 0;text-align:center;color:var(--mut)}
+.savedText{font:15px/1.7 system-ui;white-space:pre-wrap;overflow-wrap:anywhere}
+.resultsV2{padding-top:36px}
+.resultsV2 h1{margin:12px 0 16px;font-size:clamp(28px,3.2vw,42px)}
+.resultsV2>p{max-width:840px;margin:12px 0 22px}
+.validationLayout{display:grid;grid-template-columns:1.45fr 1fr;gap:5%;margin:24px 0 38px;align-items:center}
+.validationLayout p{margin:12px 0}
+.vrow,.diagnostic{display:grid;grid-template-columns:1.3fr 1fr 1fr 1.4fr;align-items:center;gap:15px;padding:16px 20px;font-size:14px}
+.vrow:nth-child(1){background:#f1ece2}
+.vrow+.vrow{border-top:1px solid var(--line)}
+.vrow span:last-child{background:#eee9df;border-radius:3px;position:relative;padding:3px 7px}
+.vrow strong{position:relative;z-index:1;color:#15392f}
+.vrow i{position:absolute;inset:0 auto 0 0;background:#b3d2c1;border-radius:3px}
+.diagnostic{grid-template-columns:1fr 2fr 1fr;padding:8px 0}
+.diagnostic strong{color:var(--rust)}
+@media(max-width:920px){
+ .showcase{grid-template-columns:51% 49%}.leaf{width:85%;padding:18px}.showCopy p{font-size:15px}
+ .validationLayout{grid-template-columns:1fr;gap:18px}.workFrame{grid-template-columns:180px minmax(0,1fr)}
+ .sampleShelf{gap:12px}.sampleShelf a>div:last-child{padding:13px}
+}
+@media(max-width:760px){
+ .v2 nav{width:100%;gap:18px;justify-content:space-between}
+ .v2 .bar{flex-wrap:wrap;height:auto;gap:8px;padding-top:12px}
+ .v2 nav a{font-size:13px;height:42px}
+ .siteIntro{font-size:12px}.siteIntro .siteModels{display:none}
+ .showcase,.sampleShelf,.workFrame{grid-template-columns:minmax(0,1fr)}
+ .showCopy{padding:22px 18px 0}.showCopy h1{font-size:clamp(26px,7.2vw,36px);margin:16px 0}.showCopy .actions{gap:12px;margin:18px 0 10px}
+ .bookSample{padding:24px 0 112px}.bookSample>svg{mask-image:none;width:100%;left:0}.leaf{max-width:400px}
+ .siteTitle{margin-top:26px}.siteTitle h2{font-size:25px}
+ .vRail{border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;flex-wrap:wrap}
+ .vRail h3,.noteRail small{display:none}.vRail>a{font-size:13px;padding:7px;gap:5px}
+ .noteRail{width:100%;margin:0;padding:0;border:0}.noteRail button{font-size:13px}
+ .vrow,.diagnostic{padding:12px 9px;gap:6px;font-size:12px}.vrow small{font-size:12px}
+ .vrow{grid-template-columns:1.4fr 1fr 1fr 1.15fr}
+ .v2 .grounding .caseIntro .actions{display:grid}
+ .localWork{min-height:350px}.localIntro{margin-top:22px}.localWork h2{font-size:21px}
+ #localForm{align-items:stretch}#localForm input{width:0;font-size:14px;padding:10px}
+ .localChoices select{flex:1;width:0}.sourceV2{padding:12px}
+}
+.v2 footer a{display:inline-flex;align-items:center;gap:8px}
+.showCopy p b{white-space:nowrap}
+.validationLayout aside>.btn{display:flex;margin:12px 0}
+#replayed .actions{margin:0 0 16px}
+#replayed .sub{padding:5px 10px;min-height:32px}
+.transferV2 .probe,.transferV2 .validationLayout>*{min-width:0;overflow-wrap:anywhere}
+.transferV2 .vrow{padding-inline:12px}
+@media(max-width:520px){.transferV2 .vrow{padding-inline:6px;gap:4px}.transferV2 .between{flex-wrap:wrap;gap:10px}}
