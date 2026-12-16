@@ -78,6 +78,7 @@ const html=`<!doctype html>
 <noscript>进入实录可阅读正文。预览、下载和交互需要启用 JavaScript。</noscript>
 </section>
 <section id="models" aria-labelledby="bench">
+<a class="featured" data-testid="enterprise-trial" href="trial.html"><span>企业实测　/　4 个场景 · 16 份原答</span><b>移走一份批复，模型会说名额为零吗？ →</b></a>
 <a class="featured" data-testid="enterprise-compare" href="compare.html"><span>企业实测　/　DeepSeek Flash × GLM 5.4</span><b>两个模型接手同一个项目，四份交接单都漏了什么？ →</b></a>
 <a class="featured" data-testid="enterprise-stress" href="stress.html"><span>企业知识库　/　四组检索对照</span><b>授权到期、制度换版、同名批复、原件缺失，销售还能照办吗？ →</b></a>
 <div><div class="kicker">模型评测　 /　 GLM 5.4 · ${issue.date.replaceAll('-','.')}</div>

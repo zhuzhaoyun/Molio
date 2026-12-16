@@ -1,0 +1,30 @@
+.intro{padding:32px 0 24px}
+.intro h1{margin:6px 0;text-wrap:balance}
+.intro p{font-size:17px;color:#465e64;margin:0;max-width:910px}
+#topics{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid #bac8c6}
+#topics a{text-align:center;padding:12px 2px;font-size:17px;border-bottom:3px solid transparent;color:#56696c}
+#topics [aria-current]{color:#954825;border-color:#ad4b2a;background:#f5ecde}
+#view{padding-top:24px}
+#task{font-size:clamp(22px,2.1vw,27px);text-wrap:balance}
+#pair h3{font:700 26px/1.4 Georgia,serif}
+.pass,.caution{padding:4px 10px;font:bold 14px/1.7 system-ui;border-radius:5px}
+.pass{background:#e5eeeb;color:#205445}.caution{background:#feebd9;color:#923c15}
+.excerpt{margin-top:14px;border-left:3px solid #c79a5d;padding-left:16px}
+article blockquote{min-height:0;font-size:20px}
+blockquote+blockquote{margin-top:10px}
+blockquote:before{content:'“'}blockquote:after{content:'”'}
+article h4{margin-bottom:2px}article p{margin-top:4px;color:#42575e}
+article pre{max-height:460px;overflow:auto;padding:12px 15px;background:#f9f8f3}
+.quote{border-top:1px dashed #d0d9d8;padding:12px 0}
+.quote small{display:block;color:#586a6a}
+#expected{display:grid;grid-template-columns:1fr 1fr;gap:6%}
+#expected h4{margin:12px 0 5px;color:#376861}
+#expected b{font:700 22px/1.55 "Songti SC",serif}
+#expected p{font:16px/1.8 system-ui;margin-bottom:0}
+@media(max-width:780px){
+#topics,#expected{grid-template-columns:1fr 1fr}
+#expected{display:block}
+#topics a{font-size:15px}.intro{padding:18px 0}
+.intro p{font-size:16px}.options button{font-size:13px}
+#pair h3{font-size:23px}article blockquote{font-size:18px}
+}
