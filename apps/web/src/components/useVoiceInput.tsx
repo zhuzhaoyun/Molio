@@ -3,15 +3,12 @@ import { useI18n } from '../i18n';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { captureVoice } from './captureVoice';
 import { VoiceWaveform, type VoiceMeter } from './VoiceWaveform';
-import '../styles/voice.css';
+import { refreshVoiceModel, useVoiceModel, VoiceModelPanel } from './VoiceModelPanel';
 
 type Phase =
   | 'idle'
   | 'checking'
-  | 'install'
-  | 'downloading'
-  | 'ready'
-  | 'manage'
+  | 'model'
   | 'permission'
   | 'recording'
   | 'processing'
@@ -30,7 +27,10 @@ export function useVoiceInput(
   const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>('idle');
   const [note, setNote] = useState('');
-  const [progress, setProgress] = useState(0);
+  const model = useVoiceModel();
+  const [hidden, setHidden] = useState(false);
+  const transferring = model && ['downloading', 'paused', 'failed'].includes(model.state);
+  const showModel = enabled && (phase === 'model' || (phase === 'idle' && transferring && !hidden));
   const [seconds, setSeconds] = useState(0);
   const meter = useRef<VoiceMeter>(null);
   const composing = useRef(false);
@@ -46,9 +46,18 @@ export function useVoiceInput(
     setNote('');
   }, []);
 
-  useLayoutEffect(() => cancel, [cancel, key, conversationId, vault, enabled]);
+  useLayoutEffect(() => {
+    setHidden(false);
+    return cancel;
+  }, [cancel, key, conversationId, vault, enabled]);
+
+  const hideModel = useCallback(() => {
+    if (model?.state === 'downloading') window.dispatchEvent(new Event('voice-background'));
+    setHidden(true);
+    cancel();
+  }, [cancel, model?.state]);
   useEffect(() => {
-    if (phase === 'idle') return;
+    if (phase === 'idle' && !showModel) return;
     const hidden = () => {
       if (document.hidden) cancel();
     };
@@ -56,8 +65,8 @@ export function useVoiceInput(
       if (e.key === 'Escape' && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation();
-        if (phase === 'downloading') void api?.cancelDownload().catch(() => {});
-        cancel();
+        if (showModel) hideModel();
+        else cancel();
       }
     };
     document.addEventListener('visibilitychange', hidden);
@@ -66,30 +75,7 @@ export function useVoiceInput(
       document.removeEventListener('visibilitychange', hidden);
       document.removeEventListener('keydown', escape, true);
     };
-  }, [phase, cancel, api]);
-
-  useEffect(() => {
-    if (!api || phase !== 'downloading') return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const status = await api.status().catch(() => null);
-      if (disposed) return;
-      if (status?.state === 'downloading') {
-        setProgress(status.progress);
-        timer = setTimeout(poll, 500);
-      } else if (status?.state === 'ready') setPhase('ready');
-      else {
-        setNote(t('voice.downloadFailed'));
-        setPhase('error');
-      }
-    };
-    void poll();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [api, phase, t]);
+  }, [phase, cancel, showModel, hideModel]);
 
   function insert(text: string) {
     const el = input.current;
@@ -123,15 +109,13 @@ export function useVoiceInput(
     };
     setPhase('checking');
     try {
-      const status = await api.status();
+      const status = await refreshVoiceModel();
       if (signal.aborted) return;
-      if (status.state === 'downloading') return setPhase('downloading');
-      if (status.state !== 'ready') return setPhase('install');
-      if (manage) return setPhase('manage');
+      if (manage || transferring || status?.state !== 'ready') return setPhase('model');
       const lock = await api.acquire(id);
       claimed = lock === 'ready';
       if (signal.aborted) return;
-      if (lock === 'missing') return setPhase('install');
+      if (lock === 'missing') return setPhase('model');
       if (!claimed) throw new Error('busy');
       signal.addEventListener('abort', release, { once: true });
       setPhase('permission');
@@ -193,28 +177,9 @@ export function useVoiceInput(
     }
   }
 
-  async function model(action: 'download' | 'cancelDownload' | 'remove') {
-    if (!api) return;
-    cancel();
-    const op = new AbortController();
-    operation.current = op;
-    try {
-      await api[action]();
-      if (!op.signal.aborted && action === 'download') {
-        setProgress(0);
-        setPhase('downloading');
-      }
-    } catch {
-      if (!op.signal.aborted) {
-        setNote(t('voice.downloadFailed'));
-        setPhase('error');
-      }
-    }
-  }
-
   const recording = phase === 'recording';
   const soon = seconds >= 25;
-  const closeLabel = t(phase === 'ready' || phase === 'error' ? 'voice.dismiss' : 'voice.cancel');
+  const closeLabel = t(phase === 'error' ? 'voice.dismiss' : 'voice.cancel');
   const close = (
     <button
       type="button"
@@ -222,7 +187,7 @@ export function useVoiceInput(
       data-testid="voice-cancel"
       title={closeLabel + ' (Esc)'}
       aria-label={closeLabel}
-      onClick={() => (phase === 'downloading' ? model('cancelDownload') : cancel())}
+      onClick={cancel}
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
@@ -230,7 +195,11 @@ export function useVoiceInput(
       </svg>
     </button>
   );
-  const panel = phase !== 'idle' && (
+  const panel = showModel ? (
+    <div className="voice-panel" data-testid="voice-panel" data-phase="model">
+      <VoiceModelPanel onClose={hideModel} />
+    </div>
+  ) : phase !== 'idle' && (
     <div className="voice-panel" data-phase={phase} data-testid="voice-panel">
       {recording ? (
         <div className="voice-recorder" data-ending={soon}>
@@ -256,19 +225,8 @@ export function useVoiceInput(
         <div className="voice-notice">
           {busy && <span className="voice-spinner" aria-hidden="true" />}
           <span role="status" className="voice-message">
-            {phase === 'review' || phase === 'error' ? note : t('voice.' + phase, { progress })}
-            {phase === 'downloading' && <progress value={progress} max={100} />}
+            {phase === 'review' || phase === 'error' ? note : t('voice.' + phase)}
           </span>
-          {phase === 'install' && (
-            <button type="button" data-testid="voice-download" onClick={() => model('download')}>
-              {t('voice.download')}
-            </button>
-          )}
-          {phase === 'manage' && (
-            <button type="button" onClick={() => model('remove')}>
-              {t('voice.remove')}
-            </button>
-          )}
           {phase === 'review' && (
             <button type="button" data-testid="voice-insert" onClick={() => insert(note)}>
               {t('voice.insert')}
@@ -279,7 +237,7 @@ export function useVoiceInput(
       )}
     </div>
   );
-  const label = t(recording ? 'voice.finish' : 'voice.start');
+  const label = t(recording ? 'voice.finish' : transferring ? 'voice.settings' : 'voice.start');
   const button = api && (
     <button
       type="button"
@@ -288,7 +246,7 @@ export function useVoiceInput(
       title={label}
       aria-label={label}
       aria-pressed={recording}
-      disabled={!enabled || (busy && !recording) || phase === 'downloading' || phase === 'review'}
+      disabled={!enabled || (busy && !recording) || phase === 'review'}
       onClick={() => (recording ? stop.current?.() : start())}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -308,6 +266,11 @@ export function useVoiceInput(
         <rect x="8.5" y="2" width="7" height="13" rx="3.5" />
         <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
       </svg>
+      {transferring && !showModel && (
+        <span className="voice-badge" data-testid="voice-badge">
+          {model.state === 'downloading' ? model.progress + '%' : model.state === 'paused' ? 'Ⅱ' : '!'}
+        </span>
+      )}
     </button>
   );
   return { button, panel, busy, composing, cancel };

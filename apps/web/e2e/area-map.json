@@ -9,6 +9,8 @@
         "apps/web/src/components/ChatComposer.*",
         "apps/web/src/components/useVoiceInput.*",
         "apps/web/src/components/VoiceWaveform.*",
+        "apps/web/src/components/VoiceModelPanel.*",
+        "apps/web/src/components/settings/SettingsPage.tsx",
         "apps/web/src/styles/voice.css",
         "apps/web/src/components/captureVoice.*",
         "apps/web/public/voice-capture.js",

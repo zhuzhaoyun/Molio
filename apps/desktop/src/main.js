@@ -992,6 +992,7 @@ app.whenReady().then(async () => {
   voice = registerVoice({
     ipcMain, session: session.defaultSession,
     origin: isDevMode() ? 'http://localhost:5173' : DAEMON_BASE,
+    windows: appWindows,
     isApp: wc => appWindows.has(BrowserWindow.fromWebContents(wc)),
     dir: path.join(app.getPath('home'), '.molio', 'models', 'voice', 'sensevoice-20240717-v1'),
     entry: app.isPackaged ? path.join(process.resourcesPath, 'voice', 'worker.cjs') : undefined,

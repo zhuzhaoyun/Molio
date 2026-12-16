@@ -17,6 +17,7 @@ export function registerVoice({
   origin,
   isApp,
   dir,
+  windows = [],
   entry,
   models = createVoiceModels(dir),
   engine = createVoiceEngine({ dir, entry }),
@@ -52,10 +53,18 @@ export function registerVoice({
     owner = undefined;
   }
 
+  const unsubscribe = models.subscribe((status) => {
+    for (const win of windows) {
+      if (win.isDestroyed()) continue;
+      const wc = win.webContents;
+      if (trusted(wc, origin)) wc.send('voice:modelChanged', status);
+    }
+  });
+
   const actions = {
     status: () => models.status(),
     download: () => models.download(),
-    cancelDownload: () => models.cancel(),
+    pauseDownload: () => models.pause(),
     remove: () => {
       if (owner) throw new Error('BUSY');
       engine.close();
@@ -106,7 +115,8 @@ export function registerVoice({
     close() {
       owner = undefined;
       engine.close();
-      void models.cancel().catch(() => {});
+      unsubscribe();
+      void models.shutdown().catch(() => {});
     },
   };
 }

@@ -15,6 +15,7 @@ function bridge(t) {
   };
   const contents = (id) => ({
     id,
+    send: t.mock.fn(),
     isDestroyed: () => false,
     getURL: () => origin + '/chat',
     mainFrame: { url: origin + '/chat' },
@@ -22,9 +23,19 @@ function bridge(t) {
   const a = contents(1),
     b = contents(2);
   const engine = { run: t.mock.fn(async () => ({ text: 'ok' })), close: t.mock.fn() };
-  const models = { status: async () => ({ state: 'ready' }), cancel: async () => {}, remove: t.mock.fn() };
+  const models = {
+    status: async () => ({ state: 'ready' }),
+    subscribe(fn) {
+      this.emit = fn;
+      return () => { this.emit = undefined; };
+    },
+    shutdown: t.mock.fn(async () => {}),
+    pause: t.mock.fn(async () => {}),
+    remove: t.mock.fn(),
+  };
   const api = registerVoice({
     origin,
+    windows: [a, b].map(webContents => ({ webContents, isDestroyed: () => false })),
     engine,
     models,
     session,
@@ -97,4 +108,24 @@ test('losing the window during model verification cannot leave a stale microphon
   checking.resolve({ state: 'ready' });
   assert.notEqual(await lock, 'ready');
   assert.equal(await invoke(b, 'acquire', 'new'), 'ready');
+});
+
+test('model updates follow app windows across chat closure and stop at application shutdown', async (t) => {
+  const { a, b, models, api, invoke } = bridge(t);
+  const progress = { state: 'downloading', progress: 32 };
+  api.release(a.id);
+  assert.equal(models.pause.mock.callCount(), 0);
+  models.emit(progress);
+  for (const wc of [a, b]) {
+    assert.deepEqual(wc.send.mock.calls[0].arguments, ['voice:modelChanged', progress]);
+  }
+  b.getURL = () => 'https://example.com';
+  models.emit({ state: 'paused', progress: 33 });
+  assert.equal(b.send.mock.callCount(), 1);
+  assert.equal(a.send.mock.callCount(), 2);
+  await invoke(a, 'pauseDownload');
+  assert.equal(models.pause.mock.callCount(), 1);
+  api.close();
+  assert.equal(models.emit, undefined);
+  assert.equal(models.shutdown.mock.callCount(), 1);
 });

@@ -18,10 +18,19 @@ interface UpdaterAPI {
   getLogPath: () => Promise<string | null>;
 }
 
+export interface VoiceModelStatus {
+  state: 'missing' | 'downloading' | 'paused' | 'ready' | 'failed';
+  progress: number;
+  bytes: number;
+  total: number;
+  error: 'network' | 'timeout' | 'space' | 'disk' | 'integrity' | null;
+}
+
 interface VoiceAPI {
-  status: () => Promise<{state: 'missing' | 'downloading' | 'ready' | 'failed'; progress: number}>;
+  status: () => Promise<VoiceModelStatus>;
+  onModelChanged: (callback: (status: VoiceModelStatus) => void) => () => void;
   download: () => Promise<void>;
-  cancelDownload: () => Promise<void>;
+  pauseDownload: () => Promise<void>;
   remove: () => Promise<void>;
   acquire: (id: string) => Promise<'ready' | 'busy' | 'missing'>;
   release: (id: string) => Promise<void>;

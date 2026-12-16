@@ -222,7 +222,7 @@ test('waveform follows live input and clears between recordings', async ({ page 
   await expect.poll(() => path.evaluate((el: SVGPathElement) => el.getBBox().width)).toBeGreaterThan(8);
   await page.evaluate(() => { (window as any).track.enabled = false; });
   await expect.poll(() => wave.locator('meter').evaluate((m: HTMLMeterElement) => m.value)).toBe(0);
-  await expect(path).not.toHaveAttribute('d', /M-2 /);
+  await expect(path).toHaveAttribute('d', '', { timeout: 1000 });
   await page.getByTestId('voice-cancel').click();
   await expect(wave).toHaveCount(0);
   await page.evaluate(() => {
@@ -279,4 +279,96 @@ test('recording uses the light accent palette and respects a theme change mid-se
   await expect(recorder).toHaveCSS('background-color', 'rgb(33, 33, 35)');
   await expect(wave).toHaveCSS('color', 'rgb(255, 149, 121)');
   await page.getByTestId('voice-cancel').click();
+});
+
+async function mockTransfer(page: Page, initial = 'missing') {
+  await installVoice(page, 'missing');
+  await page.addInitScript((initial) => {
+    const w = window as any;
+    const listeners = new Set<(status: any) => void>();
+    let status = { state: initial, bytes: 0, total: 242000000, progress: 0, error: null };
+    w.actions = [];
+    w.update = (state: string, progress = 32, error = null) => {
+      status = { state, bytes: 2420000 * progress, progress, total: 242000000, error };
+      listeners.forEach(cb => cb(status));
+    };
+    // Initial scripts have no guaranteed order. Attach after the bridge exists.
+    const attach = () => {
+      if (!w.__electron__?.voice) return;
+      Object.assign(w.__electron__.voice, {
+        onModelChanged: (cb: any) => { listeners.add(cb); return () => listeners.delete(cb); },
+        status: async () => status,
+        download: async () => { w.actions.push('download'); w.update('downloading'); },
+        pauseDownload: async () => { w.actions.push('pause'); w.update('paused'); },
+        remove: async () => { w.actions.push('remove'); w.update('missing', 0); },
+      });
+    };
+    attach();
+    document.addEventListener('readystatechange', attach, { once: true });
+  }, initial);
+}
+
+test('background, escape and delayed completion never interrupt the transfer or start recording', async ({ page }) => {
+  await mockTransfer(page);
+  await gotoHome(page);
+  await page.getByTestId('composer-input').fill('保留');
+  await page.getByTestId('composer-voice').click();
+  await page.getByTestId('voice-download').click();
+  const model = page.getByTestId('voice-model');
+  await expect(model).toHaveAttribute('data-state', 'downloading');
+  await page.getByTestId('voice-cancel').click();
+  await expect(model).toHaveCount(0);
+  await expect(page.getByTestId('voice-badge')).toHaveText('32%');
+  await page.getByTestId('composer-voice').click();
+  await expect(model).toHaveAttribute('data-state', 'downloading');
+  await page.keyboard.press('Escape');
+  await expect(model).toHaveCount(0);
+  await page.evaluate(() => (window as any).update('ready', 100));
+  await expect(page.getByTestId('voice-model-toast')).toBeVisible();
+  await expect(page.getByTestId('voice-badge')).toHaveCount(0);
+  await expect(page.getByTestId('composer-input')).toHaveValue('保留');
+  expect(await page.evaluate(() => (window as any).actions)).toEqual(['download']);
+  expect(await page.evaluate(() => (window as any).requested)).toBeUndefined();
+});
+
+test('settings pause, resume, error, retry and confirmed cleanup share one model', async ({ page }) => {
+  await mockTransfer(page, 'downloading');
+  await page.goto('/settings');
+  const box = page.getByTestId('voice-settings');
+  const model = box.getByTestId('voice-model');
+  await box.getByTestId('voice-pause').click();
+  await expect(model).toHaveAttribute('data-state', 'paused');
+  await expect(model.locator('progress')).toHaveJSProperty('value', 32);
+  await box.getByTestId('voice-download').click();
+  await expect(model).toHaveAttribute('data-state', 'downloading');
+  await page.evaluate(() => (window as any).update('failed', 46, 'space'));
+  await expect(model.getByRole('alert')).toBeVisible();
+  await box.getByTestId('voice-download').click();
+  await box.getByTestId('voice-pause').click();
+  await box.getByTestId('voice-remove').click();
+  await box.getByTestId('voice-keep').click();
+  await expect(model).toHaveAttribute('data-state', 'paused');
+  await box.getByTestId('voice-remove').click();
+  await box.getByTestId('voice-confirm-remove').click();
+  await expect(model).toHaveAttribute('data-state', 'missing');
+  expect(await page.evaluate(() => (window as any).actions)).toEqual(['pause', 'download', 'download', 'pause', 'remove']);
+});
+
+test('reopening a knowledge chat restores the latest running transfer, without a second request', async ({ page }) => {
+  const vault = await createTempVault('e2e-voice-transfer');
+  try {
+    await mockTransfer(page, 'downloading');
+    await page.goto('/knowledge?vault=' + vault.id + '&file=test.md');
+    await expect(page.locator('.kb-header-filename-center').first()).toBeVisible();
+    await page.getByTestId('kb-btn-ask-tab').click();
+    const model = page.locator('.file-chat-session:visible').getByTestId('voice-model');
+    await expect(model).toHaveAttribute('data-state', 'downloading');
+    await page.getByTestId('kb-chat-close').click();
+    await page.evaluate(() => (window as any).update('downloading', 68));
+    await page.getByTestId('kb-btn-ask-tab').click();
+    await expect(model.locator('progress')).toHaveJSProperty('value', 68);
+    expect(await page.evaluate(() => (window as any).actions)).toEqual([]);
+  } finally {
+    await cleanupTempVault(vault);
+  }
 });

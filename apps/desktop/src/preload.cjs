@@ -33,7 +33,12 @@ const desktopAPI = {
   voice: {
     status: () => ipcRenderer.invoke('voice:status'),
     download: () => ipcRenderer.invoke('voice:download'),
-    cancelDownload: () => ipcRenderer.invoke('voice:cancelDownload'),
+    pauseDownload: () => ipcRenderer.invoke('voice:pauseDownload'),
+    onModelChanged: (callback) => {
+      const listener = (_event, status) => callback(status);
+      ipcRenderer.on('voice:modelChanged', listener);
+      return () => ipcRenderer.removeListener('voice:modelChanged', listener);
+    },
     remove: () => ipcRenderer.invoke('voice:remove'),
     acquire: id => ipcRenderer.invoke('voice:acquire', id),
     release: id => ipcRenderer.invoke('voice:release', id),

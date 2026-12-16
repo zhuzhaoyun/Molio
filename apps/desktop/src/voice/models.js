@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const revision =
@@ -42,6 +43,12 @@ async function matches(path, file) {
 async function downloadFile(path, file, request, signal, update) {
   if (await matches(path, file)) return;
   const part = path + '.part';
+  // A quit between the last write and the rename leaves a complete .part.
+  if (await matches(part, file)) {
+    signal.throwIfAborted();
+    await rename(part, path);
+    return;
+  }
   for (const url of file.urls) {
     signal.throwIfAborted();
     const attempt = new AbortController();
@@ -54,6 +61,7 @@ async function downloadFile(path, file, request, signal, update) {
     try {
       let offset = (await stat(part).catch(() => null))?.size ?? 0;
       if (offset >= file.size) offset = 0;
+      update(offset);
       reset();
       const response = await request(url, {
         signal: abort,
@@ -66,9 +74,13 @@ async function downloadFile(path, file, request, signal, update) {
           'bytes ' + offset + '-' + (file.size - 1) + '/' + file.size
       )
         throw new Error('RANGE');
+      update(offset);
+      if (!response.body) throw new Error('TRUNCATED');
+      // Abort the reader itself, including a stalled body after headers arrived.
+      const source = Readable.fromWeb(response.body, { signal: abort });
       const output = createWriteStream(part, { flags: offset ? 'a' : 'w' });
       await pipeline(
-        response.body,
+        source,
         async function* (chunks) {
           for await (const chunk of chunks) {
             reset();
@@ -81,6 +93,7 @@ async function downloadFile(path, file, request, signal, update) {
         output,
         { signal: abort },
       );
+      clearTimeout(timeout);
       if (offset !== file.size) throw new Error('TRUNCATED');
       if (!(await matches(part, file))) {
         await rm(part, { force: true });
@@ -90,7 +103,8 @@ async function downloadFile(path, file, request, signal, update) {
       await rename(part, path);
       return;
     } catch (error) {
-      if (signal.aborted || url === file.urls.at(-1)) throw error;
+      if (signal.aborted || isDiskError(error)) throw error;
+      if (url === file.urls.at(-1)) throw attempt.signal.aborted ? new Error('TIMEOUT') : error;
     } finally {
       clearTimeout(timeout);
       attempt.abort();
@@ -98,16 +112,48 @@ async function downloadFile(path, file, request, signal, update) {
   }
 }
 
-// An application-wide task can outlive a composer. Only explicit user actions
-// start/cancel it. Keep resumable parts outside the knowledge base.
+function isDiskError(error) {
+  return ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'EIO', 'ENOTDIR', 'EISDIR'].includes(error?.code);
+}
+
+function reason(error) {
+  if (['ENOSPC', 'EDQUOT'].includes(error?.code)) return 'space';
+  if (isDiskError(error)) return 'disk';
+  if (error?.message === 'HASH' || error?.message === 'SIZE') return 'integrity';
+  if (error?.message === 'TIMEOUT') return 'timeout';
+  return 'network';
+}
+
+// The marker records user intent, never a trusted byte count or an arbitrary
+// URL. Reconstruct progress from the manifest and the actual files on disk.
 export function createVoiceModels(dir, files = manifest, request = fetch) {
   const total = files.reduce((sum, f) => sum + f.size, 0);
-  let state = 'missing';
-  let progress = 0;
-  let check, job, controller;
-  // Hash only on first use or after the file changes. Do not rely on a cached
-  // ready flag if the user moved or removed assets outside the app.
+  const marker = join(dir, 'download.json');
   const verified = new Map();
+  const listeners = new Set();
+  let state = 'missing', bytes = 0, error = null;
+  let job, controller, closing = false;
+  let lastUpdate = 0;
+
+  function snapshot() {
+    const progress = state === 'ready' ? 100 : Math.min(99, Math.floor(100 * bytes / total));
+    return { state, progress, bytes, total, error };
+  }
+
+  function publish() {
+    lastUpdate = Date.now();
+    for (const listener of listeners) {
+      try { listener(snapshot()); } catch { /* A closed renderer cannot fail the transfer. */ }
+    }
+  }
+
+  async function remember(intent) {
+    if (!intent) return rm(marker, { force: true });
+    await mkdir(dir, { recursive: true });
+    await writeFile(marker + '.tmp', JSON.stringify({ intent, error }));
+    await rename(marker + '.tmp', marker);
+  }
+
   async function available(file) {
     const path = join(dir, file.name);
     const info = await stat(path).catch(() => null);
@@ -118,80 +164,151 @@ export function createVoiceModels(dir, files = manifest, request = fetch) {
     verified.set(path, stamp);
     return true;
   }
-  async function status() {
-    if (!job && !check) {
-      check = (async () => {
-        for (const file of files) {
-          if (!(await available(file))) {
-            if (state === 'ready') state = 'missing';
-            return;
-          }
-        }
-        state = 'ready';
-      })()
-        .catch(() => {
-          state = 'failed';
-        })
-        .finally(() => {
-          check = undefined;
-        });
+
+  async function inspect() {
+    let complete = true, saved = 0;
+    for (const file of files) {
+      if (await available(file)) saved += file.size;
+      else {
+        complete = false;
+        const part = await stat(join(dir, file.name + '.part')).catch(() => null);
+        if (part?.isFile() && part.size <= file.size) saved += part.size;
+      }
     }
-    await check;
-    return { state, progress };
+    bytes = saved;
+    if (complete) {
+      state = 'ready';
+      error = null;
+    } else if (state !== 'failed' && state !== 'paused') {
+      state = saved ? 'paused' : 'missing';
+    }
   }
 
   async function install(signal) {
     let done = 0;
-    await mkdir(dir, { recursive: true });
     for (const file of files) {
       signal.throwIfAborted();
-      await downloadFile(join(dir, file.name), file, request, signal, (bytes) => {
-        progress = Math.floor((100 * (done + bytes)) / total);
+      await downloadFile(join(dir, file.name), file, request, signal, (offset) => {
+        bytes = done + offset;
+        if (Date.now() - lastUpdate >= 250) publish();
       });
       done += file.size;
+      bytes = done;
     }
   }
 
-  async function download() {
-    await status();
-    if (job || state === 'ready') return;
+  // Commands are serialized, but the transfer itself runs outside the queue.
+  // A pause can therefore interrupt a stalled request. Quit keeps "running".
+  async function start() {
+    if (closing || job || state === 'ready') return;
+    error = null;
+    try {
+      await remember('running');
+    } catch (err) {
+      state = 'failed';
+      error = reason(err);
+      publish();
+      return;
+    }
+    if (closing) return;
     state = 'downloading';
-    progress = 0;
     controller = new AbortController();
-    job = install(controller.signal)
-      .then(() => {
+    const signal = controller.signal;
+    job = (async () => {
+      try {
+        await install(signal);
         state = 'ready';
-        progress = 100;
-      })
-      .catch(() => {
-        state = controller.signal.aborted ? 'missing' : 'failed';
-      })
-      .finally(() => {
-        job = undefined;
-        controller = undefined;
-      });
+        bytes = total;
+        await remember(null).catch(() => {});
+      } catch (err) {
+        state = signal.aborted ? 'paused' : 'failed';
+        error = signal.aborted ? null : reason(err);
+        if (!closing) {
+          // Remove the running marker first, even if a full disk prevents
+          // writing a replacement. Orphaned parts never trigger auto-resume.
+          await remember(null).catch(() => {});
+          await remember(state).catch(() => {});
+        }
+        await inspect().catch(() => { error = 'disk'; state = 'failed'; });
+      } finally {
+        job = controller = undefined;
+        publish();
+      }
+    })();
+    publish();
   }
 
-  async function cancel() {
-    controller?.abort();
-    await job;
+  async function restore() {
+    const saved = await readFile(marker, 'utf8').then(JSON.parse).catch(() => null);
+    if (!saved) return;
+    if (saved.intent === 'paused' || saved.intent === 'failed') {
+      state = saved.intent;
+      error = ['space', 'disk', 'integrity', 'network', 'timeout'].includes(saved.error) ? saved.error : null;
+    }
+    await inspect();
+    if (state === 'ready') await remember(null).catch(() => {});
+    else if (saved.intent === 'running') await start();
   }
 
-  async function remove() {
-    await status();
-    if (job) throw new Error('BUSY');
-    state = 'missing';
-    verified.clear();
-    progress = 0;
-    job = Promise.all(
-      files.flatMap((file) =>
-        ['', '.part'].map((suffix) => rm(join(dir, file.name + suffix), { force: true })),
-      ),
-    ).finally(() => {
-      job = undefined;
+  let queue = restore().catch(() => { state = 'failed'; error = 'disk'; });
+  function serialize(action) {
+    const next = queue.then(async () => {
+      // A terminal result is visible only after its marker and byte count
+      // have settled. Otherwise an immediate retry could see the old job.
+      if (job && state !== 'downloading') await job;
+      return action();
     });
-    await job;
+    queue = next.catch(() => {});
+    return next;
   }
 
-  return { status, download, cancel, remove };
+  const status = () => serialize(async () => {
+    if (!job) await inspect().catch(() => { error = 'disk'; state = 'failed'; });
+    return snapshot();
+  });
+
+  const download = () => serialize(async () => {
+    if (job) return;
+    await inspect();
+    await start();
+  });
+
+  const pause = () => serialize(async () => {
+    if (!job) return;
+    // Persist the explicit pause before acknowledging it or allowing quit.
+    try {
+      await remember(null);
+    } finally {
+      controller?.abort();
+      await job;
+    }
+  });
+
+  const remove = () => serialize(async () => {
+    if (job) throw new Error('BUSY');
+    await remember(null);
+    await rm(marker + '.tmp', { force: true });
+    verified.clear();
+    for (const file of files) {
+      for (const suffix of ['', '.part']) await rm(join(dir, file.name + suffix), { force: true });
+    }
+    state = 'missing';
+    bytes = 0;
+    error = null;
+    publish();
+  });
+
+  function shutdown() {
+    closing = true;
+    controller?.abort();
+    return serialize(() => job);
+  }
+
+  return {
+    status, download, pause, remove, shutdown,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
 }
