@@ -26,7 +26,7 @@ export const CODEX_PROVIDER_PRESETS: CodexProviderPreset[] = [
     baseUrl: 'https://api.deepseek.com',
     wireApi: 'responses',
     models: [
-      { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash' },
+      { id: 'deepseek-flash', label: 'DeepSeek Flash' },
       { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
     ],
     apiKeyUrl: 'https://platform.deepseek.com/api_keys',
@@ -37,7 +37,7 @@ export const CODEX_PROVIDER_PRESETS: CodexProviderPreset[] = [
     name: '阿里云 DashScope',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     wireApi: 'responses',
-    models: [{ id: 'qwen3-max', label: 'qwen3-max' }],
+    models: ['qwen3.7-max', 'qwen3.7-plus', 'qwen4-max', 'auto'].map(id => ({ id, label: id })),
     apiKeyUrl: 'https://dashscope.console.aliyun.com/apiKey',
   },
   {

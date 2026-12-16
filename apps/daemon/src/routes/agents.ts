@@ -5,7 +5,7 @@ import { getAgentConfig, setAgentConfig } from '../core/config.js';
 import { getAgentDef } from '../core/runtimes/registry.js';
 import { installAgent } from '../core/runtimes/install.js';
 import { CodexConfigError } from '../core/runtimes/codex-config.js';
-import { codexSettings, discoverLocal, saveCodexSettings } from '../core/runtimes/codex-settings.js';
+import { CatalogAuthError, codexLaunch, codexProbeDirectory, codexSettings, discoverLocal, saveCodexSettings } from '../core/runtimes/codex-settings.js';
 import {
   applyHermesProvider,
   getHermesProviderState,
@@ -38,7 +38,19 @@ export function agentsRoutes(runManager: RunManager): Hono {
     // ACP agents (Hermes) have a slow cold start — plugin/MCP loading can
     // take well over 30s on a slow machine. Give them a longer outer budget.
     const isAcp = def?.transport === 'acp-jsonrpc';
-    const timeoutMs = isAcp ? 120_000 : 30_000;
+    const timeoutMs = isAcp ? 120_000 : agentId === 'codex' ? 60_000 : 30_000;
+
+    // Snapshot the exact draft before any asynchronous probe. Never persist a
+    // test or retry a malformed request using the last saved provider.
+    let probe: ReturnType<typeof codexLaunch> | undefined;
+    if (agentId === 'codex') {
+      try {
+        const raw = await c.req.text();
+        probe = codexLaunch(raw ? JSON.parse(raw) : undefined);
+      } catch {
+        return c.json({ ok: false, error: 'Invalid Codex settings', code: 'invalid' }, 400);
+      }
+    }
 
     // Explicit connectivity test — force a fresh probe, not the TTL cache.
     runManager.invalidateAgentCache();
@@ -69,6 +81,40 @@ export function agentsRoutes(runManager: RunManager): Hono {
       // For stdio-jsonl agents, keep sending "pong" as before.
       const acpPromptTest = isAcp && def?.acp?.testWithPrompt === true;
       const message = isAcp && !acpPromptTest ? '' : 'Reply with exactly: "pong"';
+      if (probe) {
+        let reply = '';
+        const id = await runManager.createRun({
+          agentId, message, cwd: codexProbeDirectory(),
+          onTurnComplete: text => { reply = text.trim(); },
+        }, probe);
+        const deadline = startedAt + timeoutMs;
+        while (!runManager.isTerminal(id)) {
+          // A completed text turn proves connectivity. Codex can spend tens
+          // of seconds refreshing its catalog after turn_end before exiting.
+          if (reply) {
+            runManager.cancelRun(id, 'agent-test:done');
+            return c.json({ ok: true, elapsed: Date.now() - startedAt, status: 'succeeded' });
+          }
+          if (c.req.raw.signal.aborted || Date.now() >= deadline) {
+            runManager.cancelRun(id, 'agent-test:timeout');
+            return c.json({ ok: false, elapsed: Date.now() - startedAt, error: 'Test timed out', code: 'timeout' }, 408);
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        const info = runManager.getRunInfo(id);
+        const elapsed = Date.now() - startedAt;
+        // Some incompatible endpoints exit cleanly with usage but no text.
+        if (info?.status === 'succeeded' && reply) return c.json({ ok: true, elapsed, status: 'succeeded' });
+        // Never echo provider responses (which can include credentials).
+        const error = info?.error ?? '';
+        const code = /401|403|unauthori[sz]ed|invalid.api.key/i.test(error) ? 'authError'
+          : /404|model.not.found/i.test(error) ? 'notFound'
+          : /connect|unreachable|refused|dns/i.test(error) ? 'offline'
+          : info?.status === 'succeeded' ? 'noReply' : 'testFailed';
+        const safeError = /\b401\b/.test(error) ? '401 Unauthorized'
+          : /\b403\b/.test(error) ? '403 Forbidden' : 'Codex test failed';
+        return c.json({ ok: false, elapsed, status: 'failed', error: safeError, code });
+      }
       const runId = await runManager.createRun({ agentId, message });
 
       let turnCompleted = false;
@@ -152,6 +198,7 @@ export function agentsRoutes(runManager: RunManager): Hono {
         : '';
       return c.json({ ok: false, elapsed, error: `Test timed out after ${Math.round(timeoutMs / 1000)}s${retryHint}` }, 408);
     } catch (err) {
+      if (probe) return c.json({ ok: false, error: 'Codex test failed', code: 'testFailed' }, 500);
       const elapsed = Date.now() - startedAt;
       return c.json({
         ok: false,
@@ -207,15 +254,17 @@ export function agentsRoutes(runManager: RunManager): Hono {
     });
   });
 
-  app.get('/codex/models/:provider', async (c) => {
+  app.on(['GET', 'POST'], '/codex/models/:provider', async (c) => {
     const provider = c.req.param('provider');
     try {
       if (provider === 'official') {
         runManager.invalidateAgentCache();
         return c.json({ models: codexSettings(true).models });
       }
-      return c.json({ models: await discoverLocal(provider) });
+      const body = c.req.method === 'POST' ? await c.req.json() : {};
+      return c.json({ models: await discoverLocal(provider, fetch, body) });
     } catch (err) {
+      if (err instanceof CatalogAuthError) return c.json({ code: 'authError' }, 401);
       return c.json({ error: 'Model catalog unavailable' }, err instanceof CodexConfigError ? 400 : 503);
     }
   });

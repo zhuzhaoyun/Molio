@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CODEX_EFFORTS, getCodexPreset, type CodexModel, type CodexPresetId, type CodexSettings } from '@molio/contracts';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
@@ -16,8 +16,51 @@ function draftFor(id: CodexPresetId, current: CodexSettings) {
     effort: same ? current.effort ?? '' : '',
     url: same ? current.baseUrl ?? '' : provider.baseUrl,
     key: '', auth: id === 'official' && !(same && current.hasKey) ? 'native'
-      : id === 'custom' && same && !current.hasKey ? 'none' : 'apiKey',
+      : (provider.local && !(same && current.hasKey)) || (provider.isCustom && same && !current.hasKey) ? 'none' : 'apiKey',
   };
+}
+
+function Probe({ body, label, disabled }: {
+  body?: Record<string, unknown>;
+  label: string;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; message: string }>();
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+
+  async function test() {
+    const ctrl = controller.current = new AbortController();
+    setRunning(true);
+    setResult(undefined);
+    try {
+      const res = await fetch(endpoint + '/test', {
+        method: 'POST', signal: ctrl.signal,
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      const data = await res.json();
+      const ok = res.ok && data.ok === true;
+      if (!ctrl.signal.aborted) setResult({
+        ok, message: ok ? t('runtimes.testOk', { elapsed: String(data.elapsed) })
+          : t('codex.' + (data.code || 'testFailed')),
+      });
+    } catch {
+      if (!ctrl.signal.aborted) setResult({ ok: false, message: t('codex.offline') });
+    } finally {
+      if (!ctrl.signal.aborted) setRunning(false);
+    }
+  }
+
+  return <>
+    <button type="button" className="rt-btn rt-btn--sm rt-btn--ghost" data-testid="codex-test"
+      disabled={disabled || running} onClick={test}>
+      {running ? t('runtimes.testing') : body ? t('codex.testDraft') : t('runtimes.test')}
+    </button>
+    {result && <span className={'rt-provider-form__status rt-provider-form__status--' + (result.ok ? 'ok' : 'err')}
+      role="status" data-testid="codex-test-result">{label} · {result.message}</span>}
+  </>;
 }
 
 export function CodexProviderConfig() {
@@ -47,8 +90,9 @@ export function CodexProviderConfig() {
       </div>
       {expanded
         ? <Editor current={current} close={() => setExpanded(false)} saved={setCurrent} />
-        : <button className="rt-btn rt-btn--sm rt-btn--ghost rt-provider-toggle" data-testid="codex-expand"
-            onClick={() => setExpanded(true)}><GearIcon size={13} />{t('codex.configure')}</button>}
+        : <><button className="rt-btn rt-btn--sm rt-btn--ghost rt-provider-toggle" data-testid="codex-expand"
+            onClick={() => setExpanded(true)}><GearIcon size={13} />{t('codex.configure')}</button>
+          <Probe label={[t('codex.provider.' + current.presetHint), model].filter(Boolean).join(' · ')} /></>}
     </div>
   );
 }
@@ -63,63 +107,91 @@ function Editor({ current, close, saved }: {
   const [catalog, setCatalog] = useState<CodexModel[]>(current.models);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [offline, setOffline] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [manual, setManual] = useState(false);
+  const [probeRevision, setProbeRevision] = useState(0);
   const preset = getCodexPreset(draft.id)!;
   const inherit = draft.id === 'inherit';
   const official = !!preset.isOfficial;
   const local = !!preset.local;
+  const editableUrl = local || preset.isCustom || draft.id === 'dashscope';
   const canRefresh = official || local;
   const native = official && draft.auth === 'native';
-  const showKey = !inherit && !local && draft.auth === 'apiKey';
+  const showKey = !inherit && draft.auth === 'apiKey';
   const keepKey = current.hasKey && draft.id === current.presetHint &&
-    (!preset.isCustom || draft.url.trim().replace(/\/+$/, '') === current.baseUrl);
-  const modelId = draft.model || (native ? current.nativeModel : null);
+    (!editableUrl || draft.url.trim().replace(/\/+$/, '') === current.baseUrl);
+  const modelId = draft.model || (native || inherit ? current.nativeModel : null);
   const selected = catalog.find(m => m.id === modelId);
-  const efforts = selected?.efforts?.length ? selected.efforts : CODEX_EFFORTS;
+  const efforts = selected?.efforts?.length ? selected.efforts
+    : draft.id === 'deepseek' ? ['low', 'medium', 'high', 'xhigh', 'ultra', 'max']
+    : draft.id === 'dashscope' ? ['low', 'medium', 'high', 'xhigh'] : CODEX_EFFORTS;
   const invalidEffort = !!draft.effort && !efforts.includes(draft.effort);
-  const missingLocal = local && !loading && (!selected || offline);
+  const missingLocal = local && !loading && (!selected || !!catalogError);
+  const credentialsReady = (!showKey || !!draft.key.trim() || keepKey) && (!editableUrl || !!draft.url.trim());
   const canSave = inherit || (!loading && !missingLocal && !invalidEffort &&
-    ((native && !current.externalModel) || !!draft.model.trim()) && (!showKey || !!draft.key.trim() || keepKey) &&
-    (!preset.isCustom || !!draft.url.trim()));
+    ((native && !current.externalModel) || !!draft.model.trim()) && credentialsReady);
+  const payload = {
+    presetId: draft.id, model: draft.model.trim(), effort: draft.effort, wireApi: 'responses', auth: draft.auth,
+    ...(showKey && draft.key.trim() ? { apiKey: draft.key.trim() } : {}),
+    ...(editableUrl ? { baseUrl: draft.url.trim() } : {}),
+  };
+  const [fetchOnEdit, setFetchOnEdit] = useState(true);
   function edit(changes: Partial<typeof draft>) {
+    setProbeRevision(r => r + 1);
     setDraft(old => ({ ...old, ...changes }));
     setStatus('idle');
+    if (changes.id) {
+      setFetchOnEdit(true);
+    } else if (local && ('url' in changes || 'auth' in changes || 'key' in changes)) {
+      // Never send credentials on a keystroke or show a previous server's models.
+      setFetchOnEdit(false);
+      setCatalog([]);
+      setLoading(false);
+      setCatalogError('refreshNeeded');
+    }
   }
 
+  const catalogBody = local ? JSON.stringify({
+    baseUrl: draft.url.trim(), auth: draft.auth, apiKey: draft.key.trim(),
+  }) : undefined;
+
   useEffect(() => {
-    if (!canRefresh) return;
+    if (!canRefresh || !fetchOnEdit) return;
     const ctrl = new AbortController();
     setLoading(true);
-    setOffline(false);
-    fetch(endpoint + '/models/' + draft.id, { signal: ctrl.signal })
-      .then(async res => {
-        if (!res.ok) throw new Error();
-        const data: { models: CodexModel[] } = await res.json();
-        if (!ctrl.signal.aborted) {
-          setCatalog(data.models);
-          if (revision && official) window.dispatchEvent(new Event(AGENTS_CHANGED_EVENT));
-        }
-      }).catch(() => {
-        if (!ctrl.signal.aborted) { setOffline(true); setCatalog([]); }
-      }).finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
+    setCatalogError('');
+    const target = endpoint + '/models/' + draft.id;
+    fetch(target, {
+      signal: ctrl.signal,
+      ...(catalogBody ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: catalogBody } : {}),
+    }).then(async res => {
+      if (!res.ok) throw new Error(res.status === 401 ? 'authError' : res.status === 400 ? 'invalid' : 'offline');
+      const data: { models: CodexModel[] } = await res.json();
+      if (!ctrl.signal.aborted) {
+        setCatalog(data.models);
+        if (revision && official) window.dispatchEvent(new Event(AGENTS_CHANGED_EVENT));
+      }
+    }).catch((err: Error) => {
+      if (!ctrl.signal.aborted) {
+        setCatalogError(['authError', 'invalid'].includes(err.message) ? err.message : 'offline');
+        setCatalog([]);
+      }
+    }).finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [canRefresh, draft.id, official, revision]);
+  }, [canRefresh, draft.id, catalogBody, fetchOnEdit, official, revision]);
 
   async function save() {
     if (!canSave || status === 'saving') return;
     setStatus('saving');
     try {
-      await api.updateAgentProvider('codex', {
-        presetId: draft.id, model: draft.model.trim(), effort: draft.effort, wireApi: 'responses',
-        auth: local ? 'none' : draft.auth,
-        ...(showKey && draft.key.trim() ? { apiKey: draft.key.trim() } : {}),
-        ...(preset.isCustom ? { baseUrl: draft.url.trim() } : {}),
-      });
+      await api.updateAgentProvider('codex', payload);
       const updated = await api.getAgentProvider('codex') as unknown as CodexSettings;
       saved(updated);
       setDraft(draftFor(updated.presetHint, updated));
+      setProbeRevision(r => r + 1);
+      setFetchOnEdit(true);
       setStatus('saved');
       window.dispatchEvent(new Event(AGENTS_CHANGED_EVENT));
     } catch { setStatus('error'); }
@@ -141,7 +213,7 @@ function Editor({ current, close, saved }: {
                 const id = e.target.value as CodexPresetId;
                 edit(draftFor(id, current));
                 setManual(false);
-                setOffline(false);
+                setCatalogError('');
                 setLoading(!!getCodexPreset(id)?.local || id === 'official');
                 setCatalog(getCodexPreset(id)!.models.map(m => ({ ...m, efforts: [] })));
               }}>
@@ -150,7 +222,7 @@ function Editor({ current, close, saved }: {
           </label>
           {!inherit && <label className="rt-provider-form__field">
             <span className="rt-provider-form__label">{t('codex.auth')}</span>
-            {official || preset.isCustom
+            {official || preset.isCustom || local
               ? <select className="rt-provider-form__select" data-testid="codex-auth" value={draft.auth}
                   onChange={e => edit({ auth: e.target.value, key: '' })}>
                   {official ? <option value="native">{t('codex.auth.' + current.nativeAuth)}</option>
@@ -160,12 +232,13 @@ function Editor({ current, close, saved }: {
               : <span className="rt-codex-fixed">{local ? t('codex.auth.none') : 'API Key'}</span>}
           </label>}
         </div>
-        {preset.isCustom && <label className="rt-provider-form__field">
+        {editableUrl && <label className="rt-provider-form__field">
           <span className="rt-provider-form__label">{t('runtimes.baseUrl')} · Responses API</span>
           <input className="rt-provider-form__input" data-testid="codex-url" type="url" placeholder="https://example.com/v1"
-            value={draft.url} onChange={e => edit({ url: e.target.value })} />
+            value={draft.url} onChange={e => edit({ url: e.target.value, key: '', ...(local ? { model: '' } : {}) })} />
         </label>}
-        {local && <p className="rt-provider-form__hint">{t('codex.local', { url: preset.baseUrl })}</p>}
+        {local && <p className="rt-provider-form__hint">{t('codex.local')}</p>}
+        {draft.id === 'dashscope' && <p className="rt-provider-form__hint">{t('codex.dashscope')}</p>}
         {showKey && <label className="rt-provider-form__field">
           <span className="rt-provider-form__label">API Key</span>
           <input className="rt-provider-form__input" data-testid="codex-key" type="password" autoComplete="new-password"
@@ -203,13 +276,15 @@ function Editor({ current, close, saved }: {
             </label>
           </div>
           <div className="rt-codex-catalog">
-            <span role="status">{loading ? t('codex.loading') : offline ? t('codex.offline') :
+            <span role="status">{loading ? t('codex.loading') : catalogError ? t('codex.' + catalogError) :
               invalidEffort ? t('codex.invalidEffort') : local && !catalog.length ? t('codex.empty') :
               missingLocal && draft.model ? t('codex.missing') :
               official ? t('codex.cache', { n: catalog.length }) : local ? t('codex.count', { n: catalog.length }) :
               t('codex.responses')}</span>
             {(canRefresh || manual) && <button type="button" className="rt-btn rt-btn--sm rt-btn--ghost" data-testid="codex-refresh"
-              disabled={loading} onClick={() => { setManual(false); setRevision(r => r + 1); }}>{t(manual ? 'codex.back' : 'codex.refresh')}</button>}
+              disabled={loading || (local && !credentialsReady)} onClick={() => {
+                setManual(false); setProbeRevision(r => r + 1); setFetchOnEdit(true); setRevision(r => r + 1);
+              }}>{t(manual ? 'codex.back' : 'codex.refresh')}</button>}
           </div>
         </>}
         {current.hasKey && !inherit && (!keepKey || !showKey) && (
@@ -220,6 +295,8 @@ function Editor({ current, close, saved }: {
           <button className="rt-btn rt-btn--sm" data-testid="codex-save" disabled={!canSave} onClick={save}>
             {t(status === 'saving' ? 'runtimes.saving' : 'runtimes.save')}
           </button>
+          <Probe key={probeRevision} body={payload} disabled={!canSave}
+            label={[t('codex.provider.' + draft.id), modelId].filter(Boolean).join(' · ')} />
           {status === 'saved' && <span role="status" className="rt-provider-form__status rt-provider-form__status--ok">{t('codex.saved')}</span>}
           {status === 'error' && <span role="alert" className="rt-provider-form__status rt-provider-form__status--err">{t('codex.error')}</span>}
         </div>

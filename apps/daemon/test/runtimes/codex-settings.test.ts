@@ -187,3 +187,111 @@ test('switching away from an inherited third party does not send its model to Op
   saveCodexSettings({ presetId: 'inherit' });
   assert.equal(codexSettings().model, 'private-model');
 });
+
+test('draft test never falls through to the saved provider for a missing model or invalid JSON', async () => {
+  const rm = new RunManager({ resolveCandidates: async () => [] });
+  const app = agentsRoutes(rm);
+  let launches = 0;
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  rm.createRun = async () => { launches++; throw new Error('must not launch'); };
+  for (const body of ['{', '{}', '{"presetId":"ollama","model":""}', '{"presetId":"deepseek","model":"deepseek-flash"}']) {
+    const res = await app.request('/codex/test', { method: 'POST', body });
+    assert.equal(res.status, 400);
+    assert.equal(launches, 0);
+  }
+});
+
+test('all provider drafts launch the chosen CLI configuration without changing the active selection', async t => {
+  const cli = path.join(dir, process.platform === 'win32' ? 'probe.cmd' : 'probe.mjs');
+  const snapshot = path.join(dir, 'probe.json');
+  fs.writeFileSync(path.join(dir, 'probe.mjs'), `#!/usr/bin/env node
+import {writeFileSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+if (process.argv.includes('--version')) console.log('codex-cli 0.178.0');
+else {
+  for await (const _ of process.stdin) {}
+  const { CODEX_HOME, MOLIO_CODEX_PROVIDER_KEY } = process.env;
+  const args = process.argv.slice(2);
+  writeFileSync(${JSON.stringify(snapshot)}, JSON.stringify({
+    args, home: CODEX_HOME, key: MOLIO_CODEX_PROVIDER_KEY === 'draft-key',
+    config: readFileSync(join(CODEX_HOME, 'config.toml'), 'utf8'),
+  }));
+  if (!args.includes('no-reply')) console.log('{"type":"item.completed","item":{"type":"agent_message","text":"pong"}}');
+  console.log('{"type":"turn.completed","usage":{"input_tokens":1}}');
+}
+`, { mode: 0o755 });
+  if (process.platform === 'win32') fs.writeFileSync(cli, '@node "%~dp0probe.mjs" %*\r\n');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agents: { codex: { env: { CODEX_BIN: cli } } } }));
+  const rm = new RunManager();
+  t.after(() => rm.cancelAll());
+  const app = agentsRoutes(rm);
+  saveCodexSettings({ presetId: 'custom', baseUrl: 'https://saved.test/v1', apiKey: 'saved-key', model: 'saved' });
+  const before = codexSettings();
+  for (const [presetId, model, url, key] of [
+    ['official', 'gpt-6-test', '', false],
+    ['official', 'gpt-api', 'https://api.openai.com/v1', true],
+    ['deepseek', 'deepseek-flash', 'https://api.deepseek.com', true],
+    ['dashscope', 'qwen3.7-max', 'https://demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', true],
+    ['ollama', 'qwen:8b', 'http://192.168.1.23:11434/v1', false],
+    ['lmstudio', 'local', 'http://127.0.0.1:1234/v1', true],
+    ['custom', 'account/x', 'https://example.org/v1', true],
+    ['custom', 'no-reply', 'http://localhost:6789/v1', false],
+    ['inherit', '', '', false],
+  ] as const) {
+    const res = await app.request('/codex/test', { method: 'POST', body: JSON.stringify({
+      presetId, model, baseUrl: url, auth: key ? 'apiKey' : presetId === 'official' ? 'native' : 'none',
+      ...(key ? { apiKey: 'draft-key' } : {}),
+    }) });
+    const result = await res.json() as { ok: boolean; code?: string };
+    assert.equal(result.ok, model !== 'no-reply', JSON.stringify({ presetId, result }));
+    if (model === 'no-reply') assert.equal(result.code, 'noReply');
+    const data = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+    assert.equal(data.key, key);
+    assert.ok(!JSON.stringify([data, result]).includes('draft-key'));
+    assert.ok(data.args.includes('--ephemeral') && data.args.includes('read-only'));
+    if (model) assert.ok(data.args.includes(model));
+    if (url) {
+      const config = parse(data.config) as { model_providers: { molio: { base_url: string; wire_api: string } } };
+      assert.equal(config.model_providers.molio.base_url, url);
+      assert.equal(config.model_providers.molio.wire_api, 'responses');
+    } else assert.equal(data.home, native);
+    assert.deepEqual(codexSettings(), before);
+  }
+  assert.equal(codexLaunch().env.MOLIO_CODEX_PROVIDER_KEY, 'saved-key');
+});
+
+test('local discovery verifies authentication, never forwards a stored key across endpoints or redirects', async () => {
+  const baseUrl = 'http://192.168.1.20:11434/v1';
+  const opts = { presetId: 'ollama', model: 'local', baseUrl, auth: 'apiKey' };
+  saveCodexSettings({ ...opts, apiKey: 'catalog-key' });
+  const calls: string[] = [];
+  const mock: typeof fetch = async (url, init) => {
+    calls.push(String(url));
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer catalog-key');
+    assert.equal(init?.redirect, 'error');
+    return Response.json({ data: [{ id: 'local' }] });
+  };
+  assert.equal((await discoverLocal('ollama', mock, opts))[0]?.id, 'local');
+  for (const value of ['http://10.0.0.6/v1', 'https://public.example/v1', 'http://169.254.169.254/v1',
+    'http://127.0.0.1:3000/private', 'http://user:pass@localhost/v1']) {
+    await assert.rejects(discoverLocal('ollama', mock, { ...opts, baseUrl: value }));
+  }
+  assert.deepEqual(calls, [baseUrl + '/models']);
+  await assert.rejects(discoverLocal('lmstudio', async () => new Response(null, { status: 401 })));
+});
+
+test('Codex test accepts a completed response before slow CLI shutdown and cancels the remaining process', async () => {
+  const rm = new RunManager({ resolveCandidates: async () => [] });
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  let stopped = false;
+  rm.createRun = async opts => {
+    opts.onTurnComplete?.('pong', [], 'probe');
+    return 'probe';
+  };
+  rm.isTerminal = () => stopped;
+  rm.cancelRun = () => { stopped = true; return true; };
+  const app = agentsRoutes(rm);
+  const res = await app.request('/codex/test', { method: 'POST', signal: AbortSignal.timeout(800) });
+  assert.equal((await res.json() as { ok: boolean }).ok, true);
+  assert.equal(stopped, true);
+});

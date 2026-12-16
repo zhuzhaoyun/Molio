@@ -527,7 +527,7 @@ export class RunManager {
     return run.nextEventId - 1;
   }
 
-  async createRun(opts: CreateRunOptions): Promise<string> {
+  async createRun(opts: CreateRunOptions, codexProbe?: ReturnType<typeof codexLaunch>): Promise<string> {
     const def = getAgentDef(opts.agentId);
     if (!def) throw new Error(`Unknown agent: ${opts.agentId}`);
 
@@ -544,7 +544,7 @@ export class RunManager {
       );
     }
 
-    const codex = def.id === 'codex' ? codexLaunch() : null;
+    const codex = def.id === 'codex' ? (codexProbe ?? codexLaunch()) : null;
     const runId = randomUUID();
     const now = Date.now();
     const eventsLogPath = path.join(this.runsLogDir, runId, 'events.jsonl');
@@ -593,6 +593,11 @@ export class RunManager {
       }
       Object.assign(env, codex.env);
       args.push(...codex.args);
+      if (codexProbe) {
+        const sandbox = args.indexOf('--sandbox');
+        if (sandbox >= 0) args[sandbox + 1] = 'read-only';
+        args.push('--ephemeral');
+      }
     }
 
     const stdinMode = def.promptViaStdin || def.transport === 'acp-jsonrpc' ? 'pipe' : 'ignore';

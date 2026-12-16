@@ -1,3 +1,4 @@
+import { getCodexPreset } from '@molio/contracts';
 import { test, expect } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -288,6 +289,95 @@ test.describe('Codex provider config', () => {
     await expect(page.getByTestId('codex-summary')).toContainText('GPT Test');
     expect(fs.readFileSync(files[0]!, 'utf8')).toBe(config);
     expect(fs.readFileSync(files[1]!, 'utf8')).toBe(auth);
+  });
+
+  test('tests the selected draft only, clears old success and blocks offline Ollama', async ({ page }) => {
+    const sent: Record<string, unknown>[] = [];
+    await page.route('**/agents/codex/test', route => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, elapsed: 12 } });
+    });
+    await page.route('**/agents/codex/models/ollama', route => route.fulfill({ status: 503 }));
+    const provider = page.getByTestId('codex-provider');
+    const button = page.getByTestId('codex-test');
+    const result = page.getByTestId('codex-test-result');
+    await button.click({ timeout: 4000 });
+    await expect(result).toContainText('gpt-6-test');
+    await provider.selectOption('ollama');
+    await expect(result).toHaveCount(0);
+    await expect(page.getByTestId('codex-url')).toHaveValue(getCodexPreset('ollama')!.baseUrl);
+    await expect(button).toBeDisabled();
+    await expect(page.getByTestId('codex-save')).toBeDisabled();
+    await provider.selectOption('dashscope');
+    await page.getByTestId('codex-url').fill('https://demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+    await page.getByTestId('codex-key').fill('test-only');
+    await page.getByTestId('codex-model-field').selectOption('qwen3.7-max');
+    await button.click();
+    await expect(result).toContainText('qwen3.7-max');
+    expect(sent.map(o => o.presetId)).toEqual(['official', 'dashscope']);
+    expect(sent[1]).toMatchObject({ model: 'qwen3.7-max', apiKey: 'test-only',
+      baseUrl: 'https://demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' });
+    await expect(page.getByTestId('codex-summary')).toContainText('GPT Test');
+    await provider.selectOption('inherit');
+    await expect(result).toHaveCount(0);
+    await button.click();
+    await expect(result).toBeVisible();
+    expect(sent[2]?.presetId).toBe('inherit');
+  });
+
+  test('uses the LAN address and optional key only on refresh, rejects failed authentication', async ({ page }) => {
+    const address = 'http://192.168.1.20:1234/v1';
+    const reads: Record<string, string>[] = [];
+    await page.route('**/agents/codex/models/lmstudio', route => {
+      const body = route.request().postDataJSON();
+      reads.push(body);
+      if (body.apiKey !== 'valid-test-key') return route.fulfill({ status: 401 });
+      return route.fulfill({ json: { models: [{ id: 'local-one', label: 'local-one', efforts: [] }] } });
+    });
+    await page.getByTestId('codex-provider').selectOption('lmstudio');
+    const testBtn = page.getByTestId('codex-test');
+    await expect(page.getByTestId('codex-refresh')).toBeEnabled();
+    await page.getByTestId('codex-url').fill(address);
+    await page.getByTestId('codex-auth').selectOption('apiKey');
+    await page.getByTestId('codex-key').fill('invalid-test-key');
+    expect(reads).toHaveLength(1);
+    await page.getByTestId('codex-refresh').click();
+    await expect(page.getByTestId('codex-editor')).toContainText(/认证失败|API key and access/);
+    await expect(testBtn).toBeDisabled();
+    await page.getByTestId('codex-key').fill('valid-test-key');
+    await page.getByTestId('codex-refresh').click();
+    await page.getByTestId('codex-model-field').selectOption('local-one');
+    expect(reads.at(-1)).toMatchObject({ baseUrl: address, auth: 'apiKey', apiKey: 'valid-test-key' });
+    await expect(testBtn).toBeEnabled();
+    await page.getByTestId('codex-save').click();
+    await expect(page.getByTestId('codex-summary')).toContainText('local-one');
+    await expect(page.getByTestId('codex-key-saved-hint')).toBeVisible();
+    await page.getByTestId('codex-url').fill(getCodexPreset('lmstudio')!.baseUrl);
+    await expect(page.getByTestId('codex-key-saved-hint')).toHaveCount(0);
+    await expect(testBtn).toBeDisabled();
+  });
+
+  test('custom API test uses the edited model, ignores late responses and preserves saved settings', async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/agents/codex/test', async route => {
+      await gate;
+      await route.fulfill({ json: { ok: true, elapsed: 5 } });
+    });
+    const provider = page.getByTestId('codex-provider');
+    await provider.selectOption('custom');
+    await page.getByTestId('codex-auth').selectOption('none');
+    await page.getByTestId('codex-url').fill('https://models.example.org/v1');
+    await page.getByTestId('codex-model-field').fill('my-model');
+    const request = page.waitForRequest('**/agents/codex/test');
+    await page.getByTestId('codex-test').click();
+    expect((await request).postDataJSON()).toMatchObject({ presetId: 'custom', auth: 'none', model: 'my-model' });
+    await provider.selectOption('deepseek');
+    release();
+    await page.getByTestId('codex-model-field').selectOption('deepseek-flash');
+    await expect(page.getByTestId('codex-test')).toBeDisabled();
+    await expect(page.getByTestId('codex-test-result')).toHaveCount(0);
+    await expect(page.getByTestId('codex-summary')).toContainText('GPT Test');
   });
 
   test('detects local servers and does not switch models when unavailable', async ({ page }) => {

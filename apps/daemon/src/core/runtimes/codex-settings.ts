@@ -30,10 +30,30 @@ function endpoint(value: unknown) {
   return url.toString().replace(/\/+$/, '');
 }
 
+// Local discovery may run on a NAS. Only accept loopback or literal LAN IPs
+// with a fixed catalog path. Never follow a redirect with a user's key.
+function providerUrl(id: CodexPresetId, value: unknown) {
+  const preset = getCodexPreset(id)!;
+  if (preset.isCustom) return endpoint(value);
+  if (!preset.local && id !== 'dashscope') return preset.baseUrl;
+  const base = endpoint(value ?? preset.baseUrl);
+  const url = new URL(base);
+  if (preset.local) {
+    const host = url.hostname;
+    const local = ['localhost', '[::1]'].includes(host) ||
+      /^(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+(?:\.\d+){1,2}$/.test(host);
+    if (!local || !/^\/v1\/?$/.test(url.pathname)) throw new CodexConfigError('Expected a local /v1 endpoint');
+  } else if (url.protocol !== 'https:' || !/\.(?:aliyuncs\.com|aliyun\.com)$/.test(url.hostname) ||
+      !/\/v1\/?$/.test(url.pathname)) {
+    throw new CodexConfigError('Expected a DashScope HTTPS endpoint');
+  }
+  return base;
+}
+
 function validate(saved: Selection) {
   const preset = getCodexPreset(saved.presetId);
   if (!preset || preset.id === 'inherit' ||
-      (preset.isCustom ? endpoint(saved.baseUrl) !== saved.baseUrl : preset.baseUrl !== saved.baseUrl)) {
+      providerUrl(preset.id, saved.baseUrl) !== saved.baseUrl) {
     throw new CodexConfigError('Invalid provider or endpoint');
   }
   if (saved.model === undefined ? (!preset.isOfficial || !!saved.apiKey) : !validModel(saved.model)) {
@@ -42,7 +62,7 @@ function validate(saved: Selection) {
   if (saved.effort !== undefined && !CODEX_EFFORTS.includes(saved.effort)) {
     throw new CodexConfigError('Invalid reasoning effort');
   }
-  if (saved.apiKey !== undefined && (preset.local || typeof saved.apiKey !== 'string' ||
+  if (saved.apiKey !== undefined && (typeof saved.apiKey !== 'string' ||
       !saved.apiKey || /[\r\n\0]/.test(saved.apiKey))) {
     throw new CodexConfigError('Invalid API key');
   }
@@ -102,13 +122,18 @@ function modelList(rows: unknown, native = false): CodexModel[] {
   return [...models.values()];
 }
 
-// Never proxy a URL supplied by the browser. The server can run on a NAS.
-export async function discoverLocal(id: string, request = fetch): Promise<CodexModel[]> {
+export class CatalogAuthError extends Error {}
+
+export async function discoverLocal(id: string, request = fetch, body: Record<string, unknown> = {}): Promise<CodexModel[]> {
   const preset = getCodexPreset(id);
   if (!preset?.local) throw new CodexConfigError('Unknown local runtime');
-  const res = await request(preset.baseUrl + '/models', {
-    signal: AbortSignal.timeout(3000), redirect: 'error',
+  const baseUrl = providerUrl(preset.id, body.baseUrl);
+  const apiKey = providerKey(preset.id, baseUrl, body);
+  const res = await request(baseUrl + '/models', {
+    signal: AbortSignal.timeout(5000), redirect: 'error',
+    ...(apiKey ? { headers: { Authorization: 'Bearer ' + apiKey } } : {}),
   });
+  if (res.status === 401 || res.status === 403) throw new CatalogAuthError();
   if (!res.ok) throw new Error('Local model server unavailable');
   const json = await res.json() as { data?: unknown };
   if (!Array.isArray(json.data)) throw new Error('Invalid model catalog');
@@ -141,13 +166,20 @@ export function codexSettings(officialCatalog = false): CodexSettings {
   };
 }
 
-export function saveCodexSettings(body: Record<string, unknown>) {
+function providerKey(id: CodexPresetId, baseUrl: string, body: Record<string, unknown>) {
+  if (body.auth === 'none' || (id === 'official' && body.auth !== 'apiKey')) return undefined;
+  const prior = selection();
+  const keep = prior?.presetId === id && prior.baseUrl === baseUrl;
+  const key = (typeof body.apiKey === 'string' && body.apiKey.trim()) || (keep ? prior.apiKey : undefined);
+  if (body.auth === 'apiKey' && !key) throw new CodexConfigError('API key required for this endpoint');
+  if (key && /[\r\n\0]/.test(key)) throw new CodexConfigError('Invalid API key');
+  return key;
+}
+
+function draftSelection(body: Record<string, unknown>): Selection | undefined {
   const preset = typeof body.presetId === 'string' && getCodexPreset(body.presetId);
   if (!preset) throw new CodexConfigError('Invalid provider');
-  if (preset.id === 'inherit') {
-    fs.rmSync(selectionFile(), { force: true });
-    return;
-  }
+  if (preset.id === 'inherit') return undefined;
   if (body.wireApi && body.wireApi !== 'responses') throw new CodexConfigError('Codex requires Responses API');
   if (body.auth !== undefined && !['none', 'native', 'apiKey'].includes(String(body.auth))) {
     throw new CodexConfigError('Invalid authentication mode');
@@ -157,14 +189,8 @@ export function saveCodexSettings(body: Record<string, unknown>) {
   if ((model !== undefined && !validModel(model)) || (effort !== undefined && typeof effort !== 'string')) {
     throw new CodexConfigError('Invalid model or effort');
   }
-  const baseUrl = preset.isCustom ? endpoint(body.baseUrl) : preset.baseUrl;
-  const prior = selection();
-  const keep = prior?.presetId === preset.id && prior.baseUrl === baseUrl;
-  const useKey = !preset.local && body.auth !== 'none' && (!preset.isOfficial || body.auth === 'apiKey');
-  const apiKey = useKey
-    ? (typeof body.apiKey === 'string' && body.apiKey.trim()) || (keep ? prior.apiKey : undefined)
-    : undefined;
-  if (body.auth === 'apiKey' && !apiKey) throw new CodexConfigError('API key required for this endpoint');
+  const baseUrl = providerUrl(preset.id, body.baseUrl);
+  const apiKey = providerKey(preset.id, baseUrl, body);
   // A third-party model from the user's config must not accidentally be
   // requested from OpenAI after switching the provider back to official.
   if (preset.isOfficial && !model) {
@@ -175,13 +201,25 @@ export function saveCodexSettings(body: Record<string, unknown>) {
   }
   const next: Selection = { presetId: preset.id, model, effort, baseUrl, apiKey };
   validate(next);
-  writePrivate(selectionFile(), JSON.stringify(next));
+  return next;
+}
+
+export function saveCodexSettings(body: Record<string, unknown>) {
+  const next = draftSelection(body);
+  if (!next) fs.rmSync(selectionFile(), { force: true });
+  else writePrivate(selectionFile(), JSON.stringify(next));
+}
+
+export function codexProbeDirectory() {
+  const dir = path.join(directory(), 'probe');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
 // Build the environment before spawning. Explicit chat selections override the
 // Molio default. Native login is read in place, never copied into another home.
-export function codexLaunch() {
-  const saved = selection();
+export function codexLaunch(draft?: Record<string, unknown>) {
+  const saved = draft === undefined ? selection() : draftSelection(draft);
   const env: Record<string, string> = {};
   const args: string[] = [];
   if (process.env.MOLIO_CODEX_HOME) env.CODEX_HOME = process.env.MOLIO_CODEX_HOME;

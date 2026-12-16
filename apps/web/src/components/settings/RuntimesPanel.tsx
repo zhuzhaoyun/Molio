@@ -143,7 +143,7 @@ function AgentCard({
         )}
       </div>
       <div className="rt-agent-card__actions">
-        {agent.available && (
+        {agent.available && agent.id !== 'codex' && (
           <button
             className="rt-btn rt-btn--sm rt-btn--ghost"
             onClick={onTest}
