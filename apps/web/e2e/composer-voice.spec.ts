@@ -3,7 +3,7 @@
  * @priority P1
  */
 import { test, expect, type Page } from '@playwright/test';
-import { mockChatRun, unmockAll } from './helpers/mock-sse';
+import { mockAgent, mockChatRun, mockUnavailableAgents, unmockAll } from './helpers/mock-sse';
 import { gotoHome } from './helpers/navigation';
 
 import { createTempVault, cleanupTempVault } from './helpers/cleanup';
@@ -67,6 +67,20 @@ async function finish(page: Page) {
     .toBeGreaterThan(0);
   await page.getByTestId('voice-finish').click();
 }
+
+// The landing composer depends on an available default runtime. CI has no CLI installed.
+test.beforeEach(async ({ page }) => {
+  await mockAgent(page);
+});
+
+test('no usable runtime keeps the microphone unavailable', async ({ page }) => {
+  await mockUnavailableAgents(page);
+  await installVoice(page, 'ok');
+  await gotoHome(page);
+  await expect(page.getByTestId('no-runtime-card')).toBeVisible();
+  await expect(page.getByTestId('composer-voice')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).requested)).toBeUndefined();
+});
 
 test('real worklet, append and no implicit send', async ({ page }) => {
   await open(page);
