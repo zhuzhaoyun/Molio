@@ -1,74 +1,70 @@
 <div align="center">
 
-# 📚 Molio (墨流)
+# <img src="apps/landing-page/images/new/main.png" width="36" alt="" align="absmiddle"> Molio 墨流
 
-**让 AI 拥有你的个人知识底座。数据全在本地，始终属于你。**
+**让 AI 读你的笔记，把答案存回本地。**
 
-[English](README.md) · [中文](README_zh.md) · [🌐 官网](https://molio.cn/)
+Molio 是一个本地优先的 AI 知识库。直接打开 Obsidian 库或 Markdown 文件夹，让 Codex 或 Claude Code 对照笔记和 PDF 写初稿、查出处，再把相关资料整理成 Wiki。
 
-[![GitHub Release](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/releases)
-[![License](https://img.shields.io/github/license/zhuzhaoyun/Molio?style=flat-square)](LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/stargazers)
-[![Last Commit](https://img.shields.io/github/last-commit/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/commits)
+**[下载](https://github.com/zhuzhaoyun/Molio/releases/latest)** · [看演示](https://molio.cn/videos/zizhitongjian-overview-v2.mp4) · [接入助手](#接入-ai-助手) · [Docker](#docker) · [English](README.md)
 
-[![npm: @molio/cli — MCP server & CLI](https://img.shields.io/npm/v/%40molio/cli?style=flat-square&label=MCP%20%40molio%2Fcli&color=blue)](https://www.npmjs.com/package/@molio/cli)
-[![npm: dsh-plugin-molio — DeepSeek Harness 插件](https://img.shields.io/npm/v/dsh-plugin-molio?style=flat-square&label=dsh%20plugin&color=blue)](https://www.npmjs.com/package/dsh-plugin-molio)
+[![最新版本](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square&color=c66442)](https://github.com/zhuzhaoyun/Molio/releases/latest) [![Molio CLI 与 MCP 服务](https://img.shields.io/npm/v/%40molio/cli?style=flat-square&label=CLI%20%2B%20MCP&color=475569)](https://www.npmjs.com/package/@molio/cli) [![DeepSeek Harness 插件](https://img.shields.io/npm/v/dsh-plugin-molio?style=flat-square&label=DSH%20plugin&color=475569)](https://www.npmjs.com/package/dsh-plugin-molio)
 
-</div>
+![Molio 左侧列出读书笔记，中间打开《如何阅读一本书》，右侧是带原文链接的读书会议程](docs/img/reading-club-zh.png)
 
----
-
-你的积累不止一种形态：散落在笔记、文档和聊天记录里的经验与方法，也有整本书、带图表的 PDF、成堆的行业资料。它们大多以 AI 读不下去的形态存在，于是每一次对话，都从零开始。
-
-Molio 把它们统一加工成 AI 可读、可调用的**个人知识底座**：Claude Code、Codex 等 Agent 进入你的知识空间，基于你的全部积累做研究、写作、问答、分析，产出以 Markdown 写回沉淀，底座越用越厚。所有内容存在你自己的电脑上，不经过任何第三方服务器。
-
-还没有现成积累？[知识图谱资源库](https://molio.cn/resources.html)里有持续上新的**现成知识底座**，一键导入、开箱即用。
-
-<div align="center">
-
-[<img src="docs/img/video-poster.webp" alt="资治通鉴知识库演示" width="100%" style="border-radius: 8px;" />](https://molio.cn/videos/zizhitongjian-overview-v2.mp4)
-
-**▶ 点击播放演示** — 一本书，一个知识宇宙：《资治通鉴》1362 年史料 · 由 Molio 加工成 AI 可探索的知识底座
+<sub>示例对话 · 用两篇笔记，准备一场 15 分钟的读书会。</sub>
 
 </div>
 
-### 🔁 它如何工作
+## 快速开始
 
-**01 · 收集与加工 — 从散落碎片，到一整本书，都变成可调用的知识底座**
+1. **[下载 Molio](https://github.com/zhuzhaoyun/Molio/releases/latest)**，Windows 选 `.exe`，搭载 Apple 芯片的 Mac 选 `arm64.dmg`。打开「设置 → 运行时」，按提示配置 Codex、Claude Code、Gemini CLI 或 Qwen Code 等 AI 助手。
+2. **打开「知识库」**，选择现有的 Obsidian 库或 Markdown 文件夹。第一次用，手边没有资料？在示例知识库卡片上点「立即试用」。
+3. **点击标签栏的「问答」**，就能向整个知识库提问，无需先构建 Wiki。
 
-输入不被格式限制：Chrome 一键剪藏（[Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik)）、Obsidian 目录直接打开、本地文档批量导入；Word、PPT、Excel 优先使用宿主已有的 Office 技能。扫描版 PDF 和复杂表格可用 Docling 做版面解析、OCR 与表格还原；百万字级的长书走分层预处理与分块摘要，可断点续传。落盘的是纯 Markdown，零迁移、无锁定，随时切回。
+示例库里有[《如何阅读一本书》读书笔记](apps/daemon/src/tools/sample-vault/示例/读书笔记·如何阅读一本书.md)和[《知识管理》主题笔记](apps/daemon/src/tools/sample-vault/示例/主题笔记·知识管理.md)。试着这样问。
 
-Wiki 再从这个统一的 Markdown 层里提取实体与概念、建立密集交叉链接与分层索引——数据被加工，才开始成为底座。
+> 结合《如何阅读一本书》和《知识管理》两篇笔记，帮我设计一场 15 分钟的读书会。每个环节写明用时，附上对应的笔记链接，最后留一个这周能试的做法。
 
-**02 · Agent 工作 — 基于你的数据运行**
+点开回答里的链接，对照原文看看。议程合适，就把鼠标移到回答上，点「保存到知识库」，存成一篇新的 Markdown 笔记。下周把活动记录放进来，还能接着问「上次说要试的做法，哪些真的做到了？」
 
-Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里做研究、写作、问答与分析——它们看到的不再是一张白纸，而是你的全部积累。统一图形界面选 Agent、看流式输出；微信扫码，手机上随时跟你的底座对话。
+**资料存在哪里？** 文件保存在你选择的目录里。使用云端模型时，AI 助手可能会把问题和相关原文片段发送给模型提供方。
 
-**03 · 沉淀回流 — 底座越用越厚**
+## 换成自己的资料，可以怎么问
 
-每一次任务的产出都以 Markdown 写回知识空间，成为可复用的长期资产；知识图谱随之生长，下一次任务站得更高。想对外发布？doocs/md 排版 + doocs/cose 一键分发 30+ 平台，出口就在这里。
+| 手头的资料 | 可以直接试的问题 |
+| --- | --- |
+| 用户访谈和产品需求文档 | 哪些需求被不同用户反复提到？每条附上原话和访谈记录链接。 |
+| 几本书和读书摘录 | 这几位作者对同一个问题有哪些分歧？分别找一段原文作证。 |
+| 一篇初稿和上个月的调研报告 | 初稿里哪些判断缺少依据？标出来，给出更准确的写法。 |
 
-### 📥 支持的输入
+### 从一篇笔记读到整个主题
 
-| 输入 | 怎么处理 |
-|------|------|
-| Markdown / TXT / HTML / CSV 等文本 | 直接读入，也是知识库的默认形态 |
-| PDF | 版面解析 + OCR + 表格还原 → Markdown |
-| Word / PPT / Excel | 同一条管线，保留标题层级与表格结构 |
-| 图片（PNG / JPG / TIFF） | OCR 取字后入库 |
-| 网页 | Chrome 一键剪藏，或由微信文章提取器抓取正文 |
-| Obsidian 目录 | 直接打开，原文件只读、不改写 |
-| 百万字级长书 | 分层预处理 + 分块摘要，可断点续传 |
+点「构建 Wiki」，让 AI 把散落的资料整理成[互相链接的 Wiki 页面](docs/llm_wiki.md)。从库里的 `wiki/INDEX.md` 出发，沿着 `[[双链]]` 阅读，或打开图谱，看看哪些笔记把两个主题连在一起。整本书可以分批处理，中断后能接着构建。以后有了新材料，也可以只让 AI 更新相关页面。
 
-> DSH 插件处理常规 Office 文件无需额外下载 Docling。桌面端保留可选的 Docling 技能，首次使用可能需要下载依赖和模型。
+<p align="center">
+  <img src="apps/landing-page/images/kg-graph.webp" width="49%" alt="研究笔记之间的双链关系图">
+  <a href="https://molio.cn/videos/zizhitongjian-overview-v2.mp4"><img src="docs/img/video-poster.webp" width="49%" alt="播放《资治通鉴》知识图谱演示"></a>
+</p>
 
-### 📦 知识图谱资源库
+**[观看《资治通鉴》演示](https://molio.cn/videos/zizhitongjian-overview-v2.mp4)** · 沿着人物与事件的关系，探索跨越 1,362 年的史料。
 
-除了工具本身，Molio 还提供**现成的结构化知识图谱**——把一本书、一个专业领域预先整理成可直接导入 AI 的知识底座，开箱即用，不用从零搭建。
+<details>
+<summary><strong>导入文档、用手机提问、排版发布</strong></summary>
 
-涵盖**文学、历史、哲学、中医、医学、AI 工程**等专业领域，**持续上新**。代表性资源如本体知识库、资治通鉴知识体系、妇产超声知识体系等。完整与最新清单见资源库页面。
+- **收集资料**。直接打开 Markdown，导入 PDF、Office 文档和图片，或用[网页剪藏](https://molio.cn/blog/web-clipper-guide.html)保存文章。导入时保留原件，需要跨文档整理时再构建 Wiki。
+- **处理扫描件和表格**。桌面端可选用 Docling 识别文字、解析版面和表格，首次使用可能需要下载依赖和模型。DeepSeek Harness 插件优先使用宿主已有的 Office 技能处理 Word、Excel 和 PPT。
+- **在手机上提问**。接入微信或飞书后，保持 Molio 运行，就能发送文字、图片和文件。飞书还支持群聊。
+- **发布文章**。用 doocs/md 排版和预览 Markdown，复制带样式的内容到公众号，或通过 doocs/cose 发布到已授权的平台。
 
-> 这些是「人整理出来、AI 现搜不到现成结构」的独特内容。一键导入 Molio，立刻用 AI 做问答、关系查询、主题研究。
+<img src="docs/img/publish.png" width="460" alt="在 Molio 中选择发布平台">
+
+</details>
+
+<details>
+<summary><strong>浏览现成知识库</strong> · 文学、历史、工程等专题</summary>
+
+在[知识图谱资源库](https://molio.cn/resources.html)查看可导入的专题和最新价格。
 
 - [《红楼梦》人物与意象关系图谱：120 回原著知识图鉴](https://molio.cn/resource/01M110NNMKNWXKBXT01HVJ06ZW.html)
 - [《金瓶梅》人物·商业·社会运行全景知识图谱](https://molio.cn/resource/01M2GAA83Q83CMQZPN40T9GQZ8.html)
@@ -88,259 +84,160 @@ Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里�
 - [法考刑法·131考点与主观题观点训练知识图谱](https://molio.cn/resource/01M2QAYVBMH2YCF68BEA393BY4.html)
 - [中国古典诗文集全景图谱](https://molio.cn/resource/01M3VY2DZXW6KN1X5AFP7PXJ05.html)
 
-**[浏览全部资源 →](https://molio.cn/resources.html)**
+</details>
 
-### 📡 渠道支持
+## 接入 AI 助手
 
-一个 Molio 实例可并行服务多个渠道，大多数渠道可在 Web 控制台一键接入。
+### Codex 和 Claude Code
 
-| 渠道 | 文本 | 图片 | 文件 | 语音 | 群聊 |
-|------|:----:|:----:|:----:|:----:|:----:|
-| **Web 控制台** *(默认)* | ✅ | ✅ | ✅ | ✅ | — |
-| **微信** | ✅ | ✅ | ✅ | ⏳ | ⏳ |
-| **飞书** | ✅ | ✅ | ✅ | ⏳ | ✅ |
-| Telegram | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| Slack | ⏳ | ⏳ | ⏳ | — | ⏳ |
-| Discord | ⏳ | ⏳ | ⏳ | — | ⏳ |
-
-✅ 已支持 · ⏳ 计划中 · — 不适用
-
-### 🖼️ 界面预览
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/img/main.png" alt="AI 对话" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>Agent 工作台：多 Agent 支持，流式响应</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="apps/landing-page/images/wiki_knowledge.webp" alt="知识空间" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>知识空间：Vault 文件树管理与 Markdown 渲染</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="apps/landing-page/images/kg-graph.webp" alt="知识图谱" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>知识图谱：可视化浏览知识关联与结构</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/img/publish.png" alt="多平台发布" width="100%" style="border-radius: 8px;" />
-      <br/>
-      <sub>多平台发布：一键同步到 30+ 内容平台</sub>
-    </td>
-  </tr>
-</table>
-
-## 🚀 快速开始
-
-### 下载安装
-
-从 [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases) 下载最新版本：
-
-- **Windows**: `Molio-Setup-x.x.x.exe`
-- **macOS**: `Molio-x.x.x.dmg`
-
-安装后启动即可，首次使用会引导你配置 AI 运行时 CLI（如 Claude Code、Codex、Gemini 等）。
-
-### 🐳 Docker / NAS 部署（自建服务）
-
-把 Molio 作为自建 Web 服务跑在 NAS 或服务器上。单个容器内置 daemon、Web 界面和 Claude Code CLI，同时支持 `linux/amd64` 和 `linux/arm64` — 群晖、威联通、铁威马、TrueNAS、Unraid 等主流 NAS 均可使用。
-
-> **⚠️ 与桌面端的区别（部署前请先了解）**
->
-> - **只能用浏览器访问**，没有桌面客户端。Electron 桌面端只会连接它自己在本地启动的 daemon（`localhost`），**无法**连接到远程 NAS/服务器上的容器。
-> - **daemon 跑在容器内，只能读写挂载进容器的目录**。桌面端那种"用文件夹选择器随便挑一个本地文件夹当知识库"的用法在这里不成立——浏览器里没有目录选择器，添加知识库时需要**手填容器内路径**（如 `/vaults/你的文件夹名`，不是 NAS 宿主机路径）。
-> - 想让哪些文件夹成为知识库，就在 `docker-compose.yml` 的 `volumes` 里把它们挂载到 `/vaults` 下。你的数据仍然完全在自己手里（存在你的 NAS 上），只是访问方式从"桌面应用"变成了"浏览器 + 挂载目录"。
-
-**一键安装**（需要 Docker + Docker Compose v2）：
+先在 Molio 中打开或创建一个知识库。安装 Node.js 20 或更高版本后，按你使用的助手选一条命令，安装 `molio-kb` 技能。
 
 ```bash
-# 国内（推荐）
-curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
-# 海外
-curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
-# 离线（先克隆仓库，再运行内置脚本）
-bash install.sh
+npx -y @molio/cli setup codex
 ```
-
-脚本会交互式引导你填写知识库目录和端口，然后自动拉取镜像并启动服务。完成后浏览器打开 `http://<你的服务器IP>:3100`，再到「设置 → 运行时」配置 AI 模型和 API Key 即可。首次启动会**自动创建默认知识库**并指向挂载目录，打开即直接进入，无需手动配置。
-
-**手动安装**（如果你更习惯直接用 `docker compose`）：
 
 ```bash
-git clone https://github.com/zhuzhaoyun/Molio.git && cd Molio
-cp .env.example .env      # AI 模型稍后在 Web 界面配置
-docker compose up -d      # 然后打开 http://<你的服务器IP>:3100
+npx -y @molio/cli setup claude
 ```
 
-**常用命令**（在安装目录下执行，默认 `~/molio`）：
+助手可以借助这个技能找到目标知识库、检索笔记、导入资料和更新 Wiki。日常检索本地库时可以关闭桌面端，使用 `kb ask` 时需要保持 Molio 服务运行。
+
+<details>
+<summary>跨库搜索、MCP 和 Pi</summary>
 
 ```bash
-docker compose logs -f                          # 查看日志
-docker compose restart                          # 重启服务
-docker compose pull && docker compose up -d     # 更新到最新版本
-docker compose down                             # 停止服务
+# 同时安装到 Codex、Claude Code 和 ~/.agents/skills
+npx -y @molio/cli setup all
+
+# 在所有已登记的知识库里搜索
+npx -y @molio/cli kb search "读书会" --all
 ```
 
-> 在 `.env` 中设置 `MOLIO_VAULT_PATH` 可把你已有的文档目录挂载进容器（挂载点为 `/vaults`）。全部配置项见 [`install.sh`](install.sh) 和 [`.env.example`](.env.example)。
-
-### 从源码构建（开发者）
-
-如果你想从源码构建或参与开发：
-
-**前置要求：**
-- **Node.js** >= 22
-- **pnpm** >= 9
-- 至少安装一个 AI 运行时 CLI：
-  - [Claude Code](https://claude.ai/claude-code)
-  - [OpenAI Codex CLI](https://github.com/openai/codex)
-  - [Gemini CLI](https://github.com/google-gemini/gemini-cli)
-  - [Qwen Code](https://github.com/QwenLM/qwen-code)
+CLI 支持写入、追加和导入文件。[MCP 服务](apps/cli/README.md#mcp-server)提供 7 个只读工具。按你使用的客户端选择对应命令。
 
 ```bash
-# 克隆项目
-git clone https://github.com/zhuzhaoyun/Molio.git
-cd Molio
+# 启动 stdio 服务
+npx -y @molio/cli mcp
 
-# 安装依赖
-pnpm install
+# 注册到 Claude Code
+claude mcp add molio -- npx -y @molio/cli mcp
 
-# 启动开发环境 (daemon + web)
-pnpm dev
-
-# 或分别启动
-pnpm dev:daemon   # 仅后端 :3100
-pnpm dev:web      # 仅前端 :5173
+# 安装 Pi 扩展
+pi install npm:@molio/cli
 ```
 
-**构建桌面应用：**
+[CLI 命令与离线使用条件](apps/cli/README.md) · [npm](https://www.npmjs.com/package/@molio/cli)
 
-```bash
-# 一键构建 + 生成未打包版本
-pnpm desktop:run
+</details>
 
-# 或完整打包为安装程序
-pnpm package
+### DeepSeek Harness
 
-# 仅生成未打包目录 (不生成安装包)
-pnpm package:dir
-```
-
-**测试：**
-
-```bash
-pnpm test         # 运行所有测试 (node:test)
-pnpm typecheck    # 全量类型检查
-pnpm build        # 构建所有子包
-pnpm test:e2e     # E2E 测试 (需先启动 pnpm dev)
-```
-
-### ⚡ 一键接入 Codex、Claude Code、DSH 与其他 Agent
-
-如果你平时在 Codex、Claude Code、DeepSeek Harness (DSH) 或 Cursor 里工作，**一行命令**即可把 Molio 本地知识库接进去：
-
-#### 1. `@molio/cli` 一键安装（Codex / Claude Code — 跨库检索 + 安全入库）
-
-```bash
-npx -y @molio/cli setup codex      # 一行装好 Codex 的 molio-kb 技能
-npx -y @molio/cli setup all        # 同时安装给 Codex + Claude Code + ~/.agents/skills
-```
-
-或者直接把这句话发给 Codex：*「帮我运行 `npx -y @molio/cli setup codex` 接入 Molio 知识库」*。
-
-- **原生 Wiki 分层检索与构建（零规则重复）**：`molio setup` 安装的薄路由技能在跨库选定目标库后，直接引导 Agent 读取该库内由 Molio 实时维护的 `wiki-query`（`hot.md → 根 INDEX.md → 目录 INDEX.md` 分层检索）、`wiki-ingest`、`wiki-save`、`wiki-build`、`wiki-lint` 技能与确定性脚本，Molio 升级技能即自动生效。
-- **远程/命令行兜底**：同时提供跨库检索 `molio kb search --all` 及防误写 `write / append / import`。
-- **MCP server & Pi 插件**（7 个只读工具，已发布到官方 MCP Registry `io.github.zhuzhaoyun/molio`）：
-
-```bash
-npx -y @molio/cli mcp                            # stdio MCP server（7 个只读工具）
-claude mcp add molio -- npx -y @molio/cli mcp    # 注册到 Claude Code
-pi install npm:@molio/cli                        # Pi：自动注册 server + 附带 molio-kb 技能
-```
-
-详见：[`apps/cli/README.md`](apps/cli/README.md) · [npm: @molio/cli](https://www.npmjs.com/package/@molio/cli)
-
-#### 2. DeepSeek Harness (DSH) 插件一键安装（原生侧栏 + Obsidian 预览）
-
-在官方 DSH 中直接打开本地 Obsidian Vault 或任意 Markdown 文件夹：左侧栏原生多出「知识 · 图谱 · 资源」三视图，支持 `[[双链]]` 预览、5 个只读 Agent 工具与草稿确认入库；插件内置本地服务按需自启：
+需要 Node.js 24 及以上版本，DSH 版本至少为 0.2.2-rc.5。
 
 ```sh
 dsh plugin add dsh-plugin-molio
 ```
 
-详见：[`packages/dsh-plugin-molio/README.md`](packages/dsh-plugin-molio/README.md) · [npm: dsh-plugin-molio](https://www.npmjs.com/package/dsh-plugin-molio)
+在 DSH 侧栏的「知识 → 打开知识库」选择 Markdown 文件夹，就能浏览图谱、预览回答里的 `[[双链]]`。使用「文件入库」时可先审阅草稿，确认后再写入。插件按需启动自己的本地服务。
 
+[插件安装与环境要求](packages/dsh-plugin-molio/README.md) · [npm](https://www.npmjs.com/package/dsh-plugin-molio)
 
-## 🏗️ 项目架构
+## Docker
 
-```
-Molio/
-├── packages/
-│   └── contracts/       @molio/contracts — 共享类型定义
-├── apps/
-│   ├── daemon/          @molio/daemon   — Hono HTTP 服务端 (API + SSE)
-│   ├── web/             @molio/web      — Vite + React 前端
-│   └── desktop/         @molio/desktop  — Electron 桌面壳
-└── package.json         monorepo 根配置
-```
+在 NAS 或服务器上用 Docker Compose v2 部署，支持 Linux amd64 和 arm64。容器内置 Web 界面、后台服务和 Claude Code CLI。
 
-**技术栈：**
-- **前端：** React 19 + Vite 6 + TypeScript
-- **后端：** Hono + Node.js + SQLite (better-sqlite3)
-- **桌面：** Electron 40 + electron-builder
-- **构建：** pnpm workspace monorepo
-
-## ❓ 常见问题
-
-### macOS 提示"已损坏，无法打开"
-
-这是 macOS Gatekeeper 的安全提示，因为 Molio 目前**未经过 Apple 公证**（需要 Apple Developer Program 年费 $99）。这不是应用本身的问题，请按以下任一方法解决：
-
-**方法一（推荐）**：右键点击应用 → 选择"打开" → 点击"打开"按钮（只需第一次）
-
-**方法二**：打开终端，运行：
 ```bash
-sudo xattr -d com.apple.quarantine /Applications/Molio.app
+curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
 ```
 
-之后即可正常双击打开。
+用浏览器打开 `http://<服务器地址>:3100`，进入「设置 → 运行时」配置模型。桌面端只连接本机服务，访问 NAS 请用浏览器。容器只能访问已挂载的宿主机目录，添加知识库时填写容器内路径，例如 `/vaults/读书`。
 
-## 🏢 定制服务
+<details>
+<summary>其他安装方式、手动部署与更新</summary>
 
-把核心知识，留在你自己的院子里。散料炼成知识库，陪你用到会——数据处理、咨询、私有部署按需，一次演示见真章。
+```bash
+# 从 GitHub 获取安装脚本
+curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
+```
 
-**[了解定制服务 →](https://molio.cn/enterprise.html)**
+手动部署时，克隆仓库后参考 [`.env.example`](.env.example)，在 `.env` 里设置 `MOLIO_VAULT_PATH`，把宿主机上的文档目录挂载到 `/vaults`。首次启动时如果还没有知识库，Molio 会把挂载目录作为默认知识库打开。
 
-## 💬 用户交流群
+```bash
+git clone https://github.com/zhuzhaoyun/Molio.git
+cd Molio
+cp .env.example .env
+# 启动前编辑 .env
+docker compose up -d
+```
 
-扫码加入微信群，反馈问题、交流使用、参与讨论：
+在安装目录下执行以下命令。[安装脚本](install.sh)默认使用 `~/molio`。
 
-<img src="apps/landing-page/images/qrcode.png" alt="用户交流群二维码" width="200" />
+```bash
+docker compose logs -f                       # 查看日志
+docker compose restart                       # 重启
+docker compose pull && docker compose up -d  # 更新
+docker compose down                          # 停止
+```
 
-## ❤️ 致谢
+</details>
 
-Molio 的诞生离不开以下优秀开源项目的启发与支持：
+## 本地开发
 
-- **[multica](https://github.com/multica-ai/multica)** — 开源 Agent 管理平台，启发了 Molio 的多运行时编排与 Agent 交互设计
-- **[doocs/md](https://github.com/doocs/md)** — 微信 Markdown 编辑器，Molio 的文档排版与多平台格式化能力基于其核心渲染引擎 `@md/core` 构建
-- **[doocs/cose](https://github.com/doocs/cose)** — 全平台内容分发扩展，Molio 的多平台发布能力由其平台适配器层提供支持
-- **[WeKnora](https://github.com/Tencent/WeKnora)** — 腾讯开源知识库管理平台，为 Molio 的知识库模块提供了设计理念参考
+按 [package.json](package.json) 使用 Node.js 24 或更高版本和 pnpm 11.5.0。
 
-感谢这些项目的作者和社区，让 Molio 能站在巨人的肩膀上快速成长。
+```bash
+git clone https://github.com/zhuzhaoyun/Molio.git
+cd Molio
+pnpm install
+pnpm dev
+```
 
-## 📄 License
+浏览器打开 [localhost:5173](http://localhost:5173)，后台服务监听 3100 端口。
 
-[Modified Apache 2.0](LICENSE) — 基于 Apache License 2.0，附加商业使用限制条款。内部使用和非商业场景完全免费，商业托管/嵌入需获取商业授权。
+<details>
+<summary>项目结构、桌面端打包和测试</summary>
 
----
+- [Web](apps/web) · React 和 Vite
+- [后台服务](apps/daemon) · Hono、SQLite 和 SSE
+- [桌面端](apps/desktop) · Electron
+- [CLI](apps/cli) · 命令行与 MCP 服务
+- [DSH 插件](packages/dsh-plugin-molio) · DeepSeek Harness 集成
+- [共享类型](packages/contracts) · TypeScript 类型定义
 
-<div align="center">
+```bash
+pnpm dev:daemon    # 仅后台服务
+pnpm dev:web       # 仅前端
+pnpm desktop:run   # 构建可直接运行的桌面版
+pnpm package:dir   # 仅生成未打包目录
+pnpm package       # 生成安装包
+pnpm test
+pnpm typecheck
+pnpm build
+pnpm test:e2e      # 先启动 pnpm dev
+```
 
-**如果 Molio 对你有帮助，欢迎给个 ⭐️ [Star](https://github.com/zhuzhaoyun/Molio) 支持一下！**
+</details>
 
-[⭐ Star](https://github.com/zhuzhaoyun/Molio) · [🐛 反馈问题](https://github.com/zhuzhaoyun/Molio/issues) · [💡 功能建议](https://github.com/zhuzhaoyun/Molio/issues)
+## 帮助与社区
 
-</div>
+[官网](https://molio.cn/) · [视频教程](https://molio.cn/help.html) · [反馈问题或建议](https://github.com/zhuzhaoyun/Molio/issues/new/choose) · [定制服务](https://molio.cn/enterprise.html)
+
+<details>
+<summary>macOS 提示无法打开怎么办？</summary>
+
+请先查看[最新版本说明](https://github.com/zhuzhaoyun/Molio/releases/latest)中的 macOS 安装提示。如果仍然无法打开，请在[反馈问题](https://github.com/zhuzhaoyun/Molio/issues/new/choose)时附上系统版本、芯片型号和完整报错。
+
+</details>
+
+<details>
+<summary>扫码加入微信交流群</summary>
+
+<img src="apps/landing-page/images/qrcode.png" width="180" alt="微信交流群二维码">
+
+</details>
+
+欢迎提交 Pull Request。分支、测试和评审要求见[团队贡献规则](AGENTS.md#团队贡献规则)。
+
+感谢 [multica](https://github.com/multica-ai/multica) 和 [WeKnora](https://github.com/Tencent/WeKnora) 带来的设计启发，以及 [doocs/md](https://github.com/doocs/md) 和 [doocs/cose](https://github.com/doocs/cose) 提供的排版与发布能力。
+
+**[Modified Apache 2.0 许可证](LICENSE)** · 包含第三方托管、商业嵌入和品牌标识相关的附加条款。
