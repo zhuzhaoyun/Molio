@@ -13,10 +13,10 @@
   "name": "Molio",
   "alternateName": "墨流",
   "url": "https://molio.cn",
-  "logo": "https://molio.cn/images/logo.png",
+  "logo": "https://molio.cn/images/home/logo-mark.png",
   "description": "本地优先的开源 AI 知识库与知识图谱桌面应用",
   "sameAs": [
-    "https://github.com/your-org/molio"
+    "https://github.com/zhuzhaoyun/Molio"
   ]
 }
 </script>
@@ -31,7 +31,7 @@
   "@type": "SoftwareApplication",
   "name": "Molio",
   "alternateName": "墨流",
-  "operatingSystem": "Windows, macOS, Linux",
+  "operatingSystem": "Windows x64, macOS (Apple silicon, arm64)",
   "applicationCategory": "KnowledgeManagementApplication",
   "offers": {
     "@type": "Offer",

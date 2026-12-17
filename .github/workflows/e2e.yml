@@ -46,6 +46,9 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
 
+      - name: Run landing page tests and download E2E
+        run: node --test apps/landing-page/test/*.test.mjs apps/landing-page/test/download.e2e.mjs
+
       - name: Run full E2E suite (P0+P1+P2)
         run: npx playwright test
         working-directory: apps/web
