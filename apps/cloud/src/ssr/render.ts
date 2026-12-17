@@ -600,7 +600,7 @@ ${FOOTER}
 <script src="/auth.js?v=20260824a"></script>
 <script src="/pay.js?v=20261103-copylink"></script>
 <script src="/resource-hydrate.js?v=20260901a"></script>
-<script src="/shared.js?v=20261214c"></script>
+<script src="/shared.js?v=20261218a"></script>
 ${ANALYTICS}
 </body>
 </html>`;
@@ -627,7 +627,7 @@ ${NAV}
   <div class="tip-box">你访问的资源不存在或已下架。<a href="/resources.html">返回资源库 →</a></div>
 </main>
 ${FOOTER}
-<script src="/shared.js?v=20261214c"></script>
+<script src="/shared.js?v=20261218a"></script>
 </body>
 </html>`;
 }
@@ -894,7 +894,7 @@ ${FOOTER}
   if (window.MolioAuth && window.MolioAuth.refreshLabels) window.MolioAuth.refreshLabels();
 })();
 </script>
-<script src="/shared.js?v=20261214c"></script>
+<script src="/shared.js?v=20261218a"></script>
 ${ANALYTICS}
 </body>
 </html>`;

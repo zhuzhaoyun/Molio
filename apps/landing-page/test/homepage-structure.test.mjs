@@ -157,9 +157,9 @@ test('首页降噪：删除旧淡线框世界、右侧四点导航与 extensions
 test('脚本装载顺序：styles.css → home.css → auth.js → shared.js → home-download.js，全部带新版本查询串', () => {
   const at = (s) => html.indexOf(s);
   const stylesAt = at('styles.css?v=20261214d');
-  const homeAt = at('home.css?v=20261214g');
-  const sharedAt = at('shared.js?v=20261214c');
-  const dlAt = at('home-download.js?v=20261214c');
+  const homeAt = at('home.css?v=20261218a');
+  const sharedAt = at('shared.js?v=20261218a');
+  const dlAt = at('home-download.js?v=20261218a');
   assert.ok(stylesAt > -1, 'styles.css 带新查询串');
   assert.ok(homeAt > stylesAt, 'home.css 必须在 styles.css 之后加载');
   assert.ok(sharedAt > homeAt, 'shared.js 带新查询串');

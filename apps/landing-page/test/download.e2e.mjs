@@ -18,8 +18,8 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function open(t, { width = 1440, search = '', ua = 'Macintosh', hints, fail, html, motion = 'reduce', file = 'index.html' }) {
-  const page = await browser.newPage({ viewport: { width, height: 900 }, userAgent: ua, reducedMotion: motion });
+async function open(t, { width = 1440, height = 900, touch = false, search = '', ua = 'Macintosh', hints, fail, html, motion = 'reduce', file = 'index.html' }) {
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, userAgent: ua, reducedMotion: motion });
   t.after(() => { if (!page.isClosed()) return page.close(); });
   page.setDefaultTimeout(3000);
   const errors = [];
@@ -120,6 +120,165 @@ for (const [device, options, target, active] of [
   });
 }
 
+// Check before Playwright can auto-scroll a clipped link into view.
+async function assertDownloadTargets(page) {
+  const links = page.locator('.top-nav [data-split-items] a');
+  const targets = await links.evaluateAll(items => items.map(item => {
+    const { x, y, width, height } = item.getBoundingClientRect();
+    const hit = dy => item.contains(document.elementFromPoint(x + width / 2, y + dy));
+    return { visible: x >= 0 && x + width <= innerWidth && hit(2) && hit(height / 2) && hit(height - 2),
+      href: item.getAttribute('href'), x: x + width / 2, y: y + height / 2 };
+  }));
+  assert.deepEqual(targets.map(t => t.visible), [true, true, true, true]);
+  return targets;
+}
+
+for (const [width, height] of [
+  [390, 844], [320, 568], [375, 667], [320, 320], [390, 360], [568, 320],
+  [720, 430], [721, 540], [740, 320], [844, 390], [1280, 800],
+]) {
+  test('nav download targets ' + width + 'x' + height, async t => {
+    const touch = width <= 720 || height <= 390;
+    const page = await open(t, { width, height, touch, ua: touch ? 'iPhone' : 'Macintosh' });
+    const nav = page.locator('.top-nav');
+    const toggle = nav.locator('[data-split-toggle]');
+    // Record installer activation without leaving the offline test page.
+    await page.evaluate(() => {
+      document.querySelector('.top-nav').addEventListener('click', event => {
+        const link = event.target.closest('a[data-dl]');
+        if (!link) return;
+        event.preventDefault();
+        document.body.dataset.installer = link.href;
+      });
+    });
+    for (let i = 0; i < 4; i++) {
+      if (width <= 720) await nav.locator('.nav-toggle').tap();
+      if (touch) await toggle.tap();
+      else await toggle.click();
+      const targets = await assertDownloadTargets(page);
+      if (i === 0) await screenshot(page, 'nav-' + width + 'x' + height);
+      const { x, y, href } = targets[i];
+      if (touch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      if (i < 2) {
+        assert.ok(href.endsWith(i === 0 ? '-windows.exe' : '-mac-arm64.dmg'));
+        assert.equal(await page.locator('body').getAttribute('data-installer'), href);
+      } else {
+        assert.equal(new URL(page.url()).hash, i === 2 ? '#download-intel' : '#download-docker');
+      }
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      if (width <= 720) assert.equal(await nav.locator('.nav-toggle').getAttribute('aria-expanded'), 'false');
+    }
+  });
+}
+
+async function assertFocused(locator) {
+  assert.ok(await locator.evaluate(el => el === document.activeElement), 'Expected focus on ' + locator);
+}
+
+async function assertVisibleFocus(locator) {
+  await assertFocused(locator);
+  assert.ok(await locator.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [2, height / 2, height - 2].every(dy =>
+      el.contains(document.elementFromPoint(x + width / 2, y + dy)));
+  }), 'Focused element is clipped: ' + locator);
+}
+
+for (const [width, height] of [[320, 320], [390, 360], [568, 320], [740, 320]]) {
+  test('short screen keyboard focus ' + width + 'x' + height, async t => {
+    const page = await open(t, { width, height });
+    const nav = page.locator('.top-nav');
+    const button = nav.locator('.nav-toggle');
+    const toggle = nav.locator('[data-split-toggle]');
+    if (width <= 720) await button.press('Enter');
+    await toggle.press('Space');
+    await assertVisibleFocus(toggle);
+    await assertDownloadTargets(page);
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    for (const link of await nav.locator('[data-split-items] a').all()) {
+      await page.keyboard.press('Tab');
+      await assertVisibleFocus(link);
+    }
+    await page.keyboard.press('Escape');
+    await assertVisibleFocus(toggle);
+    if (width <= 720) {
+      await page.keyboard.press('Escape');
+      await assertVisibleFocus(button);
+    }
+  });
+}
+
+for (const [area, width, primary] of [
+  ['.top-nav', 390, true], ['.top-nav', 390, false], ['.top-nav', 1280, false], ['#hero', 390, false],
+]) {
+  test('installer keyboard focus ' + area + ' at ' + width + (primary ? ' primary' : ' submenu'), async t => {
+    const page = await open(t, { width, search: '?os=win' });
+    // Exercise native link activation with an offline attachment, without cancelling the click.
+    await page.route('**/releases/v1.2.3/*.exe', route => route.fulfill({
+      headers: { 'Content-Disposition': 'attachment; filename="test.exe"' },
+      contentType: 'application/octet-stream', body: 'fixture',
+    }));
+    const mobileNav = area === '.top-nav' && width <= 720;
+    const button = page.locator('.nav-toggle');
+    const toggle = page.locator(area + ' [data-split-toggle]');
+    if (mobileNav) await button.press('Enter');
+    if (primary) {
+      await page.locator(area + ' [data-dl-primary]').focus();
+    } else {
+      await toggle.press('Enter');
+      await page.keyboard.press('Tab');
+      await assertFocused(page.locator(area + ' [data-split-items] [data-dl="win"]'));
+    }
+    const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    assert.ok(download.url().endsWith('-windows.exe'));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    if (mobileNav) assert.equal(await button.getAttribute('aria-expanded'), 'false');
+    await assertVisibleFocus(mobileNav ? button : toggle);
+  });
+}
+
+test('mobile nav keyboard order and nested Escape', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  const nav = page.locator('.top-nav');
+  const button = nav.locator('.nav-toggle');
+  const toggle = nav.locator('[data-split-toggle]');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await assertFocused(nav.locator('.nav-link').first());
+  await page.keyboard.press('Shift+Tab');
+  await assertFocused(button);
+  for (const item of await nav.locator('.nav-links a:visible, .nav-links button:visible').all()) {
+    await page.keyboard.press('Tab');
+    await assertFocused(item);
+  }
+  await assertFocused(toggle);
+  assert.equal(await toggle.getAttribute('aria-controls'), await nav.locator('[data-split-items]').getAttribute('id'));
+  await page.keyboard.press('Space');
+  await assertDownloadTargets(page);
+  for (const link of await nav.locator('[data-split-items] a').all()) {
+    await page.keyboard.press('Tab');
+    await assertFocused(link);
+  }
+  await page.keyboard.press('Escape');
+  await assertFocused(toggle);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await button.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Escape');
+  await assertFocused(button);
+  assert.equal(await button.getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press('Space');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await assertFocused(toggle);
+  assert.equal(await button.getAttribute('aria-expanded'), 'true');
+  await page.keyboard.press('Tab');
+  await assertFocused(page.locator('#hero [data-dl-primary]'));
+  assert.equal(await button.getAttribute('aria-expanded'), 'false');
+});
+
 test('导航和首屏的下载菜单使用与下载区相同的矢量图标，文字左对齐', async t => {
   const page = await open(t, { width: 1280, hints: { platform: 'macOS', architecture: 'arm' } });
   const platforms = ['win', 'mac-arm64', 'mac-intel', 'linux'];
@@ -201,7 +360,12 @@ for (const width of [375, 768, 1280]) {
       const link = nav.locator('.nav-download');
       assert.ok(await link.isVisible(), file);
       assert.equal(await link.evaluate(a => a.pathname + a.hash), '/index.html#download');
-      if (width < 720) await page.keyboard.press('Escape');
+      if (width < 720) {
+        await page.keyboard.press('Tab');
+        await assertFocused(nav.locator('.nav-link').first());
+        await page.keyboard.press('Escape');
+        await assertFocused(nav.locator('.nav-toggle'));
+      }
       if (file === 'resources.html') {
         const widths = width === 768 ? [320, 620, 621, 768] : [width];
         for (const w of widths) {

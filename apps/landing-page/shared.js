@@ -179,11 +179,16 @@
     btn.setAttribute('aria-label', '打开菜单');
     btn.setAttribute('aria-expanded', 'false');
     btn.innerHTML = '<span class="nav-toggle-bar"></span><span class="nav-toggle-bar"></span><span class="nav-toggle-bar"></span>';
-    inner.appendChild(btn);
+    // 按钮先于链接，展开后 Tab 自然进入导航，Shift+Tab 可回到按钮。
+    if (!links.id) links.id = 'site-nav-links';
+    btn.setAttribute('aria-controls', links.id);
+    links.before(btn);
 
     function setOpen(open) {
       nav.classList.toggle('nav-open', open);
       btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-label', open ? '关闭菜单' : '打开菜单');
+      if (!open) links.dispatchEvent(new Event('nav-close'));
     }
 
     btn.addEventListener('click', function (e) {
@@ -193,14 +198,22 @@
 
     // 点击链接 / 登录入口后收起面板
     links.addEventListener('click', function (e) {
-      if (e.target.closest('a') || e.target.closest('.nav-auth-btn')) setOpen(false);
+      if (!e.target.closest('a, .nav-auth-btn')) return;
+      const download = nav.classList.contains('nav-open') && e.target.closest('a[data-dl], a[data-platform]');
+      setOpen(false);
+      if (download) btn.focus();
     });
 
     document.addEventListener('click', function (e) {
       if (nav.classList.contains('nav-open') && !nav.contains(e.target)) setOpen(false);
     });
+    document.addEventListener('focusin', function (e) {
+      if (nav.classList.contains('nav-open') && !nav.contains(e.target)) setOpen(false);
+    });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape' || !nav.classList.contains('nav-open')) return;
+      setOpen(false);
+      btn.focus();
     });
 
     const mq = window.matchMedia('(min-width: 721px)');

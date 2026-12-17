@@ -37,6 +37,16 @@ test('官网不把本地保存等同于所有处理均离线', () => {
   }
 });
 
+test('隐私页区分验证码失效与记录删除，不承诺未经验证的清理期限', () => {
+  const html = read('privacy.html');
+  const item = label => html.split('<strong>' + label + '</strong>')[1].split('</li>')[0];
+  assert.match(item('访问 IP 地址'), /验证码记录/);
+  assert.match(item('验证码记录'), /哈希.*默认 5 分钟后失效/);
+  assert.match(item('验证码记录'), /限频|限制发送频率/);
+  assert.match(item('验证码记录'), /运维.*清理/);
+  assert.doesNotMatch(item('访问 IP 地址') + item('验证码记录'), /[7七]\s*天|同步清理|定期清理|自动清理|到期删除/);
+});
+
 test('中英文 README 与首页安装包名、发布架构及模型处理说明一致', () => {
   const { build } = JSON.parse(read('../desktop/package.json'));
   for (const [os, arch] of [['win', 'x64'], ['mac', 'arm64']]) {
@@ -81,7 +91,7 @@ test('品牌图标使用正方形商标，所有静态分页保留统一页脚�
     }
     assert.doesNotMatch(footer, /help\.html#step-|<br>/, file);
     assert.ok(html.includes('styles.css?v=20261214d'), file);
-    assert.ok(html.includes('shared.js?v=20261214c'), file);
+    assert.ok(html.includes('shared.js?v=20261218a'), file);
   }
 });
 

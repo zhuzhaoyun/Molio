@@ -288,29 +288,42 @@
       const holder = toggle.closest('[data-split-menu]') || toggle.parentElement;
       const menu = holder && holder.querySelector('[data-split-items]');
       if (!menu) return;
+      const panel = holder.closest('.nav-links');
 
       function setOpen(open) {
         toggle.setAttribute('aria-expanded', String(open));
-        if (open) menu.removeAttribute('hidden');
-        else menu.setAttribute('hidden', '');
+        menu.hidden = !open;
+        // 只滚动导航面板。即使菜单因大字号换行，也保留按钮和焦点轮廓。
+        if (open && panel && panel.closest('.nav-open')) {
+          const offset = toggle.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+          panel.scrollTop += offset - 4;
+        }
       }
+      if (panel) panel.addEventListener('nav-close', function () { setOpen(false); });
       function isOpen() { return !menu.hasAttribute('hidden'); }
 
       toggle.addEventListener('click', function (e) {
         e.stopPropagation();
         setOpen(!isOpen());
       });
-      toggle.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && isOpen()) { setOpen(false); toggle.focus(); }
+      holder.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || !isOpen()) return;
+        e.stopPropagation();
+        setOpen(false);
+        toggle.focus();
       });
       menu.addEventListener('click', function (e) {
-        if (e.target.closest('a, button')) setOpen(false);
+        const item = e.target.closest('a, button');
+        if (!item) return;
+        setOpen(false);
+        // 安装包下载后仍停在当前页。移动导航由外层菜单恢复焦点。
+        if (item.hasAttribute('data-dl') && !holder.closest('.nav-open')) toggle.focus();
       });
       doc.addEventListener('click', function (e) {
         if (isOpen() && !holder.contains(e.target)) setOpen(false);
       });
-      doc.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && isOpen()) { setOpen(false); toggle.focus(); }
+      doc.addEventListener('focusin', function (e) {
+        if (isOpen() && !holder.contains(e.target)) setOpen(false);
       });
     });
   }
