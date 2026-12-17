@@ -15,6 +15,23 @@ function collectEvents(kind: string, lines: string[]): AgentEvent[] {
 
 describe('json-event-stream dispatcher', () => {
   describe('codex events', () => {
+    it('deduplicates tool ids and failures within a run, never across runs', () => {
+      const tool = JSON.stringify({ type: 'item.started', item: {
+        type: 'command_execution', id: 'item_0', command: 'pwd',
+      } });
+      for (const message of ['401 Unauthorized', 'model not found']) {
+        const events = collectEvents('codex', [
+          tool, tool,
+          JSON.stringify({ type: 'error', message }),
+          JSON.stringify({ type: 'turn.failed', error: { message } }),
+        ]);
+        assert.deepEqual(events, [
+          { type: 'tool_use', id: 'item_0', name: 'Bash', input: { command: 'pwd' } },
+          { type: 'error', message },
+        ]);
+      }
+    });
+
     it('should parse thread.started as status', () => {
       const events = collectEvents('codex', [
         JSON.stringify({ type: 'thread.started' }),

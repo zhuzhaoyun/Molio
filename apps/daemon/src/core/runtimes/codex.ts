@@ -6,12 +6,7 @@ export const codexAgentDef: RuntimeAgentDef = {
   bin: 'codex',
   versionArgs: ['--version'],
 
-  fallbackModels: [
-    { id: 'default', label: 'Default' },
-    { id: 'o3', label: 'o3' },
-    { id: 'o4-mini', label: 'o4-mini' },
-    { id: 'gpt-4.1', label: 'gpt-4.1' },
-  ],
+  fallbackModels: [],
 
   buildArgs: (_prompt, options = {}, runtimeContext = {}) => {
     const needsDanger = process.platform === 'win32'
