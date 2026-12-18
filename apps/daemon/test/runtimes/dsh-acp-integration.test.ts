@@ -1,6 +1,8 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import type { AgentEvent } from '@molio/contracts';
 import { RunManager } from '../../src/core/RunManager.js';
 import { getAgentDef } from '../../src/core/runtimes/registry.js';
@@ -29,12 +31,17 @@ const fakeDshPath = join(
  */
 describe('RunManager ACP integration (dsh)', () => {
   let runManager: RunManager;
+  let cfgDir = '';
   const origEnv = { ...process.env };
 
   beforeEach(() => {
     runManager = new RunManager({}, (id) => assert.equal(id, 'dsh'));
     // launch.ts computes envKey as `${def.id.toUpperCase()}_BIN` = 'DSH_BIN'
     process.env['DSH_BIN'] = fakeDshPath;
+    // createRun 过 aiPermissionMode 闸门（读 config.json）——隔离真实
+    // ~/.molio，否则开发者本机切到 readonly 后本套件全红（缺文件 = full）。
+    cfgDir = fs.mkdtempSync(join(os.tmpdir(), 'molio-dsh-cfg-'));
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
     // Fast ACP timeouts so a blocked/hung fake fails the test quickly.
     // Idle must tolerate slow spawns under full-suite parallel load (cmd wrapper
     // → node → .mjs can exceed 500ms before initialize replies on a busy box);
@@ -45,6 +52,7 @@ describe('RunManager ACP integration (dsh)', () => {
 
   afterEach(() => {
     runManager.cancelAll();
+    fs.rmSync(cfgDir, { recursive: true, force: true });
     process.env = { ...origEnv };
   });
 
