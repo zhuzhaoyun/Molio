@@ -99,7 +99,8 @@ export default function App() {
   const agentsUnavailable = !agentsLoading && Boolean(agentsError);
   const navigate = useNavigate();
   const location = useLocation();
-  const [defaultAgentId, setDefaultAgentId] = useState<string | null>(null);
+  const previousDefault = useRef<string | null>(null);
+  const [configFailed, setConfigFailed] = useState(false);
   // 当前 runtime 选择迁移到 chatRuntimeStore（composer 的 runtime/model pill 与
   // App 共享同一事实源）；此处只订阅 agentId，往下喂给 KbChatSessionsProvider（各会话控制器
   // 与知识库页共用）——App 级 useChat 已于 L2a 退役。
@@ -248,50 +249,32 @@ export default function App() {
     return unsub;
   }, [navigate]);
 
-  // Load config once into the shared store (mount). refresh() never throws —
-  // a down daemon just leaves the snapshot null and the UI keeps its fallbacks.
-  useEffect(() => {
-    void configStore.refresh();
+  // 未读到配置不等于从未选过默认值。路由切换后重新读取设置，失败时保留已有快照。
+  const refreshConfig = useCallback(() => {
+    setConfigFailed(false);
+    void configStore.refresh().then(snapshot => setConfigFailed(!snapshot));
   }, []);
+  useEffect(refreshConfig, [location.pathname, refreshConfig]);
 
-  // Resolve the active agent once both agents and config are loaded.
+  const defaultId = typeof config?.defaultAgentId === 'string' ? config.defaultAgentId : null;
   useEffect(() => {
-    if (selectedAgent) return;
-    if (agents.length === 0) return;
-
-    if (defaultAgentId) {
-      if (agents.some((a) => a.id === defaultAgentId && a.available)) {
-        chatRuntimeStore.setAgentId(defaultAgentId);
-      }
-      return;
+    if (!config || agentsLoading || agentsError) return;
+    const changed = previousDefault.current !== defaultId;
+    previousDefault.current = defaultId;
+    // 用户在输入框临时切换的运行时，只有设置页更改了默认值才覆盖。
+    if (!changed && selectedAgent && agents.some(a => a.available && a.id === selectedAgent)) return;
+    const choice = agents.find(a => a.available && (!defaultId || a.id === defaultId));
+    chatRuntimeStore.setAgentId(choice?.id ?? null);
+    if (choice && !defaultId) {
+      const patch = { defaultAgentId: choice.id };
+      void api.updateConfig(patch).then(() => {
+        if (configStore.getConfig()?.defaultAgentId) return;
+        // 首次自动写回只是确认默认值，不能覆盖请求期间用户在输入框的新选择。
+        previousDefault.current = choice.id;
+        configStore.applyPatch(patch);
+      }).catch(() => {});
     }
-
-    const firstAvailable = agents.find((a) => a.available);
-    if (firstAvailable) {
-      chatRuntimeStore.setAgentId(firstAvailable.id);
-      setDefaultAgentId(firstAvailable.id);
-      api.updateConfig({ defaultAgentId: firstAvailable.id }).catch(() => {});
-    }
-  }, [agents, defaultAgentId, selectedAgent]);
-
-  // Re-read config on navigation (e.g. back from Settings where the user may
-  // have changed the default agent). Goes through the shared store — the
-  // in-flight dedup collapses this with any concurrent refresh.
-  useEffect(() => {
-    void configStore.refresh();
-  }, [location.pathname]);
-
-  // Sync defaultAgentId/selectedAgent whenever the stored config's default
-  // changes (replaces the old pathname-keyed getConfig().then(...) handler).
-  const cfgDefaultAgentId = config?.['defaultAgentId'];
-  useEffect(() => {
-    const id = typeof cfgDefaultAgentId === 'string' ? cfgDefaultAgentId : null;
-    if (!id || id === defaultAgentId) return;
-    setDefaultAgentId(id);
-    if (agents.some((a) => a.id === id && a.available)) {
-      chatRuntimeStore.setAgentId(id);
-    }
-  }, [cfgDefaultAgentId, defaultAgentId, agents]);
+  }, [agents, agentsLoading, agentsError, config, defaultId, selectedAgent]);
 
   // Load vaults into the shared store on mount
   useEffect(() => {
@@ -327,17 +310,17 @@ export default function App() {
   // applyPatch so the snapshot never goes stale between refreshes.
   useEffect(() => {
     const cwd = activeVault?.path;
-    if (!cwd) return;
+    if (!cwd || activeVault?.pathMissing) return;
     void configStore.refresh()
       .then((cfg) => {
         if (!cfg) return;
         if ((cfg as { defaultCwd?: string }).defaultCwd === cwd) return;
-        return api.updateConfig({ ...cfg, defaultCwd: cwd }).then(() => {
+        return api.updateConfig({ defaultCwd: cwd }).then(() => {
           configStore.applyPatch({ defaultCwd: cwd });
         });
       })
       .catch(() => {});
-  }, [activeVault?.path]);
+  }, [activeVault?.path, activeVault?.pathMissing]);
 
   /**
    * 全屏态「最小化」：会话降级回悬浮面板，并把用户送回他来的地方。
@@ -450,8 +433,19 @@ export default function App() {
               }
             />
             <Route path="/knowledge" element={
-            <KnowledgeBasePage agentId={selectedAgent} chatPanelRef={kbChatPanelRef} />
-          } />
+              <KnowledgeBasePage
+                agentId={selectedAgent}
+                chatPanelRef={kbChatPanelRef}
+                runtimeStatus={
+                  agentsUnavailable || (!config && configFailed) ? 'failed'
+                    : agentsLoading || !config ? 'loading'
+                    : selectedAgent ? 'ready'
+                    : defaultId ? 'unavailable'
+                    : hasNoUsableAgent ? 'missing' : 'loading'
+                }
+                onRetryRuntime={() => { refreshConfig(); refreshAgents(); }}
+              />
+            } />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/me" element={<AccountPage />} />
             <Route path="/resources" element={<ResourcesPage />} />

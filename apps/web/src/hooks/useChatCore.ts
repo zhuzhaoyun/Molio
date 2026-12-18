@@ -42,6 +42,8 @@ export interface ChatMessage {
    *  「过程叙事」（done < 最终工具数，进工作块）与「最终答案」（其余，进正文）。 */
   segments?: { text: string; done: number }[];
   streaming?: boolean;
+  /** Only a live, successful turn can advance the first-run guide. */
+  turnSucceeded?: boolean;
   /** Model that ran this reply — captured from the status event (best-effort). */
   model?: string;
   /** Completion instant — set on any terminal event (turn_end / usage / error). */
@@ -932,7 +934,7 @@ function updateWithEvent(
 
       case 'turn_end':
         if (event.stopReason === 'tool_use') return msg;
-        return clearRepairing({ ...msg, streaming: false, finishedAt: Date.now() });
+        return clearRepairing({ ...msg, streaming: false, turnSucceeded: event.stopReason === 'end_turn', finishedAt: Date.now() });
 
       case 'error':
         // Keep error separate from content so historical messages don't carry
@@ -962,7 +964,7 @@ function updateWithEvent(
     runId = null;
     const finalized = messages.map((msg) =>
       msg.id === assistantId
-        ? { ...msg, streaming: false, finishedAt: msg.finishedAt ?? Date.now() }
+        ? { ...msg, streaming: false, turnSucceeded: event.label === 'completed' && msg.turnSucceeded !== false, finishedAt: msg.finishedAt ?? Date.now() }
         : msg
     );
     return { ...prev, messages: finalized, isRunning, runId, runAgentId: null, activity: null };

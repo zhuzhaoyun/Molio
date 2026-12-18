@@ -282,7 +282,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       {/* 产物卡：移入消息内，逐消息 provenance */}
       <WorkCompleteBanner tools={message.tools ?? []} />
 
-      <SourceChips tools={message.tools ?? []} />
+      <SourceChips tools={message.tools ?? []} guide={highlightSave} />
       {message.streaming && <span className="streaming-cursor" />}
 
       {!hasWorkBlock && message.usage && (

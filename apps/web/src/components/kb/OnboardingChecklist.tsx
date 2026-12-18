@@ -2,10 +2,8 @@
  * First-run activation checklist.
  *
  * Five real milestones that mirror the product's main loop: your library is
- * ready, a note is open, your own material is imported, it answered a question,
- * and the answer is saved back. Two of them complete automatically on the sample
- * vault path — the remaining three are the parts a new user cannot discover by
- * looking around (import, ask, save-back).
+ * ready, a note is open, material is chosen, a question is answered, and the
+ * answer is saved back. The open note can stand in for a new import.
  *
  * The next action is a filled button sitting next to the step markers, not a
  * far-right text link: a quiet 36px line of grey text is easy to scroll past,
@@ -19,13 +17,17 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import { useI18n } from '../../i18n';
+import { kbChatSessionsStore } from '../../stores/kbChatSessionsStore';
 import { onboardingStore, type OnboardingSteps } from '../../stores/onboardingStore';
+
+export type RuntimeStatus = 'loading' | 'failed' | 'missing' | 'unavailable' | 'ready';
 
 interface Props {
   hasVault: boolean;
-  /** No usable agent: the ask step's real action is configuring one, which
-   *  only the checklist can surface in place. */
-  noRuntime: boolean;
+  hasNote: boolean;
+  hasSampleFiles: boolean;
+  runtimeStatus: RuntimeStatus;
+  onRetryRuntime?: () => void;
   onImport: () => void;
   onAsk: () => void;
   onBuildWiki: () => void;
@@ -44,7 +46,10 @@ const STEPS = [
 
 export function OnboardingChecklist({
   hasVault,
-  noRuntime,
+  hasNote,
+  hasSampleFiles,
+  runtimeStatus,
+  onRetryRuntime,
   onImport,
   onAsk,
   onBuildWiki,
@@ -59,6 +64,9 @@ export function OnboardingChecklist({
     onboardingStore.getState,
   );
   const [expanded, setExpanded] = useState(false);
+  const sampleOpen = useSyncExternalStore(kbChatSessionsStore.subscribe, () =>
+    hasSampleFiles && kbChatSessionsStore.isPanelOpen()
+    && kbChatSessionsStore.getActiveSession()?.filePath === '开始使用.md');
 
   if (!state || !hasVault) return null;
   if (state.status === 'dismissed') return null;
@@ -129,30 +137,34 @@ export function OnboardingChecklist({
   const doneCount = STEPS.filter(([key]) => steps[key]).length;
   const firstPending = STEPS.findIndex(([key]) => !steps[key]);
 
-  let next: 'import' | 'ask' | 'runtime' | 'save' | null = null;
-  if (!steps.openOrImport || !steps.import) next = 'import';
-  else if (!steps.ask) next = noRuntime ? 'runtime' : 'ask';
-  else if (!steps.save) next = 'save';
+  // 已打开的笔记（包括示例库入口）本身就是可选资料，无需再导入一份。
+  const canUseNote = hasNote && !steps.import && !steps.ask;
+  const next = !steps.import && !canUseNote ? 'import'
+    : !steps.ask ? runtimeStatus : 'save';
+  const hintKey = {
+    import: 'kb.onboarding.nextImport',
+    ready: sampleOpen ? 'kb.onboarding.sampleSend'
+      : hasSampleFiles ? 'kb.onboarding.sampleHint' : 'kb.onboarding.nextAsk',
+    loading: 'kb.onboarding.loading',
+    failed: 'kb.onboarding.failed',
+    missing: 'kb.onboarding.nextRuntime',
+    unavailable: 'kb.onboarding.unavailable',
+    save: 'kb.onboarding.nextSave',
+  }[next];
 
-  const hintKey =
-    next === 'import'
-      ? 'kb.onboarding.nextImport'
-      : next === 'ask'
-        ? 'kb.onboarding.nextAsk'
-        : next === 'runtime'
-          ? 'kb.onboarding.nextRuntime'
-          : next === 'save'
-            ? 'kb.onboarding.nextSave'
-            : null;
-
-  const cta =
-    next === 'import'
-      ? { label: 'kb.onboarding.actionImport', action: onImport }
-      : next === 'ask'
-        ? { label: 'kb.onboarding.actionAsk', action: onAsk }
-        : next === 'runtime'
-          ? { label: 'kb.onboarding.actionConfigureAi', action: onOpenRuntimeSettings }
-          : null;
+  const cta = {
+    import: { label: 'kb.onboarding.actionImport', action: onImport },
+    ready: sampleOpen ? null : {
+      label: hasSampleFiles ? 'kb.onboarding.askSample'
+        : canUseNote ? 'kb.onboarding.askCurrent' : 'kb.onboarding.actionAsk',
+      action: onAsk,
+    },
+    missing: { label: 'kb.onboarding.actionConfigureAi', action: onOpenRuntimeSettings },
+    unavailable: { label: 'kb.onboarding.changeAi', action: onOpenRuntimeSettings },
+    failed: { label: 'kb.onboarding.retry', action: onRetryRuntime },
+    loading: null,
+    save: null,
+  }[next];
 
   return (
     <div className="kb-onboarding" data-testid="kb-onboarding">
@@ -202,24 +214,22 @@ export function OnboardingChecklist({
           </button>
         </div>
 
-        {hintKey && (
-          <>
-            <span className="kb-onboarding__hint">{t(hintKey)}</span>
-            {/* 换动作时 key 变化 → 重新挂载，让呼吸环从周期起点重播一遍。 */}
-            {cta && (
-              <button
-                key={next}
-                type="button"
-                // 其余步骤的动画长在真实按钮上（导入 / 问答 / 保存）；
-                // 只有「先配置 AI」没有页内真实按钮，才由这颗中转键承担提示。
-                className={`kb-onboarding__cta${next === 'runtime' ? ' kb-guide-pulse--solid' : ''}`}
-                data-testid="kb-onboarding-cta"
-                onClick={cta.action}
-              >
-                {t(cta.label)}
-              </button>
-            )}
-          </>
+        <span className="kb-onboarding__hint" role="status">{t(hintKey)}</span>
+        {cta && (
+          <button
+            key={next}
+            type="button"
+            className={`kb-onboarding__cta${next === 'missing' || next === 'unavailable' ? ' kb-guide-pulse--solid' : ''}`}
+            data-testid="kb-onboarding-cta"
+            onClick={cta.action}
+          >
+            {t(cta.label)}
+          </button>
+        )}
+        {canUseNote && (
+          <button type="button" className="kb-btn kb-btn-ghost" data-testid="kb-onboarding-import" onClick={onImport}>
+            {t('kb.onboarding.actionImport')}
+          </button>
         )}
 
         <button

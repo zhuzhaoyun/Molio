@@ -46,7 +46,8 @@ function persistVaultId(id: string | null) {
 }
 
 const initialUrlVaultId = readUrlVaultId();
-let activeVaultId: string | null = initialUrlVaultId ?? readPersistedVaultId();
+let preferredVaultId = initialUrlVaultId ?? readPersistedVaultId();
+let activeVaultId = preferredVaultId;
 // A window opened with ?vault= (protocol launch from the Web Clipper, cloned
 // window, "open in new window", graph double-click) must also PERSIST that
 // choice. It used to live in memory only: the follow-up setActiveVaultId(sameId)
@@ -113,7 +114,8 @@ export const vaultStore = {
   },
 
   setActiveVaultId(id: string | null) {
-    if (activeVaultId !== id) {
+    if (activeVaultId !== id || preferredVaultId !== id) {
+      preferredVaultId = id;
       activeVaultId = id;
       persistVaultId(id);
       emit();
@@ -124,17 +126,16 @@ export const vaultStore = {
   setVaults(list: Vault[]) {
     vaults = list;
     vaultsLoaded = true;
-    // If persisted vault is still in the list, keep it
-    if (activeVaultId && !list.some((v) => v.id === activeVaultId)) {
-      // Persisted vault no longer exists — clear and fall through to auto-select
-      activeVaultId = null;
-      persistVaultId(null);
+    // 暂时不可用时保留偏好，避免列表刷新把会话和保存目标切到另一个库。
+    // 已登记但路径丢失的库仍可进入原有的重新定位流程。
+    if (!preferredVaultId) {
+      const first = list.find(v => !v.pathMissing);
+      if (first) {
+        preferredVaultId = first.id;
+        persistVaultId(first.id);
+      }
     }
-    // Auto-select first vault only if nothing is selected
-    if (!activeVaultId && list.length > 0 && list[0]) {
-      activeVaultId = list[0].id;
-      persistVaultId(activeVaultId);
-    }
+    activeVaultId = list.some(v => v.id === preferredVaultId) ? preferredVaultId : null;
     emit();
     // Sync the resolved id to the daemon so external clients (Web Clipper)
     // follow the user's selection. Idempotent — safe to call on every refresh.

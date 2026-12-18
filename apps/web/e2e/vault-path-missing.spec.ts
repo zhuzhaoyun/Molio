@@ -91,6 +91,10 @@ test('moved folder → guidance card replaces the tree and the manager row gets 
   const card = page.locator('[data-testid="kb-vault-missing-card"]');
   await expect(card).toBeVisible({ timeout: 10_000 });
   await expect(card.locator('code')).toContainText(vaultPath);
+  await expect(page.getByTestId('kb-btn-ask-tab')).toBeDisabled();
+  await expect(page.getByTestId('kb-onboarding')).toHaveCount(0);
+  await expect(page.getByTestId('kb-empty-import-cta')).toHaveCount(0);
+  await expect(page.getByTestId('kb-select-existing')).toBeVisible();
   await expect(page.locator('[data-testid="kb-vault-missing-relocate"]')).toBeVisible();
   await expect(page.locator('[data-testid="kb-vault-missing-retry"]')).toBeVisible();
   await expect(page.locator('[data-testid="kb-vault-missing-remove"]')).toBeVisible();

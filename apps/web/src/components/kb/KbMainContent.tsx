@@ -38,7 +38,7 @@ import type { ComponentType } from 'react';
 
 type BadgeIcon = ComponentType<{ size?: number; className?: string }>;
 import { useI18n } from '../../i18n';
-import { useActiveVault } from '../../stores/vaultStore';
+import { useActiveVault, useVaults } from '../../stores/vaultStore';
 import { useNavigationHistory, navigationHistoryStore } from '../../stores/navigationHistoryStore';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
@@ -273,6 +273,7 @@ export function KbMainContent({
   const [exportHeaderOn, setExportHeaderOn] = useState(readStoredHeaderOn);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const activeVault = useActiveVault();
+  const vaults = useVaults();
 
   // Routing flags — computed from extension + size + tooLarge.
   const fileName = selectedFile ? (selectedFile.split('/').pop() ?? selectedFile) : '';
@@ -1230,7 +1231,15 @@ export function KbMainContent({
       )}
 
       {/* ── Body: empty states / error / content ── */}
-      {!selectedFile ? (
+      {onOpenVaultManager && (activeVault?.pathMissing || (!vaultId && vaults.length > 0)) ? (
+        <div className="kb-empty-state">
+          <h3>{t(activeVault?.pathMissing ? 'kb.vaultMissingTitle' : 'kb.noVaultSelected')}</h3>
+          <p>{t('kb.onboarding.chooseVault')}</p>
+          <button type="button" className="wiki-cta-btn" data-testid="kb-select-existing" onClick={onOpenVaultManager}>
+            {t('kb.switchVault')}
+          </button>
+        </div>
+      ) : !selectedFile ? (
         !vaultId ? (
           <div className="kb-empty-state kb-empty-state--welcome">
             <div className="kb-empty-icon"><BookIcon size={40} /></div>

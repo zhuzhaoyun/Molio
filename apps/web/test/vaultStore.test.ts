@@ -9,7 +9,7 @@
  * restored a stale vault, and App.tsx's defaultCwd sync effect then mirrored
  * that stale vault back to the daemon — which is also why 微信入库 went to
  * the wrong vault. These tests pin: URL init persists; cold start restores;
- * stale persisted ids fall back to first-vault auto-select.
+ * stale persisted ids never cause a silent switch.
  *
  * Module state is initialized at import time, so each scenario imports a
  * FRESH instance via a distinct query string (Node ESM treats them as
@@ -82,9 +82,20 @@ describe('vaultStore init & persistence', () => {
     assert.strictEqual(storage.getItem(STORAGE_KEY), 'vault-b');
   });
 
-  it('setVaults clears a stale persisted id and auto-selects + persists the first vault', async () => {
+  it('keeps an unavailable preference across refreshes and restores it when available', async () => {
     const { store, storage } = await freshStore({ persisted: 'deleted-vault' });
+    store.setVaults([vault('vault-a')]);
     store.setVaults([vault('vault-a'), vault('vault-b')]);
+    assert.strictEqual(store.getActiveVaultId(), null);
+    assert.strictEqual(storage.getItem(STORAGE_KEY), 'deleted-vault');
+    assert.deepEqual(syncedIds, [null, null]);
+    store.setVaults([vault('vault-a'), vault('deleted-vault')]);
+    assert.strictEqual(store.getActiveVaultId(), 'deleted-vault');
+  });
+
+  it('first launch picks and persists the first usable vault', async () => {
+    const { store, storage } = await freshStore();
+    store.setVaults([{ ...vault('missing'), pathMissing: true }, vault('vault-a')]);
     assert.strictEqual(store.getActiveVaultId(), 'vault-a');
     assert.strictEqual(storage.getItem(STORAGE_KEY), 'vault-a');
   });

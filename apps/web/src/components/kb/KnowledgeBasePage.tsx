@@ -14,9 +14,8 @@ import { vaultStore, useActiveVaultId, useVaultsLoaded, useVaults } from '../../
 import { installVaultRecency } from '../../stores/vaultRecency';
 import { onboardingStore } from '../../stores/onboardingStore';
 import { harnessMode } from '../../harnessMode';
-import { useAgents } from '../../hooks/useAgents';
 import { useOnboardingHint } from '../../hooks/useOnboardingHint';
-import { OnboardingChecklist } from './OnboardingChecklist';
+import { OnboardingChecklist, type RuntimeStatus } from './OnboardingChecklist';
 import { kbChatSessionsStore } from '../../stores/kbChatSessionsStore';
 import { navigationHistoryStore } from '../../stores/navigationHistoryStore';
 import { KbFilePanel, type KbFilePanelHandle } from './KbFilePanel';
@@ -46,7 +45,11 @@ import { BookIcon, ChatIcon, StethoscopeIcon } from '../icons';
 import { openInNewWindow } from '../../utils/openWindow';
 import { shouldReuseWindowOnVaultSwitch } from '../../utils/vaultSwitchWindow';
 
+const SAMPLE_FILES = ['夜读会/活动方案.md', '夜读会/场地踏勘.md', '夜读会/会议纪要.md'] as const;
+
 interface KnowledgeBasePageProps {
+  runtimeStatus?: RuntimeStatus;
+  onRetryRuntime?: () => void;
   agentId: string | null;
   /** App 层持有的悬浮面板句柄（KbChatSessionsPanel 常驻 App，ref 由 App 下发） */
   chatPanelRef?: React.RefObject<KbChatSessionsPanelHandle | null>;
@@ -65,7 +68,7 @@ function resolveUrlFileNavigation(
   const filePath = searchParams.get('file');
   if (!filePath || kb.vaults.length === 0) return null;
 
-  const vaultId = searchParams.get('vault') || kb.activeVault?.id || kb.vaults[0]?.id || null;
+  const vaultId = searchParams.get('vault') || kb.activeVault?.id || null;
   if (!vaultId) return null;
 
   return { vaultId, filePath, keepFileTab: searchParams.get('open') === 'tab' };
@@ -154,7 +157,7 @@ function buildFolderDeleteMessage(node: TreeNode, tree: TreeNode[]): string {
   return `确定删除空文件夹 "${node.name}"？`;
 }
 
-export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePageProps) {
+export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'loading', onRetryRuntime }: KnowledgeBasePageProps) {
   const { t } = useI18n();
   const kb = useKnowledge();
   // tabs store 必须按「同步可用的 activeVaultId」建，而非 kb.activeVault?.id：
@@ -230,7 +233,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     if (!state?.openFile) return;
     if (kb.vaults.length === 0) return;
 
-    const vaultId = state.vaultId || kb.activeVault?.id || kb.vaults[0]?.id;
+    const vaultId = state.vaultId || kb.activeVault?.id;
     if (!vaultId) return;
 
     setPendingUrlNav({ vaultId, filePath: state.openFile });
@@ -366,6 +369,11 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       void open({ mode, vaultId: kb.activeVault.id, vaultPath: kb.activeVault.path, ...context })
         .catch((error: Error) => showToast(error.message || '无法打开知识库对话'));
     } else if (mode === 'ask') {
+      // 沿用 v1 的 import 键记录资料选择，保留老用户进度。
+      if (context.filePath && kb.activeVault && !kb.activeVault.pathMissing) {
+        onboardingStore.markOpenOrImport();
+        onboardingStore.markImport();
+      }
       panelRef.current?.openQa({
         vaultId: kb.activeVault?.id ?? null, filePath: context.filePath ?? null, selectedText: context.selectedText ?? null,
       });
@@ -395,15 +403,16 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
   // 对着老用户错误激活引导（init 幂等，写一次 active 就再也回不去 done）。
   const storeVaults = useVaults();
 
-  // 引导动画指向真实按钮：导入 → 文件面板的导入键，提问 → 文档头的问答键，
-  // 保存 → 消息工具条。没有可用运行时的那一帧例外：提问键点了也发不出去，
-  // 此时动画仍留在 checklist 的「先配置 AI」上。
-  const { agents, loading: agentsLoading, error: agentsError } = useAgents(!harnessMode);
-  // daemon 永远会列出全部已知运行时（包括没装的），「没装」体现在 available
-  // 为 false，而不是数组为空——只判 length 会让真机上这条分流永远不生效。
-  const noRuntime =
-    !agentsLoading && !agentsError && !agents.some((a) => a.available);
+  const usableVault = !!kb.activeVault && !kb.activeVault.pathMissing;
+  const currentNote = tabs.activeTabId !== GRAPH_TAB_ID && tabs.activeTabId !== PUBLISH_TAB_ID
+    && !!kb.selectedFile && !kb.fileLoadError;
   const onboardingHint = useOnboardingHint();
+  // 旧版、定制版或用户改过的示例库未必含有这组材料。只认入口中的链接和当前库实际存在的文件。
+  const entry = kb.fileContent;
+  const hasSampleFiles = !!onboardingHint && currentNote && kb.selectedFile === '开始使用.md'
+    && entry?.path === kb.selectedFile && kb.treeVaultId === kb.activeVault?.id
+    && SAMPLE_FILES.every(path => entry.content.includes(`[[${path.slice(0, -3)}]]`)
+      && findNodeByPath(kb.tree, path)?.type === 'file');
 
   // 只在库列表首次取回时初始化：0 库 → 激活，老用户 → 直接 done。
   useEffect(() => {
@@ -411,10 +420,10 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     onboardingStore.init(storeVaults.length);
   }, [vaultsLoaded, storeVaults.length]);
 
-  // 步骤 1：有任何 vault 被选中即完成。
+  // 步骤 1：已选择且文件夹可用。
   useEffect(() => {
-    if (kb.activeVault) onboardingStore.markVault();
-  }, [kb.activeVault?.id]);
+    if (usableVault) onboardingStore.markVault();
+  }, [usableVault, kb.activeVault?.id]);
 
   const [creatingSampleVault, setCreatingSampleVault] = useState(false);
 
@@ -1395,6 +1404,18 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     }
   }, [kb.tree, kb.renameFile, tabs, showToast]);
 
+  // 仅引导中的单文件导入跟随到新资料。重命名后的相对路径也在 imported 中。
+  // 多文件不替用户选，切库后丢弃迟到的结果。
+  const guideImport = useCallback((paths: string[]) => {
+    const guide = onboardingStore.getState();
+    if (!paths.length || guide?.status !== 'active' || activeVaultId !== vaultStore.getActiveVaultId()) return;
+    onboardingStore.markOpenOrImport();
+    onboardingStore.markImport();
+    if (!guide.steps.ask && paths.length === 1 && paths[0]) {
+      handleSelectFileRef.current(paths[0], { keepFileTab: true });
+    }
+  }, [activeVaultId]);
+
   const handleImportFiles = useCallback(async (files: File[], targetDir: string) => {
     if (!kb.activeVault) return;
 
@@ -1449,10 +1470,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       const imported = result.imported.length;
       const renamed = result.renamed.length;
       const skipped = result.skipped.length;
-      if (imported + renamed > 0) {
-        onboardingStore.markOpenOrImport();
-        onboardingStore.markImport();
-      }
+      guideImport(result.imported);
 
       const parts: string[] = [];
       if (imported > 0) parts.push(`${imported} 个文件`);
@@ -1466,7 +1484,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : '无法连接到服务'}`);
     }
-  }, [kb.activeVault, kb.refreshTree, showToast]);
+  }, [kb.activeVault, kb.refreshTree, showToast, guideImport]);
 
   const handleConflictContinue = useCallback(async (strategy: 'skip' | 'replace' | 'rename') => {
     setConflictDialog({ show: false, conflicts: [] });
@@ -1482,10 +1500,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       const imported = result.imported.length;
       const renamed = result.renamed.length;
       const skipped = result.skipped.length;
-      if (imported + renamed > 0) {
-        onboardingStore.markOpenOrImport();
-        onboardingStore.markImport();
-      }
+      guideImport(result.imported);
 
       const parts: string[] = [];
       if (imported + renamed > 0) parts.push(`成功导入 ${imported + renamed} 个文件`);
@@ -1502,7 +1517,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : '无法连接到服务'}`);
     }
-  }, [kb.activeVault, kb.refreshTree, showToast]);
+  }, [kb.activeVault, kb.refreshTree, showToast, guideImport]);
 
   // ─── Save edited content ───
 
@@ -1613,8 +1628,9 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
     currentContextStore.set({
       filePath: graphActive || publishActive ? null : kb.selectedFile,
       page: 'knowledge',
+      sampleFiles: hasSampleFiles ? SAMPLE_FILES : null,
     });
-  }, [graphActive, publishActive, kb.selectedFile]);
+  }, [graphActive, publishActive, kb.selectedFile, hasSampleFiles, kb.activeVault?.id]);
 
   return (
     <div className="kb-shell">
@@ -1640,9 +1656,10 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
         onRenameComplete={handleRenameComplete}
         onRenameCancel={handleRenameCancel}
         onImportFiles={handleImportFiles}
-        onImportClick={() => kb.setShowImport(true)}
+        guideImport={onboardingHint === 'import' && !hasSampleFiles}
+        onImportClick={usableVault ? () => kb.setShowImport(true) : undefined}
         onMoveFile={handleMoveFile}
-        treeError={kb.treeError}
+        treeError={usableVault ? kb.treeError : null}
         onRetryTree={() => { void handleRefreshTree(); }}
         vaultPathMissing={kb.activeVault?.pathMissing === true}
         vaultPath={kb.activeVault?.path}
@@ -1658,8 +1675,11 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       {/* Tab Bar + Main Content */}
       <div className="kb-main-wrapper">
         {!harnessMode && <OnboardingChecklist
-          hasVault={storeVaults.length > 0}
-          noRuntime={noRuntime}
+          hasVault={usableVault}
+          hasNote={currentNote}
+          hasSampleFiles={hasSampleFiles}
+          runtimeStatus={runtimeStatus}
+          onRetryRuntime={onRetryRuntime}
           onImport={() => kb.setShowImport(true)}
           onAsk={handleOpenQa}
           onBuildWiki={() => { void handleBuildWiki(); }}
@@ -1688,10 +1708,10 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
                   无文件 = 库级问答。新手引导「提问」步的脉冲也长在这颗真实按钮上。 */}
               <button
                 type="button"
-                className={`kb-btn kb-btn-ghost${onboardingHint === 'ask' && !noRuntime ? ' kb-guide-pulse' : ''}`}
+                className={`kb-btn kb-btn-ghost${onboardingHint === 'ask' && usableVault && runtimeStatus === 'ready' ? ' kb-guide-pulse' : ''}`}
                 onClick={handleOpenQa}
-                disabled={!kb.activeVault}
-                title={kb.activeVault ? t('kb.askButton') : t('kb.cmdNeedsVault')}
+                disabled={!usableVault}
+                title={usableVault ? t('kb.askButton') : t('kb.cmdNeedsVault')}
                 data-testid="kb-btn-ask-tab"
               >
                 <ChatIcon size={14} />
@@ -1700,7 +1720,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
                 type="button"
                 className="kb-btn kb-btn-ghost"
                 onClick={handleBuildWiki}
-                disabled={!kb.activeVault}
+                disabled={!usableVault}
                 title={kb.activeVault ? t('kb.buildWiki') : t('kb.cmdNeedsVault')}
                 data-testid="kb-btn-build-wiki"
               >
@@ -1767,7 +1787,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
               blankTab={tabs.getActiveTab()?.type === 'blank'}
               onNewNote={() => handleNewFile()}
               onSearchFiles={() => setShowSearch(true)}
-              onAskAboutFile={handleOpenQa}
+              onAskAboutFile={usableVault ? handleOpenQa : undefined}
               showFileName={true}
               isEditMode={kb.isEditMode && !selectedFileReadonly}
               onToggleEdit={kb.toggleEditMode}
@@ -1961,10 +1981,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
           const imported = result.imported.length;
           const renamed = result.renamed.length;
           const skipped = result.skipped.length;
-          if (imported + renamed > 0) {
-            onboardingStore.markOpenOrImport();
-            onboardingStore.markImport();
-          }
+          guideImport(result.imported);
           const parts: string[] = [];
           if (imported + renamed > 0) parts.push(`成功导入 ${imported + renamed} 个文件`);
           if (skipped > 0) parts.push(`${skipped} 个已跳过`);
