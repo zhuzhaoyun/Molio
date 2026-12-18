@@ -43,14 +43,20 @@ describe('Launch args per permission mode', () => {
   });
 
   describe('Codex', () => {
-    it('full（缺省）：workspace-write，不含 --ignore-user-config（#478 之前）', () => {
+    it('full（缺省）：workspace-write（Windows/WSL 为 danger-full-access），不含 --ignore-user-config（#478 之前）', () => {
       const args = codexAgentDef.buildArgs('test', {}, {});
-      assert.equal(args[args.indexOf('--sandbox') + 1], 'workspace-write');
+      // 沙箱随平台（与实现同一条平台判定，#478 之前即如此）：Windows/WSL 无
+      // read-only 沙箱可用 → danger-full-access；其余平台 workspace-write。
+      // 本用例在 mac 与 Windows 两种 runner 上都会跑，期望值必须跟着平台走。
+      const expectedSandbox = process.platform === 'win32' || !!process.env['WSL_DISTRO_NAME']
+        ? 'danger-full-access'
+        : 'workspace-write';
+      assert.equal(args[args.indexOf('--sandbox') + 1], expectedSandbox);
       assert.ok(!args.includes('--ignore-user-config'));
       assert.ok(!args.includes('approval_policy'));
       assert.deepEqual(
         args.slice(0, 5),
-        ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write'],
+        ['exec', '--json', '--skip-git-repo-check', '--sandbox', expectedSandbox],
       );
     });
 
