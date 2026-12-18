@@ -1,52 +1,69 @@
-// 首页首屏几何回归测试。
-// v3 契约：知识世界铺满整屏（slice cover + 径向遮罩让出中央），
-// Slogan 与 CTA 居中浮出；宽屏不锁进居中窄柱。
+// 首页视觉系统回归测试（2026-12-14 重构版）。
+// 契约：home.css 作用域隔离（body.home）、陶土橘主按钮、系统字体栈、
+// 移动端断点齐全；styles.css 旧 body.home 死样式块已清理。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const styles = readFileSync(path.join(here, '..', 'styles.css'), 'utf8');
+const root = path.join(here, '..');
+const html = readFileSync(path.join(root, 'index.html'), 'utf8');
+const homeCssPath = path.join(root, 'home.css');
 
-const HERO = styles;
-
-test('首屏：宽屏不再使用 1440px 居中窄容器', () => {
-  assert.ok(HERO.length > 0, '必须能找到首页 Hero 样式块');
-  assert.match(HERO, /body\.home \.home-hero-inner\s*\{[^}]*?max-width:\s*none/s,
-    'Hero 容器必须 max-width: none，避免 1440px 居中窄柱');
-  assert.match(HERO, /body\.home \.home-hero-inner\s*\{[^}]*?padding-left:\s*clamp\(/s,
-    'Hero 左侧内边距必须用 clamp() 跟随视口，而不是 (100% - 1440px) / 2 的居中公式');
-  assert.doesNotMatch(HERO, /calc\(\(100%\s*-\s*var\(--max-w-home\)\)\s*\/\s*2\)/,
-    'Hero 不允许再出现 (100% - max-w-home) / 2 居中公式');
+test('装载顺序：home.css 在 styles.css 之后（各自带版本查询串）', () => {
+  const stylesAt = html.indexOf('styles.css?v=20261214d');
+  const homeAt = html.indexOf('home.css?v=20261218a');
+  assert.ok(stylesAt > -1, 'styles.css 必须带 20261214d 查询串');
+  assert.ok(homeAt > stylesAt, 'home.css 必须后于 styles.css 加载');
 });
 
-test('首屏：背景世界铺满整屏，并把中央让给 Slogan', () => {
-  assert.match(HERO, /body\.home \.home-hero-world\s*\{[^}]*?mask-image:\s*radial-gradient/s,
-    '世界必须有径向遮罩：中央近乎隐形，四周逐渐清晰');
-  assert.match(HERO, /body\.home \.hero-world-svg\s*\{[^}]*?width:\s*100%;\s*height:\s*100%/s,
-    '世界必须 slice 盖满画布，节点从四边进入，不留截图框');
-  assert.match(HERO, /body\.home \.home-hero-veil\s*\{[^}]*?radial-gradient/s,
-    '中央必须有纸色柔光，把世界推远、把 Slogan 托出来');
-  assert.match(HERO, /body\.home \.home-hero-world\s*\{[^}]*?animation:\s*worldDrift/s,
-    '世界必须有极慢漂移，制造「知识在生长」的感觉');
+test('home.css 存在且规则限定在 body.home 作用域', () => {
+  assert.ok(existsSync(homeCssPath), 'home.css 必须存在');
+  const css = readFileSync(homeCssPath, 'utf8');
+  // 除 :root 变量与 @keyframes/@media 外，类选择器必须挂在 body.home 作用域下
+  const bare = css.match(/^\.[a-z][a-z0-9-]*\s*[,{]/m);
+  assert.equal(bare, null, `发现未挂在 body.home 下的顶级类选择器：${bare ? bare[0] : ''}`);
+  assert.match(css, /body\.home/);
 });
 
-test('首屏：2560 等宽屏内容不再只占中间 1/3', () => {
-  assert.match(HERO, /@media\s*\(min-width:\s*1441px\)/,
-    '必须有 1441px 以上的宽屏断点');
-  assert.match(HERO, /@media\s*\(min-width:\s*1921px\)/,
-    '必须有超宽断点，避免 2560 屏上 Slogan 缩在中间');
-  assert.match(HERO, /body\.home \.home-hero h1\s*\{[^}]*?font-size:\s*clamp\(/s,
-    'Slogan 字号必须用 clamp() 跟随视口');
-  assert.doesNotMatch(HERO, /grid-template-columns:\s*minmax\(0,\s*1\.06fr\)/,
-    '左右分栏的列比例已随单列重排删除');
+test('全站共用首页色板和系统字体', () => {
+  const css = readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.doesNotMatch(css, /fonts\.googleapis/);
+  assert.match(css, /#FAF8F5/, '主画布 #FAF8F5');
+  assert.match(css, /#AC5737/, '陶土橘主按钮 #AC5737');
+  assert.match(css, /#6E6B64/, '辅助文字 #6E6B64（≥5.0:1，不得用 #7A776F）');
+  assert.doesNotMatch(css, /#7A776F/);
+  assert.doesNotMatch(readFileSync(homeCssPath, 'utf8'), /--seal/, '首页不再引用印章红变量');
 });
 
-test('资源屏：卡片随视口自动列数，文案不截断', () => {
-  assert.match(HERO, /body\.home \.home-resources-grid\s*\{[^}]*?grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(240px,\s*1fr\)\)/s,
-    '资源卡片必须 auto-fit，窄屏自动降列而不是截断');
-  assert.doesNotMatch(HERO, /body\.home \.home-res-card\s+span\s*\{[^}]*?white-space:\s*nowrap/s,
-    '卡片说明不允许 nowrap 截断');
+test('home.css 动效与断点：prefers-reduced-motion + 720px/900px 移动断点', () => {
+  const css = readFileSync(homeCssPath, 'utf8');
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(css, /@media\s*\(max-width:\s*720px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*900px\)/);
+});
+
+test('styles.css 清理：旧 body.home 首屏样式块已删除，其余区块样式保留', () => {
+  const styles = readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.doesNotMatch(styles, /body\.home \.home-hero-world/, '旧淡线框世界样式应已删除');
+  assert.doesNotMatch(styles, /body\.home \.home-hero-veil/, '旧中央柔光样式应已删除');
+  assert.doesNotMatch(styles, /body\.home \.home-cta-primary/, '旧首屏按钮样式应已删除');
+  // 不动其他页面共用的样式
+  assert.match(styles, /\.rl-hero/, '资源目录页样式必须保留');
+  assert.match(styles, /\.res-facts/, '商品页内容块样式必须保留');
+  assert.match(styles, /\.float-qr-wrap/, '悬浮二维码卡样式（兼容旧版）必须保留');
+});
+
+test('带 height 属性的宽图必须设 height:auto（用户报告：首屏窗口图纵向拉伸）', () => {
+  const css = readFileSync(homeCssPath, 'utf8');
+  // .home-hero-window 规则块内必须有 height:auto，否则 HTML height 属性按原像素渲染
+  const heroRule = css.match(/body\.home \.home-hero-window \{[^}]*\}/);
+  assert.ok(heroRule, '缺少 .home-hero-window 规则');
+  assert.match(heroRule[0], /height:\s*auto/, '首屏窗口图必须 height:auto 压掉属性提示');
+  // 资源卡缩略图同理（卡片实际宽 ~295px，height=400 属性会把图拉高）
+  const resRule = css.match(/body\.home \.home-res-card img \{[^}]*\}/);
+  assert.ok(resRule, '缺少 .home-res-card img 规则');
+  assert.match(resRule[0], /height:\s*auto/, '资源卡缩略图必须 height:auto');
 });

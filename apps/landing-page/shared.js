@@ -15,15 +15,6 @@
 
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /* ---------- 1. 注入全局氛围层 ---------- */
-  function injectAtmosphere() {
-    if (document.getElementById('molio-atmosphere')) return;
-    const div = document.createElement('div');
-    div.id = 'molio-atmosphere';
-    div.className = 'atmosphere';
-    document.body.insertBefore(div, document.body.firstChild);
-  }
-
   /* ---------- 2. 注入悬浮元素 ---------- */
   function injectFloaters() {
     if (document.getElementById('molio-floaters')) return;
@@ -40,6 +31,82 @@
 
     const wrap = document.createElement('div');
     wrap.id = 'molio-floaters';
+
+    // 收起态胶囊模式（data-float-qr-mode="pill"）：默认只有一枚小胶囊，
+    // 悬停 / 聚焦 / 点击才展开二维码弹层；未设置模式时兼容旧版卡片。
+    if (document.body.dataset.floatQrMode === 'pill') {
+      wrap.innerHTML = `
+        <div class="float-qr-pill-wrap">
+          <button type="button" class="float-qr-trigger" aria-expanded="false" aria-controls="float-qr-popover">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.7 7.2c2.9-2 6.6-1.6 8.9.7 1.6 1.7 2 4.2 1 6.3l.9 2.6-2.7-.9a6.5 6.5 0 0 1-3.1.8c-.6 0-1.2-.1-1.8-.2a7.5 7.5 0 0 1-2.5.4c-.5 0-1.1-.1-1.6-.2l-1.6.6.5-1.6A5.9 5.9 0 0 1 5.5 11c0-1.5.6-2.8 1.6-3.8Z"/></svg>
+            <span>${customCaption || '加入交流群'}</span>
+          </button>
+          <div id="float-qr-popover" class="float-qr-popover" hidden>
+            <img src="${qrSrc}" alt="${altText}" loading="lazy" width="144" height="144">
+            <span class="float-qr-popover-caption">${customCaption ? '扫码咨询定制服务' : '安装答疑，获取版本通知'}</span>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(wrap);
+
+      // 最小桩（node:test）没有真实 DOM 事件，守卫后再绑事件。
+      if (typeof wrap.querySelector !== 'function') return;
+      const holder = wrap.querySelector('.float-qr-pill-wrap');
+      const trigger = wrap.querySelector('.float-qr-trigger');
+      const popover = wrap.querySelector('.float-qr-popover');
+      if (!holder || !trigger || !popover) return;
+
+      const setOpen = (open) => {
+        trigger.setAttribute('aria-expanded', String(open));
+        if (open) popover.removeAttribute('hidden');
+        else popover.setAttribute('hidden', '');
+      };
+      const isOpen = () => !popover.hasAttribute('hidden');
+
+      let openedByHover = false; // 桌面 hover 展开后，同一次悬停内的 click 不应再收起
+      let pointerPressed = false; // 指针按下引发的聚焦不计入 focusin（开合交给 click）
+
+      trigger.addEventListener('pointerdown', () => { pointerPressed = true; });
+
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pointerPressed = false;
+        if (openedByHover) {
+          openedByHover = false; // hover 已展开：这次点击只确认，不翻转
+          return;
+        }
+        setOpen(!isOpen()); // 触屏 / 键盘 Enter：正常开合
+      });
+      trigger.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isOpen()) { setOpen(false); openedByHover = false; trigger.focus(); }
+      });
+      document.addEventListener('click', (e) => {
+        if (isOpen() && !holder.contains(e.target)) { setOpen(false); openedByHover = false; }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isOpen()) { setOpen(false); openedByHover = false; }
+      });
+      // 键盘 Tab 聚焦展开；焦点移出收起。指针按下引发的聚焦交给 click 处理，
+      // 否则触屏 tap 的「聚焦→click」序列会变成开了又关。
+      holder.addEventListener('focusin', () => {
+        if (!pointerPressed) setOpen(true);
+      });
+      holder.addEventListener('focusout', (e) => {
+        if (!holder.contains(e.relatedTarget)) { setOpen(false); openedByHover = false; }
+      });
+      // 桌面指针设备：悬停展开，移开收起（移动端纯点击不受影响）
+      holder.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'mouse') { openedByHover = true; setOpen(true); }
+      });
+      holder.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'mouse' && !holder.contains(document.activeElement)) {
+          openedByHover = false;
+          setOpen(false);
+        }
+      });
+      return;
+    }
+
     wrap.innerHTML = `
       <div class="float-qr-wrap" aria-label="${altText}">
         <div class="float-qr-img">
@@ -56,10 +123,7 @@
     const items = document.querySelectorAll('.reveal');
     if (!items.length) return;
 
-    if (prefersReduced) {
-      items.forEach(el => el.classList.add('in-view'));
-      return;
-    }
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -70,10 +134,12 @@
           }
         });
       },
-      { threshold: 0.1, rootMargin: '0px 0px -40px 0px' }
+      { threshold: 0, rootMargin: '0px 0px -40px 0px' }
     );
 
-    items.forEach(el => observer.observe(el));
+    items.forEach(el => {
+      if (el.getBoundingClientRect().top >= window.innerHeight) observer.observe(el);
+    });
   }
 
   /* ---------- 4. 首页锚点高亮 ---------- */
@@ -113,11 +179,16 @@
     btn.setAttribute('aria-label', '打开菜单');
     btn.setAttribute('aria-expanded', 'false');
     btn.innerHTML = '<span class="nav-toggle-bar"></span><span class="nav-toggle-bar"></span><span class="nav-toggle-bar"></span>';
-    inner.appendChild(btn);
+    // 按钮先于链接，展开后 Tab 自然进入导航，Shift+Tab 可回到按钮。
+    if (!links.id) links.id = 'site-nav-links';
+    btn.setAttribute('aria-controls', links.id);
+    links.before(btn);
 
     function setOpen(open) {
       nav.classList.toggle('nav-open', open);
       btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-label', open ? '关闭菜单' : '打开菜单');
+      if (!open) links.dispatchEvent(new Event('nav-close'));
     }
 
     btn.addEventListener('click', function (e) {
@@ -127,14 +198,22 @@
 
     // 点击链接 / 登录入口后收起面板
     links.addEventListener('click', function (e) {
-      if (e.target.closest('a') || e.target.closest('.nav-auth-btn')) setOpen(false);
+      if (!e.target.closest('a, .nav-auth-btn')) return;
+      const download = nav.classList.contains('nav-open') && e.target.closest('a[data-dl], a[data-platform]');
+      setOpen(false);
+      if (download) btn.focus();
     });
 
     document.addEventListener('click', function (e) {
       if (nav.classList.contains('nav-open') && !nav.contains(e.target)) setOpen(false);
     });
+    document.addEventListener('focusin', function (e) {
+      if (nav.classList.contains('nav-open') && !nav.contains(e.target)) setOpen(false);
+    });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape' || !nav.classList.contains('nav-open')) return;
+      setOpen(false);
+      btn.focus();
     });
 
     const mq = window.matchMedia('(min-width: 721px)');
@@ -150,7 +229,6 @@
   }
 
   function run() {
-    injectAtmosphere();
     injectFloaters();
     initReveal();
     initAnchorNav();

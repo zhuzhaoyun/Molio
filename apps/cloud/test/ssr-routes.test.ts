@@ -252,6 +252,10 @@ test('动态 llms.txt：资源重心定位 + 免费款在前 + 价格', async ()
   assert.ok(txt.startsWith('# Molio 墨流 · 知识图谱资源库'), '资源重心标题');
   assert.ok(txt.includes('红楼梦人物关系图谱'));
   assert.ok(txt.includes('免费示例图谱'));
+  assert.doesNotMatch(txt, /\bMIT\b|永久免费/);
+  for (const word of ['Modified Apache 2.0', '云端模型', 'Windows x64', 'Intel Mac', 'Docker']) {
+    assert.ok(txt.includes(word), word);
+  }
   assert.ok(txt.indexOf('### 免费资源') < txt.indexOf('### 付费资源'), '免费小节在前');
   assert.ok(txt.indexOf('免费示例图谱') < txt.indexOf('红楼梦人物关系图谱'), '免费商品排在付费商品前');
   assert.ok(txt.includes('¥5.9'), '付费价格（分→元）');
@@ -399,7 +403,7 @@ test('窄屏相关资源卡不撑宽页面，群二维码不悬浮遮挡试读�
   const page = await (await app.request('/resource/01JABCDE0000000000000001.html')).text();
   assert.ok(page.includes('minmax(min(100%, 340px), 1fr)'));
   assert.ok(page.includes('@media (max-width: 1600px)'));
-  assert.ok(page.includes('.float-qr-wrap { position: static;'));
+  assert.ok(page.includes('.float-qr-wrap, .float-qr-pill-wrap { display: none;'));
 });
 
 test('外链购买从列表进入对应详情，不触发内置支付，普通付费按钮保持可用', async () => {
@@ -411,4 +415,20 @@ test('外链购买从列表进入对应详情，不触发内置支付，普通�
   assert.ok(!page.includes('data-id="01JABCDE0000000000000001"'));
   assert.ok(page.includes('data-id="01JABCDE0000000000000002"'));
   assert.ok(page.includes('resource_buy_click'));
+});
+
+test('资源列表、详情和缺失页共用官网商标、下载入口和许可', async () => {
+  const { app, marketStore } = await bootSsrApp();
+  await marketStore.insertListing(listing({}));
+  for (const url of ['/resources.html', '/resource/01JABCDE0000000000000001.html', '/resource/01JABCDE0000000000000002.html']) {
+    const html = await (await app.request(url)).text();
+    for (const part of ['rel="icon" type="image/png" href="/images/home/logo-mark.png"',
+      'rel="apple-touch-icon" href="/images/home/logo-mark.png"', 'src="/images/home/logo-mark.png"',
+      'href="/index.html#download"', 'href="/terms.html"', '/blob/main/LICENSE', 'Modified Apache 2.0',
+      'src="/shared.js?v=20261218a"', 'href="/styles.css?v=20261214d"']) {
+      assert.ok(html.includes(part), url + ' ' + part);
+    }
+    assert.doesNotMatch(html, /基于 MIT|数据全在你自己电脑上|数据全程在/);
+    if (url.endsWith('1.html')) assert.ok(html.includes('模型提供方'));
+  }
 });
