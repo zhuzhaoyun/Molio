@@ -135,7 +135,10 @@ else {
 `, { mode: 0o755 });
   if (process.platform === 'win32') fs.writeFileSync(cli, '@node "%~dp0stub.mjs" %*\r\n');
   const env = { CODEX_BIN: cli, OPENAI_API_KEY: 'do-not-forward', OPENAI_BASE_URL: 'https://elsewhere.example' };
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agents: { codex: { env } } }));
+  // 本用例断言的是只读档的受保护参数（--sandbox read-only / --ignore-user-config /
+  // 白名单供应商字段），前置设为 readonly；full 档参数由
+  // claude-permission-mode.test.ts 断言。
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agents: { codex: { env } }, aiPermissionMode: 'readonly' }));
   const rm = new RunManager();
   t.after(() => rm.cancelAll());
   const run = async (model: string) => {

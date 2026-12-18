@@ -12,7 +12,18 @@ export const codexAgentDef: RuntimeAgentDef = {
   fallbackModels: [],
 
   buildArgs: (_prompt, options = {}, runtimeContext = {}) => {
-    const args = protectedCodexArgs(runtimeContext.codexHome, runtimeContext.codexProvider, options.model);
+    let args: string[];
+    if (runtimeContext.permissionMode === 'readonly') {
+      // #478 的只读档：read-only 沙箱 + 只传白名单供应商字段（设计稿 §5.3）。
+      args = protectedCodexArgs(runtimeContext.codexHome, runtimeContext.codexProvider, options.model);
+    } else {
+      // full（= v0.4.11 行为）。ask 阶段 1 不支持（resolvePermission 回退/拒绝）。
+      const needsDanger = process.platform === 'win32'
+        || !!process.env['WSL_DISTRO_NAME'];
+      args = needsDanger
+        ? ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'danger-full-access']
+        : ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write'];
+    }
 
     if (runtimeContext.cwd) {
       args.push('-C', runtimeContext.cwd);

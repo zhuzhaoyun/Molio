@@ -19,7 +19,7 @@ export const claudeAgentDef: RuntimeAgentDef = {
     { id: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5' },
   ],
 
-  buildArgs: (_prompt, options = {}) => {
+  buildArgs: (_prompt, options = {}, runtimeContext = {}) => {
     const args = [
       '-p',
       '--input-format', 'stream-json',
@@ -29,7 +29,15 @@ export const claudeAgentDef: RuntimeAgentDef = {
     if (options.model && options.model !== 'default') {
       args.push('--model', options.model);
     }
-    args.push(...CLAUDE_READ_ONLY);
+    if (runtimeContext.permissionMode === 'readonly') {
+      // #478 的只读档：--restricted + 白名单内置工具（设计稿 §5.3）。
+      args.push(...CLAUDE_READ_ONLY);
+    } else {
+      // full（= v0.4.11 行为）。ask 在阶段 1 到不了这里（resolvePermission
+      // 已把 claude 的 ask 回退成 readonly）；阶段 2 在此接入
+      // --permission-mode manual --permission-prompt-tool stdio。
+      args.push('--dangerously-skip-permissions');
+    }
     return args;
   },
 

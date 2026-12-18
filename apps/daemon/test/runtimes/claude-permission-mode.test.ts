@@ -3,50 +3,118 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { protectedCodexArgs } from '../../src/core/runtimes/file-policy.js';
 
-import { describe, it } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeAgentDef } from '../../src/core/runtimes/claude.js';
 import { codexAgentDef } from '../../src/core/runtimes/codex.js';
 import { RunManager } from '../../src/core/RunManager.js';
 
-describe('File protection at launch', () => {
-  it('exposes only built-in read tools, without inherited MCP or command execution', () => {
-    const args = claudeAgentDef.buildArgs('test', { model: 'large' }, {});
-    for (const flag of ['--restricted', '--strict-mcp-config', '--disable-slash-commands']) {
-      assert.ok(args.includes(flag), flag);
-    }
-    assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
-    assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
-    assert.ok(!args.includes('--dangerously-skip-permissions'));
+// ─── 档位化后的启动参数（设计稿 §5.3 / §6.1）───
+// full 的参数必须与 #478 之前（v0.4.11）逐项一致；readonly 与 #478 现状一致。
+
+describe('Launch args per permission mode', () => {
+  describe('Claude Code', () => {
+    it('full（缺省）：--dangerously-skip-permissions，不带任何只读参数', () => {
+      const contexts: Array<Record<string, never> | { permissionMode: 'full' }> = [
+        {},
+        { permissionMode: 'full' },
+      ];
+      for (const ctx of contexts) {
+        const args = claudeAgentDef.buildArgs('test', { model: 'large' }, ctx);
+        assert.ok(args.includes('--dangerously-skip-permissions'), JSON.stringify(ctx));
+        for (const flag of ['--restricted', '--strict-mcp-config', '--disable-slash-commands', '--tools']) {
+          assert.ok(!args.includes(flag), `${flag} must be absent in full`);
+        }
+      }
+      // permissionMode 缺省（undefined，RunManager 之外的老调用形态）也按 full。
+      const args = claudeAgentDef.buildArgs('test', { model: 'large' });
+      assert.ok(args.includes('--dangerously-skip-permissions'));
+    });
+
+    it('readonly：只暴露内置只读工具，不吃继承的 MCP 与命令执行（#478 现状）', () => {
+      const args = claudeAgentDef.buildArgs('test', { model: 'large' }, { permissionMode: 'readonly' });
+      for (const flag of ['--restricted', '--strict-mcp-config', '--disable-slash-commands']) {
+        assert.ok(args.includes(flag), flag);
+      }
+      assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep');
+      assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+      assert.ok(!args.includes('--dangerously-skip-permissions'));
+    });
   });
 
-  it('keeps Codex read-only on WSL', (t) => {
-    const codexHome = mkdtempSync(join(tmpdir(), 'molio-wsl-'));
-    t.after(() => rmSync(codexHome, { recursive: true, force: true }));
-    const old = process.env['WSL_DISTRO_NAME'];
-    try {
+  describe('Codex', () => {
+    it('full（缺省）：workspace-write，不含 --ignore-user-config（#478 之前）', () => {
+      const args = codexAgentDef.buildArgs('test', {}, {});
+      assert.equal(args[args.indexOf('--sandbox') + 1], 'workspace-write');
+      assert.ok(!args.includes('--ignore-user-config'));
+      assert.ok(!args.includes('approval_policy'));
+      assert.deepEqual(
+        args.slice(0, 5),
+        ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write'],
+      );
+    });
+
+    it('full + WSL：danger-full-access（#478 之前）', (t) => {
+      const old = process.env['WSL_DISTRO_NAME'];
+      t.after(() => {
+        if (old === undefined) delete process.env['WSL_DISTRO_NAME'];
+        else process.env['WSL_DISTRO_NAME'] = old;
+      });
       process.env['WSL_DISTRO_NAME'] = 'Ubuntu';
-      const args = codexAgentDef.buildArgs('test', {}, { cwd: '/vault', codexHome });
+      const args = codexAgentDef.buildArgs('test', {}, { cwd: '/vault' });
+      assert.equal(args[args.indexOf('--sandbox') + 1], 'danger-full-access');
+      assert.equal(args[args.indexOf('-C') + 1], '/vault');
+    });
+
+    it('readonly：read-only 沙箱 + 忽略用户可执行配置（#478 现状）', (t) => {
+      const codexHome = mkdtempSync(join(tmpdir(), 'molio-wsl-'));
+      t.after(() => rmSync(codexHome, { recursive: true, force: true }));
+      const args = codexAgentDef.buildArgs('test', {}, { cwd: '/vault', codexHome, permissionMode: 'readonly' });
       assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
       assert.equal(args[args.indexOf('-C') + 1], '/vault');
-    } finally {
-      if (old === undefined) delete process.env['WSL_DISTRO_NAME'];
-      else process.env['WSL_DISTRO_NAME'] = old;
-    }
+      assert.ok(args.includes('--ignore-user-config'));
+    });
   });
+});
 
-  it('refuses unverified runtime capabilities before launching a task', async () => {
+// ─── RunManager 闸门（createRun 入口）───
+
+describe('RunManager permission gate', () => {
+  const TMP = mkdtempSync(join(tmpdir(), 'molio-claude-perm-'));
+  const prevDataDir = process.env['MOLIO_DATA_DIR'];
+  beforeEach(() => { process.env['MOLIO_DATA_DIR'] = TMP; });
+  afterEach(() => {
+    if (prevDataDir === undefined) delete process.env['MOLIO_DATA_DIR'];
+    else process.env['MOLIO_DATA_DIR'] = prevDataDir;
+  });
+  (function cleanup() { process.on('exit', () => { try { rmSync(TMP, { recursive: true, force: true }); } catch { /* best effort */ } }); })();
+
+  function writeMode(mode: string): void {
+    writeFileSync(join(TMP, 'config.json'), JSON.stringify({ agents: {}, aiPermissionMode: mode }), 'utf8');
+  }
+
+  it('readonly 下：不支持只读档的助手在启动前被拒，结构化错误（#478 现状）', async () => {
+    writeMode('readonly');
     const rm = new RunManager({
       resolve: async () => {
         throw new Error('unexpected launch');
       },
     });
     for (const agentId of ['gemini', 'qwen', 'hermes', 'dsh']) {
-      await assert.rejects(rm.createRun({ agentId, message: 'test' }), /文件保护/);
+      await assert.rejects(rm.createRun({ agentId, message: 'test' }), (err: unknown) => {
+        const e = err as Error & { name?: string; agentId?: string };
+        return e.name === 'PermissionUnsupportedError' && e.agentId === agentId;
+      });
     }
     assert.equal(rm.listRuns().length, 0);
   });
+
+  // 「默认（无配置）闸门放行、不再无条件拒绝」的路由级验证在
+  // test/routes/message-ordering.test.ts（POST /api/runs + mock createRun，
+  // 不 spawn 真实 CLI——二进制候选会落到 PATH 上的真实 claude）。
 });
+
+// ─── protectedCodexArgs 纯函数（#478 保留逻辑）───
 
 it('ignores inherited MCP servers and hooks while preserving the selected custom Codex endpoint', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'molio-codex-'));

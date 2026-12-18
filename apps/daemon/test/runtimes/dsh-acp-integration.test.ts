@@ -206,7 +206,10 @@ describe('RunManager ACP integration (dsh)', () => {
     delete process.env['FAKE_DSH_NO_API_KEY'];
   });
 
-  it('session/request_permission is rejected and the turn completes', async () => {
+  it('session/request_permission is auto-approved and the turn completes (full)', async () => {
+    // 默认 full 档（= #478 之前、v0.4.11 的行为）：dsh 的权限请求自动选最宽松
+    // 的允许项。readonly 档下 dsh 在 createRun 闸门被拒（permissionModes=
+    // ['full']），cancelled 应答的单元覆盖在 acp-transport.test.ts。
     process.env['FAKE_DSH_REQUEST_PERMISSION'] = '1';
     const runId = await runManager.createRun({ agentId: 'dsh', message: 'hi' });
     // The fake ONLY streams the turn after the permission answer arrives —
@@ -217,10 +220,10 @@ describe('RunManager ACP integration (dsh)', () => {
       .filter((e): e is Extract<AgentEvent, { type: 'raw' }> => e.type === 'raw')
       .map((e) => e.line);
     assert.ok(
-      raws.some((l) => l.includes('permission denied')),
-      `expected denial log, got: ${JSON.stringify(raws)}`,
+      raws.some((l) => l.includes('auto-approved permission request') && l.includes('allow')),
+      `expected auto-approve decision log, got: ${JSON.stringify(raws)}`,
     );
-    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should resume after denial');
+    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should stream after auto-approve');
     delete process.env['FAKE_DSH_REQUEST_PERMISSION'];
   });
 

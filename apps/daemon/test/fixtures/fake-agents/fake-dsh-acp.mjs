@@ -14,8 +14,9 @@
 // Mode flags via env:
 //   - FAKE_DSH_REQUEST_PERMISSION=1: during session/prompt, send a
 //     session/request_permission server request (with allow_always + reject
-//     options) and wait for the answer before streaming the turn. Verifies the
-//     transport rejects even if allow_always is available.
+//     options) and wait for the answer before streaming the turn. The answer
+//     follows aiPermissionMode (default full → auto-approve allow_always);
+//     reaching turn_end proves the round-trip.
 //   - FAKE_DSH_PERMISSION_NO_OPTIONS=1: send a request_permission with NO
 //     selectable options → transport must answer `cancelled` (not hang).
 //   - FAKE_DSH_NO_INIT=1: black-hole initialize (idle-timeout test)
@@ -236,8 +237,10 @@ function handleResponseToServerRequest(msg) {
   const cont = pendingServerRequests.get(msg.id);
   if (!cont) return false;
   pendingServerRequests.delete(msg.id);
-  // A permissive response is a test failure, not a completed turn.
-  if (msg.result?.outcome?.outcome !== 'cancelled') process.exit(2);
+  // The answer's shape doesn't matter to the fake — the transport branches on
+  // aiPermissionMode (full → selected/auto-approve, else cancelled); we just
+  // resume to prove the round-trip happened. The decision-log assertions live
+  // in the tests (auto-approved / cancelled wording).
   cont();
   return true;
 }
