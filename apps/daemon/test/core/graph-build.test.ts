@@ -135,6 +135,31 @@ describe('buildGraph 解析 frontmatter tags（簇命名前置）', () => {
     assert.deepEqual(g.nodes.find((n) => n.key === 'scalar.md')?.tags, ['环境保护']);
   });
 
+  it('兼容无缩进列表、行尾注释和引号内的逗号，忽略注释行和后续字段', () => {
+    const g = buildGraph(makeVault(
+      ['block.md', '---\ntags:\n- 力学\n# 注释\n- "物理" # 领域\nrelated:\n- 其他\n---\n'],
+      ['flow.md', '---\ntags: [力学, 物理] # 领域\n---\n'],
+      ['quoted.md', '---\ntags: ["A,B", C, "C# 进阶"]\n---\n'],
+      ['scalar.md', '---\ntags: "A,B" # 单值\n---\n'],
+      ['hash.md', '---\ntags: [#力学, #运动]\n---\n'],
+      ['csv.md', '---\ntags: "A,B", "C"\n---\n'],
+      ['legacy.md', '---\ntags: #力学, #运动\n---\n'],
+      ['link.md', '---\ntags: [[物质结构|结构]]\n---\n'],
+      ['broken.md', '---\ntags: [未闭合\n---\n[[block]]'],
+    ));
+    const tags = (key: string) => g.nodes.find(n => n.key === key)?.tags;
+    assert.deepEqual(tags('block.md'), ['力学', '物理']);
+    assert.deepEqual(tags('flow.md'), ['力学', '物理']);
+    assert.deepEqual(tags('quoted.md'), ['A,B', 'C', 'C# 进阶']);
+    assert.deepEqual(tags('scalar.md'), ['A,B']);
+    assert.deepEqual(tags('hash.md'), ['力学', '运动']);
+    assert.deepEqual(tags('csv.md'), ['A,B', 'C']);
+    assert.deepEqual(tags('legacy.md'), ['力学', '运动']);
+    assert.deepEqual(tags('link.md'), ['物质结构']);
+    assert.equal(tags('broken.md'), undefined);
+    assert.ok(g.edges.some(e => e.source === 'broken.md' || e.target === 'broken.md'));
+  });
+
   it('CRLF 文件解析出与 LF 版完全相同的 tags（Windows 产出的 wiki 就是 CRLF）', () => {
     const body = ['---', 'type: concept', 'tags:', '  - 物质结构', '  - 晶体', '---', '', '# C', ''].join('\n');
     const crlf = body.replace(/\n/g, '\r\n');

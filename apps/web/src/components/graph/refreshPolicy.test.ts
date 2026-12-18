@@ -51,6 +51,20 @@ it('只改 tags：快速比对判变化、指纹变化（v2）——簇名由标
   assert.equal(sameGraph(retagged, structuredClone(retagged)), true, '相同 tags 不误报');
 });
 
+it('局部图与对照图忽略纯标签变化，重排走指纹时也不重建，边或类型变化仍刷新', () => {
+  for (const focusNodes of [['a.md'], ['a.md', 'b.md']]) {
+    const graph = makeGraph({ focusNodes });
+    const tagged = graph.nodes.map(n => ({ ...n, tags: ['力学'] }));
+    for (const nodes of [tagged, [...tagged].reverse()]) {
+      const next = { ...graph, nodes };
+      assert.equal(sameGraph(graph, next), true);
+      assert.equal(graphFingerprint(graph), graphFingerprint(next));
+      assert.equal(sameGraph(graph, { ...next, edges: [] }), false);
+      assert.equal(sameGraph(graph, { ...next, nodes: nodes.map(n => ({ ...n, nodeType: 'entity' })) }), false);
+    }
+  }
+});
+
 describe('graphFingerprint', () => {
   it('两份内容相同但对象不同的数据，指纹相同', () => {
     assert.strictEqual(graphFingerprint(makeGraph()), graphFingerprint(makeGraph()));

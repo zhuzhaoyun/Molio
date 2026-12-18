@@ -10,6 +10,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import { scanTree, resolveFilePath } from './knowledge.js';
 import { codeIntervals } from './wikilink-text.js';
 import type { ExternalRootRef } from './external-roots.js';
@@ -36,9 +37,8 @@ function frontmatterBlock(content: string): string | null {
 /**
  * Infer node type from frontmatter or directory path.
  */
-function inferNodeType(filePath: string, content: string): string | undefined {
+function inferNodeType(filePath: string, fm: string | null): string | undefined {
   // 1. Parse frontmatter for `type:` field
-  const fm = frontmatterBlock(content);
   if (fm) {
     const typeMatch = fm.match(/^type:\s*(.+)$/m);
     if (typeMatch) {
@@ -70,41 +70,67 @@ function cleanTag(raw: string): string {
   return t;
 }
 
-/**
- * Parse frontmatter `tags`（簇命名前置，#471 之后必须先于「不含 [[ 提前退出」调用——
- * 无链接页面也带标签，漏掉会改变通用标签门槛的分母）。三种写法都收：
- * 块列表 / 行内列表 `[a, b]` 或 `a, b` / 单值；fold 记号（`|`、`>`）按块列表处理。
- * 超 GRAPH_NODE_MAX_TAGS 截断；无 frontmatter / 无 tags → 空数组。
- */
-export function parseTags(content: string): string[] {
-  const fm = frontmatterBlock(content);
+// 普通标签走轻量路径，兼容裸 #标签、逗号分隔和 [[链接]]。
+// 含引号时只解析该值，交给 YAML 区分引号内的逗号、# 与行尾注释。
+function tagValues(raw: string, inline: boolean): string[] {
+  const value = raw.trim();
+  if (!value || /^#(?:\s|$)/.test(value)) return [];
+  if (value.startsWith('[[')) return [value.replace(/\s+#.*$/, '')];
+  if (/^["']|[\[,]\s*["']/.test(value)) {
+    try {
+      const csv = inline && !value.startsWith('[') && /["']\s*,|,\s*["']/.test(value);
+      const parsed: unknown = parseYaml(csv ? `[${value}]` : value, {
+        schema: 'failsafe', maxAliasCount: 0, logLevel: 'error',
+      });
+      return (Array.isArray(parsed) ? parsed : [parsed]).filter((v): v is string => typeof v === 'string');
+    } catch {
+      // 单个笔记的标签不合规不应阻断正文链接和其他文件的建图。
+      return [];
+    }
+  }
+  if (!inline) return [value.replace(/\s+#.*$/, '')];
+  const flow = /^\[([^\]]*)\](?:\s+#.*)?$/.exec(value);
+  if (value.startsWith('[') && !flow) return [];
+  const parts = (flow?.[1] ?? value).split(',');
+  const tags: string[] = [];
+  for (const part of parts) {
+    const [tag, comment] = part.trim().split(/\s+#/, 2);
+    if (tag) tags.push(tag);
+    if (comment !== undefined) break;
+  }
+  return tags;
+}
+
+function parseTagBlock(fm: string | null): string[] {
   if (!fm) return [];
   const lines = fm.split('\n');
+  const start = lines.findIndex(line => /^tags:/.test(line));
+  if (start < 0) return [];
+  const inline = lines[start]!.slice('tags:'.length).trim();
   const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i]!.match(/^tags:\s*(.*)$/);
-    if (!m) continue;
-    const inline = m[1]!.trim();
-    if (inline && inline !== '|' && inline !== '>') {
-      let s = inline;
-      if (s.startsWith('[')) s = s.slice(1, s.endsWith(']') ? -1 : undefined);
-      for (const p of s.split(',')) {
-        const t = cleanTag(p);
-        if (t) out.push(t);
-      }
-    } else {
-      for (let j = i + 1; j < lines.length; j++) {
-        const l = lines[j]!;
-        if (/^\s*$/.test(l)) continue;
-        const bm = l.match(/^\s+-\s*(.*)$/);
-        if (!bm) break;
-        const t = cleanTag(bm[1]!);
-        if (t) out.push(t);
-      }
+  const add = (values: string[]) => {
+    for (const raw of values) {
+      const tag = cleanTag(raw);
+      if (tag) out.push(tag);
+      if (out.length >= GRAPH_NODE_MAX_TAGS) break;
     }
-    break;
+  };
+  if (inline && inline !== '|' && inline !== '>' && !/^#(?:\s|$)/.test(inline)) {
+    add(tagValues(inline, true));
+  } else {
+    for (let j = start + 1; j < lines.length && out.length < GRAPH_NODE_MAX_TAGS; j++) {
+      const line = lines[j]!;
+      if (/^\s*(?:#.*)?$/.test(line)) continue;
+      const item = line.match(/^\s*-\s+(.+)$/);
+      if (!item) break;
+      add(tagValues(item[1]!, false));
+    }
   }
-  return out.slice(0, GRAPH_NODE_MAX_TAGS);
+  return out;
+}
+
+export function parseTags(content: string): string[] {
+  return parseTagBlock(frontmatterBlock(content));
 }
 
 /** 读文件的注入点（测试用来证明「每个 md 只读一次」）。 */
@@ -195,10 +221,11 @@ export function buildGraph(vaultPath: string, deps: GraphBuildDeps = {}): GraphD
       content = readFile(absPath);
     } catch { /* unreadable / vanished / locked — node stays, links dropped */ }
 
-    nodeTypes.set(sourceKey, inferNodeType(f.path, content));
+    const fm = frontmatterBlock(content);
+    nodeTypes.set(sourceKey, inferNodeType(f.path, fm));
     // tags 必须在下面的「不含 [[ 提前退出」之前解析：无链接页面也带标签，
     // 漏掉会静默改变簇命名的通用标签门槛分母（设计 docs/2026-12-11 §4.2）。
-    const tags = parseTags(content);
+    const tags = parseTagBlock(fm);
     if (tags.length > 0) nodeTags.set(sourceKey, tags);
     if (!content.includes('[[')) continue;
 

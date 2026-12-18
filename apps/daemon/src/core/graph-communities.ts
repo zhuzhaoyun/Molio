@@ -459,7 +459,8 @@ const STRUCTURAL_DIRS: ReadonlySet<string> = new Set([
 interface LabelDraft {
   c: GraphCluster;
   dirC: string | null;
-  tagC: string | null;
+  category: string | null;
+  keepDir: boolean;
   /** 类别段（两段名的前半；仅代表篇/兜底时 ''） */
   catPrefix: string;
   repKey: string | null;
@@ -527,27 +528,30 @@ function labelClusters(
   const drafts: LabelDraft[] = targets.map((c) => ({
     c,
     dirC: null,
-    tagC: null,
+    category: null,
+    keepDir: false,
     catPrefix: '',
     repKey: null,
     label: '',
   }));
+  const dirCounts = new Map<string, number>();
   for (const d of drafts) {
     d.dirC = uniqueMajorityEx(
       d.c.memberIds.map((k) => prefixFolder(nodeByKey.get(k)?.path ?? k, folderDepth)),
       containers,
     );
-    d.tagC = uniqueMajorityEx(
+    if (d.dirC) dirCounts.set(d.dirC, (dirCounts.get(d.dirC) ?? 0) + 1);
+  }
+  // 先决定实际采用的类别，再跨目录、标签统计重名。唯一目录保留原名，
+  // 该簇未使用的标签也不应迫使其他簇追加代表篇。
+  const categoryCounts = new Map<string, number>();
+  for (const d of drafts) {
+    d.keepDir = d.dirC !== null && dirCounts.get(d.dirC) === 1;
+    d.category = d.keepDir ? d.dirC : uniqueMajorityEx(
       d.c.memberIds.flatMap((k) => nodeByKey.get(k)?.tags ?? []),
       genericTags,
-    );
-  }
-  // 同级唯一性：只在 targets（同层真簇，不含「其他」容器）之间比
-  const dirDup = new Map<string, number>();
-  const tagDup = new Map<string, number>();
-  for (const d of drafts) {
-    if (d.dirC) dirDup.set(d.dirC, (dirDup.get(d.dirC) ?? 0) + 1);
-    if (d.tagC) tagDup.set(d.tagC, (tagDup.get(d.tagC) ?? 0) + 1);
+    ) ?? d.dirC;
+    if (d.category) categoryCounts.set(d.category, (categoryCounts.get(d.category) ?? 0) + 1);
   }
   // 代表篇：簇内度数最高（跳过教材/总览/热缓存页，全跳过则不过滤；平票取最小 key）
   for (const d of drafts) {
@@ -570,24 +574,13 @@ function labelClusters(
   // 组名（§4.1 表）
   for (const d of drafts) {
     const repLabel = d.repKey ? nodeByKey.get(d.repKey)?.label ?? null : null;
-    if (d.dirC && (dirDup.get(d.dirC) ?? 0) === 1) {
-      d.label = d.dirC; // 目录可区分 → 沿用目录名（反目标 2）
-      d.catPrefix = '';
-    } else if (d.tagC && (tagDup.get(d.tagC) ?? 0) === 1) {
-      d.label = d.tagC;
-      d.catPrefix = '';
-    } else if (d.tagC && repLabel) {
-      d.label = `${d.tagC}${LABEL_SEP}${repLabel}`;
-      d.catPrefix = `${d.tagC}${LABEL_SEP}`;
-    } else if (d.dirC && repLabel) {
-      d.label = `${d.dirC}${LABEL_SEP}${repLabel}`;
-      d.catPrefix = `${d.dirC}${LABEL_SEP}`;
+    if (d.category && (d.keepDir || categoryCounts.get(d.category) === 1 || !repLabel)) {
+      d.label = d.category;
     } else if (repLabel) {
-      d.label = repLabel;
-      d.catPrefix = '';
+      d.catPrefix = d.category ? d.category + LABEL_SEP : '';
+      d.label = d.catPrefix + repLabel;
     } else {
       d.label = fallbackOf(d.c);
-      d.catPrefix = '';
     }
   }
   // 残余重名：同名组的代表篇带目录（从共同上级往下取刚好区分的一级）
@@ -605,8 +598,9 @@ function labelClusters(
     const maxLen = Math.max(...segsList.map((s) => s.length));
     for (let len = common + 1; len <= maxLen; len++) {
       const cands = g.map((d, i) => {
+        if (d.keepDir) return d.label;
         const rep = d.repKey ? nodeByKey.get(d.repKey)?.label ?? '' : '';
-        return `${d.catPrefix}${segsList[i]!.slice(common, len).join('/')}/${rep}`;
+        return d.catPrefix + [...segsList[i]!.slice(common, len), rep].join('/');
       });
       if (new Set(cands).size === g.length) {
         g.forEach((d, i) => {
@@ -615,7 +609,13 @@ function labelClusters(
         break;
       }
     }
-    // 未消掉（rep 路径理论必异，防御）：保持原名，交由调用方「·成员数」兜底
+    // 根目录同名文件没有目录可补，不能让最后的 ·size 兜底连带改掉唯一目录。
+    const fixed = g.find(d => d.keepDir);
+    if (fixed) {
+      for (const d of g) {
+        if (d !== fixed && d.label === fixed.label) d.label += `·${d.c.size}`;
+      }
+    }
   }
   for (const d of drafts) d.c.label = d.label;
 }
@@ -635,5 +635,3 @@ function prefixFolder(path: string, depth: number): string {
   const n = Math.min(depth, segs.length - 1);
   return n <= 0 ? '' : segs.slice(0, n).join('/');
 }
-
-

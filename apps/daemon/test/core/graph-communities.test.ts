@@ -766,6 +766,33 @@ describe('detectCommunities 命名「类别 · 代表篇」', () => {
     );
   });
 
+  it('目录与另一簇的标签同名时保留唯一目录，只有标签簇加代表篇', () => {
+    const a = ['加速度', '速度', '重力', '速度计', '重力场'].map(k => md(k + '.md', { folder: '力学', tags: ['物理'] }));
+    const b = ['动量', '能量', '运动', '质量', '速度变化'].map(k => md(k + '.md', { folder: 'wiki', tags: ['力学'] }));
+    const data = graph([...a, ...b], [a, b].flatMap(group => cliqueEdges(group.map(n => n.key))));
+    const labels = () => detectCommunities(data, { minNodes: 0 }).clusters.map(c => c.label).sort();
+    assert.deepEqual(labels(), ['力学', '力学 · 动量']);
+    // 目录簇自己的标签没有被选用，不应迫使另一个簇加代表篇。
+    for (const n of b) n.tags = ['物理'];
+    data.nodes.push(...Array.from({ length: 10 }, (_, i) => md('extra' + i + '.md', { tags: ['其他'] })));
+    assert.deepEqual(labels(), ['力学', '物理']);
+  });
+
+  it('代表篇文件名与唯一目录同名时，仅对代表篇加目录', () => {
+    const { nodes, edges } = twoCliques('力学', ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'],
+      'wiki/concepts', ['力学.md', '能量.md', '运动.md', '质量.md', '速度.md']);
+    const c = detectCommunities(graph(nodes, edges), { minNodes: 0 });
+    assert.deepEqual(c.clusters.map(x => x.label).sort(), ['wiki/力学', '力学']);
+  });
+
+  it('根目录代表篇与唯一目录同名时，保留目录并仅给代表篇追加成员数', () => {
+    const a = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'].map(k => md(k, { folder: '力学' }));
+    const b = ['力学.md', '能量.md', '运动.md', '质量.md', '速度.md'].map(k => md(k));
+    const data = graph([...a, ...b], [a, b].flatMap(group => cliqueEdges(group.map(n => n.key))));
+    const c = detectCommunities(data, { minNodes: 0 });
+    assert.deepEqual(c.clusters.map(x => x.label).sort(), ['力学', '力学·5']);
+  });
+
   it('N9. 子域同规则：子层全集=父簇成员（父级通用标签在子层剔除），目录唯一仍优先', () => {
     // 两 K5（同目录 fsub）w10 桥 + 30 团膨胀器 → 顶层并成 10（>cap 8）→ 子切 [5,5]。
     // 全体 10 成员带「本体论」（子层 100% = 通用剔除）；a* 另带「概念」（5/10=50% 不通用）。
