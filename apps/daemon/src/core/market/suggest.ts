@@ -318,18 +318,23 @@ export const defaultOneShotRunner: OneShotRunner = async (agentId, prompt, timeo
   const candidates = resolveAgentBinaryCandidates(def, { configuredEnv: agentConfig.env || {} });
   const picked = await pickFirstWorkingCandidateAsync(candidates, def.versionArgs);
   if (!picked?.version) throw new Error('suggest_unavailable');
-  const args = permission.effective === 'readonly'
-    ? (agentId === 'claude'
+  let args: string[];
+  if (permission.effective === 'readonly') {
+    // #478 的只读档参数。
+    args = agentId === 'claude'
       ? ['-p', '--output-format', 'json', ...CLAUDE_READ_ONLY]
-      : protectedCodexArgs(env['CODEX_HOME']))
-    : (agentId === 'claude'
-      // #478 之前的 full 档参数（无交互 JSON 输出）。
-      ? ['-p', '--output-format', 'json']
-      : ['exec', '--json', '--skip-git-repo-check',
-        // 与 runtimes/codex.ts 同策略：Windows/WSL 无 read-only 沙箱可用
-        ...(process.platform === 'win32' || !!process.env['WSL_DISTRO_NAME']
-          ? ['--sandbox', 'danger-full-access']
-          : ['--sandbox', 'read-only'])]);
+      : protectedCodexArgs(env['CODEX_HOME']);
+  } else if (agentId === 'claude') {
+    // #478 之前的 full 档参数（无交互 JSON 输出）。
+    args = ['-p', '--output-format', 'json'];
+  } else {
+    // 与 runtimes/codex.ts 同策略：Windows/WSL 无 read-only 沙箱可用。
+    args = ['exec', '--json', '--skip-git-repo-check',
+      '--sandbox',
+      process.platform === 'win32' || !!process.env['WSL_DISTRO_NAME']
+        ? 'danger-full-access'
+        : 'read-only'];
+  }
   if (needsShellOnWindows(picked.candidate.binary)) checkShimArgs([picked.candidate.binary, ...args]);
   const stdout = await spawnOneShot(picked.candidate.binary, args, env, prompt, timeoutMs);
   return agentId === 'claude' ? extractClaudeResult(stdout) : extractCodexMessage(stdout);

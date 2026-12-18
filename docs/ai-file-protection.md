@@ -2,6 +2,20 @@
 
 此分支用于验证知识库对话中的文件变更流程。尚未完成 Windows 真机验收，请用临时测试库验证。已有文件不会因启用本功能而自动获得历史副本。
 
+## 保护是可选档位（阶段 1）
+
+文件保护不再是唯一模式，而是 AI 权限模式三档中的一档（完整设计见 `docs/2026-12-18-ai-permission-modes-design.md`）：
+
+| 档位 | 行为 |
+|---|---|
+| `full` 完全权限 | **默认**。AI 直接读写文件、运行命令，从不询问（v0.4.11 行为） |
+| `ask` 询问 | 阶段 2 实现；现阶段选它会按「只向安全侧回退」落到只读（Claude Code / Codex）或拒绝（其余） |
+| `readonly` 只读（改动需确认） | 即本文档描述的保护流程 |
+
+**怎么开**：在 `~/.molio/config.json` 加 `"aiPermissionMode": "readonly"`，或 `PUT /api/config` 传 `{"aiPermissionMode":"readonly"}`，下一条消息即生效（进行中的任务不变）。阶段 1 没有设置界面。缺省或值非法一律按 `full` 处理。
+
+各助手支持情况：Claude Code、Codex 支持 `full` / `readonly`；Gemini CLI、Qwen Code、DeepSeek Harness、Hermes 仅支持 `full`——在 `readonly` 档给它们发消息会被拒（409 `PERMISSION_MODE_UNSUPPORTED`），按提示换 Claude Code 或改回完全权限即可，原选择保留。
+
 ## 桌面端使用
 
 1. 在已绑定本地知识库的会话中提出文件修改请求。普通问答无需确认。支持的运行时可输出 `molio-files` 草稿。草稿本身不会修改文件。
@@ -14,7 +28,7 @@
 
 ## 实现与排查
 
-- daemon 统一限制运行时启动。Claude Code 仅暴露 Read、Glob、Grep。Codex 请求只读沙箱，忽略用户可执行配置，按允许的字段传递模型和供应商。旧 CLI 不支持保护参数时启动会失败。Gemini、Qwen、Hermes、DSH 暂停运行，保留用户选择。ACP 权限请求一律拒绝。依赖任意命令、联网工具、插件或直接写文件的技能和 Wiki、OCR 流程可能不可用。
+- daemon 按 `aiPermissionMode` 限制运行时启动（默认 full，不限制）。只读档下：Claude Code 仅暴露 Read、Glob、Grep。Codex 请求只读沙箱，忽略用户可执行配置，按允许的字段传递模型和供应商。旧 CLI 不支持保护参数时启动会失败。Gemini、Qwen、Hermes、DSH 暂停运行，保留用户选择。ACP 权限请求一律拒绝（full 档则自动选最宽松的允许项）。依赖任意命令、联网工具、插件或直接写文件的技能和 Wiki、OCR 流程在只读档可能不可用。
 - Electron 主进程验证主窗口来源，从已保存会话获取知识库与草稿，独立扫描目录、计算文件身份和摘要。页面没有通用写文件或 HTTP 批准接口。确认后再次核对并备份，逐文件处理，目录仅尝试移除空目录。
 - 恢复区为 Electron userData 下的 `file-history`。每批有 `batch.json`、按随机 ID 保存的原始字节副本，以及记录完成步骤的 `completed.jsonl`。副本包含用户原文，不能直接作为诊断包发送。恢复窗口 30 天，备份预算 5 GiB。下次提交时清理已到期的普通副本和满 90 天的普通记录。日志与临时文件另占空间。
 - 执行出错按逆序尝试回滚。应用在写回或恢复时中断，下次检查历史时会标为「需核对」，阻止相交目录的新提交，不重放操作，不自动过期。先保留整个批次并核对原目录。完成记录可能落后于最后一次文件系统调用。当前需要人工处理冲突和中断记录。
