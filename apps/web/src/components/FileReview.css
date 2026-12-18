@@ -1,0 +1,59 @@
+.file-review {
+  padding: 16px;
+  margin: 12px 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--text);
+}
+.file-review p,
+.file-review details,
+.file-review [role='status']:not(:empty) {
+  color: var(--text-muted);
+  margin: 8px 0;
+}
+.file-review-group {
+  padding: 10px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.file-review label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  cursor: pointer;
+}
+.file-review input {
+  accent-color: var(--accent);
+}
+.file-review summary {
+  cursor: pointer;
+}
+.file-review pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg-subtle);
+  padding: 10px;
+}
+.file-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.file-review button {
+  background: var(--bg-subtle);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.file-review button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.file-review button:hover:not(:disabled) {
+  border-color: var(--accent);
+}

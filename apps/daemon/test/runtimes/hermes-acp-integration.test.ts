@@ -28,7 +28,7 @@ describe('RunManager ACP integration (Hermes)', () => {
   const origEnv = { ...process.env };
 
   beforeEach(() => {
-    runManager = new RunManager();
+    runManager = new RunManager({}, (id) => assert.equal(id, 'hermes'));
     // launch.ts computes envKey as `${def.id.toUpperCase()}_BIN` = 'HERMES_BIN'
     process.env['HERMES_BIN'] = fakeHermesPath;
     // Fast-but-load-tolerant ACP timeouts for tests (overrides RunManager

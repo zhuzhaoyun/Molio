@@ -871,6 +871,7 @@ const zh: Record<string, string> = {
   'kb.ctxLocalGraph': '查看局部图谱',
   'kb.cannotOpen': '无法打开文件',
   'kb.loadFailed': '加载失败',
+  'kb.fileConflict': '磁盘文件已更改或正在写入，当前编辑已保留。请先复制草稿，再重新打开文件核对并合并。',
   'kb.fileNotFound': '该文件可能已被删除、重命名或从未被创建（可能是 AI 生成的错误引用）',
   'kb.fileTooLargeHint': '文件较大（{size}），可能影响性能。',
   'kb.forceLoad': '仍要加载',

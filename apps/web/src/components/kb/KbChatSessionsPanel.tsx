@@ -633,14 +633,15 @@ export const KbChatSessionsPanel = forwardRef<KbChatSessionsPanelHandle, Props>(
     // 杀旧 agent 进程，杜绝新旧构建并发写 vault），再清空、再自动发送。
     // api.cancel 在无 run 时是安全的 no-op；await 确保 cancel 的收尾 setState
     // 不会覆盖随后新 run 的 running 状态。
-    // cancel 的网络失败不中止中断（同 useChatCore.send 里 api.cancelRun().catch(() => {}) 模式）：
-    // 旧进程可能没杀掉，但 clear + 新 run 照常进行，避免中断无响应。
     try {
       await a.cancel();
-    } catch { /* cancel 失败仍继续 clear + send */ }
+    } catch {
+      showToast('未确认旧任务停止，暂不启动新任务。');
+      return;
+    }
     a.clear();
     a.send(wikiPrompt(opts));
-  }, [wikiPrompt, getApi]);
+  }, [wikiPrompt, getApi, showToast]);
 
   const runWikiOp = useCallback((opts: WikiOpOpts) => {
     // 1) 找/建该类型 wiki 会话标签
@@ -729,12 +730,16 @@ export const KbChatSessionsPanel = forwardRef<KbChatSessionsPanelHandle, Props>(
       // 再对新目标 tab 做 clear + send。
       const running = kbChatSessionsStore.getSessions()
         .filter((s) => s.mode !== 'qa' && runningMap[s.id]);
-      await Promise.all(running.map((s) => {
-        const api = getApi(s.id);
-        if (!api) return undefined;
-        // cancel 类型是 void | Promise<void> —— 归一化成 Promise 以便 Promise.all 与 .catch
-        return Promise.resolve(api.cancel()).catch(() => { /* cancel 失败仍继续新任务 */ });
-      }));
+      try {
+        await Promise.all(running.map(async s => {
+          const session = getApi(s.id);
+          if (!session) throw new Error('会话尚未连接');
+          await session.cancel();
+        }));
+      } catch {
+        showToast('未确认旧任务停止，暂不启动新任务。');
+        return;
+      }
       const tab = kbChatSessionsStore.getSessions().find((s) => s.mode === opts.mode);
       if (tab) clearAndSend(tab.id, opts);
     } else {
@@ -743,7 +748,7 @@ export const KbChatSessionsPanel = forwardRef<KbChatSessionsPanelHandle, Props>(
         .find((s) => s.mode !== 'qa' && runningMap[s.id]);
       if (running) getApi(running.id)?.send(wikiPrompt(opts));
     }
-  }, [clearAndSend, runningMap, wikiPrompt, getApi]);
+  }, [clearAndSend, runningMap, wikiPrompt, getApi, showToast]);
 
   const openQa = useCallback((opts: { filePath: string | null; vaultId: string | null; selectedText?: string | null }) => {
     const active = kbChatSessionsStore.getActiveSession();
@@ -804,15 +809,18 @@ export const KbChatSessionsPanel = forwardRef<KbChatSessionsPanelHandle, Props>(
     kbChatSessionsStore.closeSession(id);
   }, [runningMap]);
 
-  const handleCloseConfirm = useCallback((interrupt: boolean) => {
+  const handleCloseConfirm = useCallback(async (interrupt: boolean) => {
     const id = closePendingRef.current;
     closePendingRef.current = null;
     closePendingIsWikiRef.current = false;
     setClosePendingOpen(false);
     if (!id) return;
-    if (interrupt) getApi(id)?.cancel();
+    if (interrupt) {
+      try { await getApi(id)?.cancel(); }
+      catch { showToast('未确认任务停止，已保留会话。'); return; }
+    }
     kbChatSessionsStore.closeSession(id);
-  }, [getApi]);
+  }, [getApi, showToast]);
 
   const handleOpenConversation = useCallback((conversationId: string) => {
     const active = kbChatSessionsStore.getActiveSession();

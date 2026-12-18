@@ -975,3 +975,23 @@ describe('listPublishableTopDirs', () => {
     assert.throws(() => listPublishableTopDirs(join(vp, 'nope')));
   });
 });
+
+describe('delete scope', () => {
+  for (const [label, remove, target] of [
+    ['file confirmation cannot remove a replacement directory', deleteFile, 'note.md'],
+    ['directory confirmation cannot remove a replacement file', deleteDirectory, 'note.txt'],
+    ['directory confirmation cannot remove the vault root', deleteDirectory, 'sub/..'],
+    ['file confirmation cannot remove the vault root', deleteFile, '.'],
+  ] as const) {
+    it(label, async (t) => {
+      const root = mkdtempSync(join(tmpdir(), 'molio-delete-scope-'));
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      mkdirSync(join(root, 'note.md'));
+      writeFileSync(join(root, 'note.md', 'keep.md'), 'keep');
+      writeFileSync(join(root, 'note.txt'), 'keep');
+      await assert.rejects(remove(root, target), /delete target/i);
+      assert.equal(readFileSync(join(root, 'note.md', 'keep.md'), 'utf8'), 'keep');
+      assert.equal(readFileSync(join(root, 'note.txt'), 'utf8'), 'keep');
+    });
+  }
+});

@@ -41,7 +41,7 @@ function codexDirOrDefault(codexDir?: string): string {
 const configTomlPath = (dir: string): string => path.join(dir, 'config.toml');
 const authJsonPath = (dir: string): string => path.join(dir, 'auth.json');
 
-function readConfigTable(codexDir: string): Record<string, unknown> {
+export function readConfigTable(codexDir: string): Record<string, unknown> {
   const p = configTomlPath(codexDir);
   if (!fs.existsSync(p)) return {};
   const text = fs.readFileSync(p, 'utf8');

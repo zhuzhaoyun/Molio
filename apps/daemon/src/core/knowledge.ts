@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import trash from 'trash';
 import type { TreeNode, FileContent } from '@molio/contracts';
@@ -362,9 +363,12 @@ export function readFile(
   }
 
   let content = '';
+  let revision: string | undefined;
   let parseError: string | undefined;
   if (isText) {
-    content = decodeAll(fs.readFileSync(real), encoding ?? 'utf-8');
+    const bytes = fs.readFileSync(real);
+    revision = fileRevision(stat, bytes);
+    content = decodeAll(bytes, encoding ?? 'utf-8');
   } else if (isMindMap) {
     try {
       content = extractMindMapMarkdown(real);
@@ -377,6 +381,7 @@ export function readFile(
   return {
     path: reqPath,
     content,
+    revision,
     size: stat.size,
     modifiedAt: stat.mtimeMs,
     mimeType,
@@ -754,10 +759,58 @@ export function assertWriteWithinVault(resolved: string, vaultPath: string): voi
   throw err;
 }
 
-/**
- * Write content to a file in a vault. Creates parent directories if needed.
- */
-export function writeFile(vaultPath: string, relPath: string, content: string): void {
+export class FileConflictError extends Error {
+  constructor() {
+    super('磁盘文件已变化、只读或正被修改，已阻止覆盖。当前编辑仍保留。');
+  }
+}
+
+// Compare original bytes (before decoding) and identity, not the client clock
+// or mtime alone. Same-sized edits and path replacements must both be noticed.
+function fileRevision(stat: fs.Stats, bytes: Buffer): string {
+  return createHash('sha256').update(stat.dev + ':' + stat.ino + ':').update(bytes).digest('hex');
+}
+
+function saveRevision(resolved: string, expected: unknown, content: string): string {
+  if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)) throw new FileConflictError();
+  const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1 || decideReadStrategy(stat.size, true) !== 'full') {
+    throw new FileConflictError();
+  }
+  // Renaming a sibling only requires directory permissions on POSIX.
+  // Preserve the write barrier of the old in-place save, including ACLs.
+  if ((stat.mode & 0o222) === 0) throw new FileConflictError();
+  try {
+    fs.accessSync(resolved, fs.constants.W_OK);
+  } catch {
+    throw new FileConflictError();
+  }
+  // Stage before the final check so even a disk-full failure preserves the original.
+  const tmp = path.join(path.dirname(resolved), '.molio-save-' + randomUUID());
+  const bytes = Buffer.from(content, 'utf8');
+  const fd = fs.openSync(tmp, 'wx', stat.mode & 0o777);
+  try {
+    try {
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const next = fileRevision(fs.statSync(tmp), bytes);
+    const current = fs.lstatSync(resolved, { throwIfNoEntry: false });
+    if (!current?.isFile() || current.nlink !== 1 || current.mode !== stat.mode || current.size !== stat.size ||
+        fileRevision(current, fs.readFileSync(resolved)) !== expected) throw new FileConflictError();
+    fs.renameSync(tmp, resolved);
+    return next;
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new FileConflictError();
+    throw err;
+  }
+}
+
+/** Unconditional creation, or compare-and-replace when given an editor revision. */
+export function writeFile(vaultPath: string, relPath: string, content: string, expectedRevision?: unknown): string | void {
   const absFile = path.join(vaultPath, relPath);
 
   // Security: prevent path traversal (sibling-directory bypass), then confirm
@@ -773,23 +826,36 @@ export function writeFile(vaultPath: string, relPath: string, content: string): 
     throw new MindMapProtectedError(relPath);
   }
 
+  if (expectedRevision !== undefined) return saveRevision(resolved, expectedRevision, content);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, content, 'utf-8');
 }
 
-/**
- * Delete a file from a vault — moves to system recycle bin instead of permanent deletion.
- */
-export async function deleteFile(vaultPath: string, relPath: string): Promise<void> {
-  const absFile = path.join(vaultPath, relPath);
+export class DeleteTargetError extends Error {
+  constructor() {
+    super('Delete target changed or invalid. Refresh the vault and confirm the selection again.');
+  }
+}
 
-  const resolved = path.resolve(absFile);
+// A file confirmation must never authorize a recursive directory removal.
+// Containment alone also accepts the vault root itself (e.g. "sub/..").
+async function trashEntry(vaultPath: string, relPath: string, directory: boolean): Promise<void> {
+  const resolved = path.resolve(path.join(vaultPath, relPath));
   assertWithinVault(vaultPath, resolved);
   assertWriteWithinVault(resolved, vaultPath);
-
-  if (fs.existsSync(resolved)) {
-    await trash(resolved);
+  if (resolved === path.resolve(vaultPath)) throw new DeleteTargetError();
+  const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!(directory ? stat.isDirectory() : stat.isFile()) ||
+      safeRealpath(resolved) === safeRealpath(vaultPath)) {
+    throw new DeleteTargetError();
   }
+  await trash(resolved);
+}
+
+/** Move a single file to the system recycle bin. */
+export async function deleteFile(vaultPath: string, relPath: string): Promise<void> {
+  await trashEntry(vaultPath, relPath, false);
 }
 
 /**
@@ -829,15 +895,7 @@ export function renamePath(vaultPath: string, oldRelPath: string, newRelPath: st
  * Delete a directory (recursively) from a vault — moves to system recycle bin.
  */
 export async function deleteDirectory(vaultPath: string, relPath: string): Promise<void> {
-  const absDir = path.resolve(path.join(vaultPath, relPath));
-
-  // Security: prevent path traversal, then confirm where it resolves to
-  assertWithinVault(vaultPath, absDir);
-  assertWriteWithinVault(absDir, vaultPath);
-
-  if (fs.existsSync(absDir)) {
-    await trash(absDir);
-  }
+  await trashEntry(vaultPath, relPath, true);
 }
 
 /**

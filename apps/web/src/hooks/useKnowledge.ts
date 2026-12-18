@@ -13,8 +13,7 @@ import { FRONTMATTER_BLOCK_RE } from '@molio/doocs-md/src/renderer/renderer-impl
 import { vaultStore, useActiveVaultId } from '../stores/vaultStore';
 import { currentContextStore } from '../stores/currentContextStore';
 import { normalizeEmbedTarget, preprocessLocalImages } from '../utils/kbImage';
-
-const FILE_LOAD_RETRY_MS = 600;
+import { useKnowledgeDocument } from './useKnowledgeDocument';
 
 /* [MOLIO] Convert [[wikilink]] to navigable anchor tags that work via
  * the browser's native <a href> — no JavaScript click handler needed.
@@ -168,6 +167,7 @@ interface UseKnowledgeReturn {
   treeError: string | null;
   selectedFile: string | null;
   fileContent: FileContent | null;
+  fileConflict: boolean;
   fileLoadError: string | null;
   history: KbHistoryEntry[];
 
@@ -268,8 +268,10 @@ export function useKnowledge(): UseKnowledgeReturn {
   // 「该重取了」这件事本身——把信号变成可订阅的计数器，比让每个视图各自开一条 SSE 便宜。
   const [treeRevision, setTreeRevision] = useState(0);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [fileContent, setFileContent] = useState<FileContent | null>(null);
-  const [fileLoadError, setFileLoadError] = useState<string | null>(null);
+  const {
+    fileContent, fileLoadError, fileConflict, editedContent,
+    setEditedContent: handleEditedContentChange, saveFile, forceLoadFile,
+  } = useKnowledgeDocument(activeVaultId, selectedFile, treeRevision);
   const [history] = useState<KbHistoryEntry[]>([]);
   const [panelWidth, setPanelWidth] = useState(260);
   const [searchQuery, setSearchQuery] = useState('');
@@ -284,14 +286,12 @@ export function useKnowledge(): UseKnowledgeReturn {
   // Typeset mode state
   const [isTypesetMode, setIsTypesetMode] = useState(false);
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(defaultThemeConfig);
-  const [editedContent, setEditedContent] = useState<string | null>(null);
 
   // Edit mode state
   const [isEditMode, setIsEditMode] = useState(false);
 
   // Wiki state
   const [wikiInitialized, setWikiInitialized] = useState(false);
-  const fileLoadRetryRef = useRef<{ key: string; timer: ReturnType<typeof setTimeout> | null }>({ key: '', timer: null });
 
   // 选中文件变化 → 全局悬浮对话的 @上下文跟随当前文件；hook 卸载（离开 KB 页）→ 置空（vault 保留全局）
   useEffect(() => {
@@ -300,25 +300,6 @@ export function useKnowledge(): UseKnowledgeReturn {
       currentContextStore.set({ filePath: null, page: 'other' });
     };
   }, [selectedFile]);
-
-  const clearFileLoadRetry = useCallback(() => {
-    if (fileLoadRetryRef.current.timer) {
-      clearTimeout(fileLoadRetryRef.current.timer);
-      fileLoadRetryRef.current.timer = null;
-    }
-  }, []);
-
-  const scheduleFileLoadRetry = useCallback((vaultId: string, filePath: string, requestKey: string) => {
-    if (fileLoadRetryRef.current.key === requestKey) return;
-    fileLoadRetryRef.current.key = requestKey;
-    fileLoadRetryRef.current.timer = setTimeout(() => {
-      fileLoadRetryRef.current.timer = null;
-      api.readFile(vaultId, filePath)
-        .then((content) => setFileContent(content))
-        .catch(() => {});
-    }, FILE_LOAD_RETRY_MS);
-  }, []);
-
 
   // Load vaults on mount
   useEffect(() => {
@@ -408,7 +389,6 @@ export function useKnowledge(): UseKnowledgeReturn {
       // (tab restore sets selectedFile via KnowledgeBasePage useEffect)
       if (isVaultSwitch) {
         setSelectedFile(null);
-        setFileContent(null);
       }
       await loadTree(activeVaultId);
       if (!cancelled) setLoading(false);
@@ -457,43 +437,6 @@ export function useKnowledge(): UseKnowledgeReturn {
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
   }, [activeVaultId, loadTree]);
-
-  // Load file content when file selected
-  useEffect(() => {
-    if (!activeVaultId || !selectedFile) return;
-    // Reset edited content and error when switching files
-    setEditedContent(null);
-    setFileLoadError(null);
-    let cancelled = false;
-    const requestKey = `${activeVaultId}:${selectedFile}`;
-
-    clearFileLoadRetry();
-
-    (async () => {
-      try {
-        const content = await api.readFile(activeVaultId, selectedFile);
-        if (!cancelled) {
-          setFileContent(content);
-          setFileLoadError(null);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        // Match the HTTP status as a word boundary so an unrelated error whose
-        // message happens to contain "404" elsewhere isn't misclassified.
-        const is404 = err instanceof Error && /\b404\b/.test(err.message);
-        if (is404) {
-          setFileContent(null);
-          // Store a stable code, not a locale string — the display layer
-          // (KbMainContent) renders the user-facing message via i18n.
-          setFileLoadError('not_found');
-        } else {
-          setFileContent(null);
-          scheduleFileLoadRetry(activeVaultId, selectedFile, requestKey);
-        }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [activeVaultId, selectedFile, clearFileLoadRetry, scheduleFileLoadRetry]);
 
   const activeVault = vaults.find((v) => v.id === activeVaultId) ?? null;
 
@@ -545,7 +488,6 @@ export function useKnowledge(): UseKnowledgeReturn {
       setTree([]);
       setTreeVaultId(null);
       setSelectedFile(null);
-      setFileContent(null);
     }
   }, [activeVaultId]);
 
@@ -566,6 +508,11 @@ export function useKnowledge(): UseKnowledgeReturn {
       .catch(() => {});
     return loadTree(activeVaultId);
   }, [activeVaultId, loadTree]);
+
+  // Desktop approval and history restore may happen while SSE is suspended.
+  useEffect(() => window.__electron__?.fileReview?.onChanged?.((id) => {
+    if (id === activeVaultId) void refreshTree();
+  }), [activeVaultId, refreshTree]);
 
   const checkWikiStatus = useCallback(() => {
     if (!activeVaultId) return;
@@ -642,7 +589,6 @@ export function useKnowledge(): UseKnowledgeReturn {
     // If the deleted file is currently selected, clear it
     if (selectedFile === relPath) {
       setSelectedFile(null);
-      setFileContent(null);
     }
     await loadTree(activeVaultId);
   }, [activeVaultId, selectedFile, loadTree]);
@@ -653,7 +599,6 @@ export function useKnowledge(): UseKnowledgeReturn {
     // If the selected file is inside the deleted folder, clear it
     if (selectedFile && (selectedFile === relPath || selectedFile.startsWith(relPath + '/'))) {
       setSelectedFile(null);
-      setFileContent(null);
     }
     await loadTree(activeVaultId);
   }, [activeVaultId, selectedFile, loadTree]);
@@ -668,48 +613,12 @@ export function useKnowledge(): UseKnowledgeReturn {
     await loadTree(activeVaultId);
   }, [activeVaultId, selectedFile, loadTree]);
 
-  const saveFile = useCallback(async (relPath: string, content: string) => {
-    if (!activeVaultId) return;
-    await api.writeFile(activeVaultId, relPath, content);
-    // Update the cached fileContent to reflect the saved state
-    setFileContent((prev) => prev && prev.path === relPath
-      ? { ...prev, content, modifiedAt: Date.now() }
-      : prev);
-    // Also clear the editedContent marker so the UI knows we're in sync
-    setEditedContent(null);
-  }, [activeVaultId]);
-
-  const forceLoadingRef = useRef(false);
-  const forceLoadFile = useCallback(async () => {
-    if (!activeVaultId || !selectedFile || forceLoadingRef.current) return;
-    forceLoadingRef.current = true;
-    try {
-      const content = await api.readFile(activeVaultId, selectedFile, { force: true });
-      setFileContent(content);
-      setFileLoadError(null);
-    } catch (e) {
-      setFileLoadError(e instanceof Error ? e.message : 'Force load failed');
-    } finally {
-      forceLoadingRef.current = false;
-    }
-  }, [activeVaultId, selectedFile]);
-
   // Typeset mode actions
   const toggleTypesetMode = useCallback(() => {
     setIsTypesetMode((prev) => !prev);
   }, []);
 
-  const setTypesetMode = useCallback((on: boolean) => {
-    setIsTypesetMode(on);
-    if (!on) {
-      // When exiting typeset mode, clear the edited content marker
-      setEditedContent(null);
-    }
-  }, []);
-
-  const handleEditedContentChange = useCallback((content: string) => {
-    setEditedContent(content);
-  }, []);
+  const setTypesetMode = setIsTypesetMode;
 
   const toggleEditMode = useCallback(() => {
     setIsEditMode((prev) => !prev);
@@ -778,6 +687,7 @@ export function useKnowledge(): UseKnowledgeReturn {
     treeError,
     selectedFile,
     fileContent,
+    fileConflict,
     fileLoadError,
     history,
     panelWidth,
