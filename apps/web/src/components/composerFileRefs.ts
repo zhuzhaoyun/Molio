@@ -24,3 +24,22 @@ export function fileRefChipLabel(filePath: string): string {
 export function buildFileRefPrefix(refs: FileRef[]): string {
   return refs.map((r) => fileRefMarkdown(r.filePath, !!r.isDirectory)).join(' ');
 }
+
+/** 仅收起输入框生成的连续多文件前缀。正文、普通链接和编辑/复制用的原文保持原样。 */
+export function splitMultiFilePrefix(content: string) {
+  const paths: string[] = [];
+  const token = /\[📄 [^\]\n]+\]\((?:<([^>\n]+)>|([^\s()<>]+))\)(?=\s|$)/y;
+  let offset = 0;
+  while (content.startsWith('[📄 ', offset)) {
+    token.lastIndex = offset;
+    const match = token.exec(content);
+    if (!match) break;
+    const path = match[1] ?? match[2];
+    if (!path || fileRefMarkdown(path, false) !== match[0]) break;
+    paths.push(path);
+    offset = token.lastIndex;
+    if (content[offset] !== ' ') break;
+    offset++;
+  }
+  return paths.length >= 2 ? { paths, text: content.slice(offset) } : null;
+}

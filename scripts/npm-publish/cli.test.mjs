@@ -233,9 +233,9 @@ test('sync-mirror.mjs: refuses to run when package.json has no version', async (
   );
 });
 
-// ── 什么都不配置时的默认值 ───────────────────────────────────────────────────
+// ── 仅指定临时包，验证默认仓库与等待策略 ───────────────────────────────────────────────────
 
-test("publish.mjs: with nothing configured, uploads to the public npm registry and waits past npm's documented worst case", async (t) => {
+test("publish.mjs: defaults to the public npm registry and waits past npm's documented worst case", async (t) => {
   const dir = await makePackageDir(t, '0.2.6');
   const clock = virtualClock();
   const uploads = [];
@@ -244,7 +244,7 @@ test("publish.mjs: with nothing configured, uploads to the public npm registry a
   await assert.rejects(
     () =>
       publishMain({
-        env: {},
+        env: { NPM_PACKAGE_DIR: dir },
         spawnPublish: async (args) => {
           uploads.push(args);
           return { status: 0, output: '' };
@@ -268,14 +268,14 @@ test("publish.mjs: with nothing configured, uploads to the public npm registry a
   assert.ok(clock.now() > 15 * 60_000, `gave up after ${clock.now()} ms`);
 });
 
-test('sync-mirror.mjs: with nothing configured, asks npmmirror to sync the package', async (t) => {
+test('sync-mirror.mjs: asks npmmirror to sync the package by default', async (t) => {
   const dir = await makePackageDir(t, '0.2.6');
   const clock = virtualClock();
   const requests = [];
   const lines = [];
 
   const code = await syncMirrorMain({
-    env: {},
+    env: { NPM_PACKAGE_DIR: dir },
     fetch: async (url, init) => {
       requests.push([init?.method ?? 'GET', url]);
       return new Response(null, { status: init?.method === 'PUT' ? 201 : 404 });
@@ -286,6 +286,7 @@ test('sync-mirror.mjs: with nothing configured, asks npmmirror to sync the packa
   });
 
   assert.equal(code, 1);
+  assert.deepEqual(requests[0], ['GET', `https://registry.npmmirror.com/${PKG}/0.2.6`]);
   assert.deepEqual(requests[1], ['PUT', `https://registry.npmmirror.com/${PKG}/sync?sync_upstream=true&nodeps=true`]);
   assert.ok(lines.some((line) => line.includes(`https://registry.npmmirror.com/${PKG}/sync?sync_upstream=true&nodeps=true`)));
 });

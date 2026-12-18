@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { ChatComposer, buildAttachmentPrefix } from './ChatComposer';
-import type { PastedImage, FileRef } from './ChatComposer';
+import type { PastedImage, FileRef, FirstQuestion } from './ChatComposer';
 import { UserMessage } from './UserMessage';
 import { AssistantMessage } from './AssistantMessage';
 import { SessionWriteKindsProvider } from './SessionWriteKinds';
@@ -79,6 +79,7 @@ export interface ChatSessionViewProps {
    * message keeps its toolbar visible and labels the save action.
    */
   saveHint?: boolean;
+  firstQuestion?: FirstQuestion;
   /**
    * 本视图当前是否可见（面板：`panelOpen && 活动标签`；`/chat` 恒 true，默认值）。
    * false→true 时从滚动记忆（chatScrollMemory）恢复阅读位置 —— 覆盖面板切标签、
@@ -143,6 +144,7 @@ export function ChatSessionView({
   onDeleteConversations,
   pruneSelection = true,
   saveHint,
+  firstQuestion,
   active = true,
   messageRail = false,
 }: ChatSessionViewProps) {
@@ -410,6 +412,7 @@ export function ChatSessionView({
       disabled={composerDisabled}
       disabledPlaceholder={composerDisabledPlaceholder}
       initialFileRefs={composerInitialFileRefs}
+      firstQuestion={firstQuestion}
       onOpenConversation={onOpenConversation}
       onDeleteConversations={onDeleteConversations}
       conversationId={conversationId}

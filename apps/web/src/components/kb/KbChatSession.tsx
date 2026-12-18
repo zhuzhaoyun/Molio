@@ -5,14 +5,17 @@
 // API 注册）在 `KbChatSessionController.tsx`，由 Provider 常驻挂载 —— 本文件只负责
 // 面板特有的外壳类名、空态/选中预览、以及发送包装所需的 selectedText。
 import { useSyncExternalStore } from 'react';
+import { Link } from 'react-router-dom';
 import { ChatIcon, RobotIcon } from '../icons';
 import { ChatSessionView } from '../ChatSessionView';
 import { messageSelectionStore } from '../../stores/messageSelectionStore';
+import { useCurrentContext } from '../../stores/currentContextStore';
+import { useChatAgentId } from '../../stores/chatRuntimeStore';
 import { onboardingStore } from '../../stores/onboardingStore';
 import { type FileRef } from '../ChatComposer';
 import { useI18n } from '../../i18n';
 import type { ChatSessionTab } from '../../stores/kbChatSessionsStore';
-import { sessionComposerKey, sessionComposerMountKey } from '../../stores/kbChatSessionsStore';
+import { kbChatSessionsStore, sessionComposerKey, sessionComposerMountKey } from '../../stores/kbChatSessionsStore';
 import { useKbChatSessionState } from './KbChatSessionsProvider';
 
 interface KbChatSessionViewProps {
@@ -40,7 +43,25 @@ export function KbChatSession({
     onboardingStore.getState,
     onboardingStore.getState,
   );
-  const saveHint = onboarding?.status === 'active' && onboarding.steps.ask && !onboarding.steps.save;
+  const agentId = useChatAgentId();
+  const context = useCurrentContext();
+  const guiding = onboarding?.status === 'active' && session.mode === 'qa';
+  const latest = state?.messages.at(-1);
+  const saveHint = guiding && onboarding.steps.ask && !onboarding.steps.save
+    && latest?.role === 'assistant' && !!latest.turnSucceeded && !latest.error;
+
+  const vaultId = session.vaultId;
+  const sampleFiles = vaultId && context.vault?.id === vaultId && context.filePath === session.filePath
+    ? context.sampleFiles : null;
+  const firstQuestion = guiding && !onboarding.steps.ask && agentId && !selectedText
+    ? sampleFiles && vaultId
+      ? {
+          label: t('kb.onboarding.sampleSuggest'),
+          text: t('kb.onboarding.sampleQuestion'),
+          refs: sampleFiles.map(filePath => ({ vaultId, filePath })),
+        }
+      : { label: t('kb.onboarding.suggest'), text: t('kb.onboarding.question') }
+    : undefined;
 
   const initialFileRefs: FileRef[] =
     session.mode === 'qa' && session.filePath && session.vaultId
@@ -76,6 +97,8 @@ export function KbChatSession({
           // 草稿则无论怎么切都不吞没发送前的文字。缓存不得比对话界面活得久——否则在 A
           // 摘掉 chip 后关掉对话再回来会永远没有 chip。
           saveHint={saveHint}
+          firstQuestion={firstQuestion}
+          composerDisabled={!agentId}
           // 两个 key 与全屏态（HomePage）共用同一真值源（见 kbChatSessionsStore）——R5 要求逐字一致。
           composerMountKey={sessionComposerMountKey(session.id, session.filePath)}
           composerKey={sessionComposerKey(session.id)}
@@ -90,7 +113,20 @@ export function KbChatSession({
           emptyState={
             <div className="file-chat-empty">
               <div className="file-chat-empty-icon">{session.mode === 'qa' ? <ChatIcon size={36} /> : <RobotIcon size={36} />}</div>
-              <p>{session.mode === 'qa' ? t('fileChat.ready') : t('kb.chatStarting')}</p>
+              {session.mode === 'qa' && !agentId ? (
+                <>
+                  <p>{t('home.noAgent')}</p>
+                  <Link
+                    to="/settings?tab=runtimes"
+                    data-testid="kb-chat-runtime-settings"
+                    onClick={() => kbChatSessionsStore.setPanelOpen(false)}
+                  >
+                    {t('kb.onboarding.actionConfigureAi')}
+                  </Link>
+                </>
+              ) : (
+                <p>{session.mode === 'qa' ? t('fileChat.ready') : t('kb.chatStarting')}</p>
+              )}
               {session.mode === 'qa' && selectedText && (
                 <div className="file-chat-selected-preview" data-testid="kb-chat-selected-preview">
                   <div className="file-chat-selected-label">{t('fileChat.selection')}</div>

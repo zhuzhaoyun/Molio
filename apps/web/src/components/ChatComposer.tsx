@@ -18,6 +18,13 @@ export interface FileRef {
   isDirectory?: boolean;
 }
 
+export interface FirstQuestion {
+  label: string;
+  text: string;
+  /** Only replace the entry note when the user explicitly chooses the example. */
+  refs?: FileRef[];
+}
+
 export interface PastedImage {
   id: string;
   filePath: string;
@@ -83,6 +90,7 @@ interface Props {
   disabledPlaceholder?: string;
   /** Pre-populated inline @ refs (e.g. "ask about this file" shortcut). */
   initialFileRefs?: FileRef[];
+  firstQuestion?: FirstQuestion;
   /** Callback when user selects a conversation from history. */
   onOpenConversation?: (conversationId: string) => void;
   /** Callback when a conversation is deleted from the history menu. */
@@ -101,6 +109,7 @@ export function ChatComposer({
   disabled,
   disabledPlaceholder,
   initialFileRefs,
+  firstQuestion,
   onOpenConversation,
   onDeleteConversations,
   composerKey,
@@ -529,6 +538,21 @@ export function ChatComposer({
 
   return (
     <div className="composer">
+      {firstQuestion && !disabled && !isRunning && !text && !pastedImages.length
+        && fileRefs.length > 0 && fileRefsSeed(fileRefs) === refsSeed && (
+        <button
+          type="button"
+          className="kb-first-question"
+          data-testid="kb-first-question"
+          onClick={() => {
+            if (firstQuestion.refs) setFileRefs(firstQuestion.refs);
+            setText(firstQuestion.text);
+            textareaRef.current?.focus();
+          }}
+        >
+          {firstQuestion.label}
+        </button>
+      )}
       <div className="composer-shell">
         {/* Pasted image thumbnails (file refs are inline `@path` text now) */}
         {pastedImages.length > 0 && (
@@ -620,8 +644,8 @@ export function ChatComposer({
         </div>
 
         {voice.panel}
-        <div className="composer-row">
-          {/* 文档引用放在工具栏左端，窄侧栏内单独成行。排队时也能查看和移除。 */}
+        <div className={fileRefs.length > 1 ? 'composer-row composer-row--multi' : 'composer-row'}>
+          {/* 多篇引用或窄侧栏时单独成行，保留文件名和移除按钮。 */}
           {fileRefs.length > 0 && (
             <div className="composer-file-refs" data-testid="composer-file-refs">
               {fileRefs.map((ref) => (
