@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { molioDataDir, runtimeHome } from './data-dir.js';
+import { AI_PERMISSION_MODES } from '@molio/contracts';
+import type { AiPermissionMode } from '@molio/contracts';
 
 /**
  * Compute config paths lazily so tests that override `process.env.USERPROFILE`
@@ -87,6 +89,11 @@ export interface AppConfig {
   vecModel?: {
     dismissed?: boolean;
   };
+  /**
+   * AI 权限模式（docs/2026-12-18-ai-permission-modes-design.md）。
+   * 缺省/非法一律按 full（并记 warn 日志）；改动只影响之后新发起的任务。
+   */
+  aiPermissionMode?: AiPermissionMode;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -115,6 +122,18 @@ export function loadConfig(): AppConfig {
     console.error('Failed to load config:', err);
     return { ...DEFAULT_CONFIG };
   }
+}
+
+/**
+ * 读取生效的 AI 权限模式。每次调用重读 config.json（loadConfig 无缓存），
+ * 缺省/非法值一律回退 full 并记一条 warn——绝不因配置被手工改坏而拒绝服务。
+ */
+export function getAiPermissionMode(): AiPermissionMode {
+  const value = loadConfig().aiPermissionMode;
+  if (value === undefined || value === null) return 'full';
+  if ((AI_PERMISSION_MODES as readonly string[]).includes(value)) return value;
+  console.warn(`[config] aiPermissionMode 非法值 "${String(value)}"，按 full 处理。`);
+  return 'full';
 }
 
 export function saveConfig(config: AppConfig): void {

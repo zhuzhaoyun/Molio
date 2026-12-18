@@ -7,6 +7,8 @@ export const codexAgentDef: RuntimeAgentDef = {
   bin: 'codex',
   versionArgs: ['--version'],
 
+  permissionModes: ['full', 'readonly'],
+
   fallbackModels: [],
 
   buildArgs: (_prompt, options = {}, runtimeContext = {}) => {

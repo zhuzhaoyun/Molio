@@ -210,7 +210,7 @@ test('draft test never falls through to the saved provider for a missing model o
   const rm = new RunManager({ resolveCandidates: async () => [] });
   const app = agentsRoutes(rm);
   let launches = 0;
-  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true, permissionModes: ['full', 'readonly'] }];
   rm.createRun = async () => { launches++; throw new Error('must not launch'); };
   for (const body of ['{', '{}', '{"presetId":"ollama","model":""}', '{"presetId":"deepseek","model":"deepseek-flash"}']) {
     const res = await app.request('/codex/test', { method: 'POST', body });
@@ -300,7 +300,7 @@ test('local discovery verifies authentication, never forwards a stored key acros
 
 test('Codex test accepts a completed response before slow CLI shutdown and cancels the remaining process', async () => {
   const rm = new RunManager({ resolveCandidates: async () => [] });
-  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true, permissionModes: ['full', 'readonly'] }];
   let stopped = false;
   rm.createRun = async opts => {
     opts.onTurnComplete?.('pong', [], 'probe');

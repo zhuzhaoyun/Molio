@@ -6,6 +6,8 @@ export const qwenAgentDef: RuntimeAgentDef = {
   bin: 'qwen',
   versionArgs: ['--version'],
 
+  permissionModes: ['full'],
+
   fallbackModels: [
     { id: 'default', label: 'Default' },
     { id: 'qwen-max', label: 'Qwen Max' },

@@ -3,8 +3,10 @@ import { readConfigTable } from './codex-config.js';
 import { runtimeHome } from '../data-dir.js';
 
 /**
- * Only adapters with a read-only launch profile may process prompts.
- * An unknown CLI flag must cause a launch error, never a permissive retry.
+ * @deprecated #478 的无条件门卫，仅供尚未接入 aiPermissionMode 的调用方过渡；
+ * 权限模式切换 PR 的第二个 commit 移除（调用方改走 permission.ts 的
+ * assertPermissionSupported / resolvePermission——不放本文件是因为那需要
+ * 反向 import registry，会与 claude/codex → file-policy 成环）。
  */
 export function requireProtectedRuntime(id: string): void {
   if (id !== 'claude' && id !== 'codex') {

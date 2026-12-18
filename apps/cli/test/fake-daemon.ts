@@ -115,8 +115,8 @@ export class FakeDaemon extends EventEmitter {
     truncated: false,
   };
   agents: AgentInfo[] = [
-    { id: 'claude-code', name: 'Claude Code', available: true, models: [], installable: false },
-    { id: 'codex', name: 'Codex', available: false, models: [], installable: false },
+    { id: 'claude-code', name: 'Claude Code', available: true, models: [], installable: false, permissionModes: ['full', 'readonly'] },
+    { id: 'codex', name: 'Codex', available: false, models: [], installable: false, permissionModes: ['full', 'readonly'] },
   ];
   /** key = conversationId */
   messages = new Map<string, ChatMessage[]>();

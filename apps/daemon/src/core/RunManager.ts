@@ -464,6 +464,7 @@ export class RunManager {
       defaultModel,
       installUrl: def.installUrl,
       installable: !!def.install,
+      permissionModes: def.permissionModes ?? ['full'],
     };
   }
 

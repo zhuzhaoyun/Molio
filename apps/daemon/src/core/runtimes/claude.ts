@@ -8,6 +8,8 @@ export const claudeAgentDef: RuntimeAgentDef = {
   fallbackBins: ['openclaude'],
   versionArgs: ['--version'],
 
+  permissionModes: ['full', 'readonly'],
+
   fallbackModels: [
     { id: 'default', label: 'Default' },
     { id: 'sonnet', label: 'Sonnet (alias)' },

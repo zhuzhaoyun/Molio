@@ -53,6 +53,8 @@ export const dshAgentDef: RuntimeAgentDef = {
   bin: 'dsh',
   versionArgs: ['--version'],
 
+  permissionModes: ['full'],
+
   // Prompt never travels via CLI args on the ACP transport; the profile flag
   // selects the JSON-RPC stdio server personality.
   buildArgs: () => ['--profile', 'acp'],

@@ -6,6 +6,8 @@ export const geminiAgentDef: RuntimeAgentDef = {
   bin: 'gemini',
   versionArgs: ['--version'],
 
+  permissionModes: ['full'],
+
   fallbackModels: [
     { id: 'default', label: 'Default' },
     { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },

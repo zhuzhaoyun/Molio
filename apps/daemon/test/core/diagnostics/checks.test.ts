@@ -39,6 +39,7 @@ function makeAgent(overrides: Partial<AgentInfo> = {}): AgentInfo {
     available: true,
     models: [],
     installable: false,
+    permissionModes: ['full', 'readonly'],
     ...overrides,
   };
 }
