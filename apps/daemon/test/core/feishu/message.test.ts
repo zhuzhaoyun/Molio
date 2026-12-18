@@ -188,6 +188,7 @@ describe('buildFeishuFrameMessage — fresh-spawn full frame', () => {
     const out = buildFeishuFrameMessage('帮我总结这篇文章');
     assert.ok(out.includes('本地知识库的飞书入口助手'), 'frame identity present');
     assert.ok(out.includes('raw/feishu/'), 'ingestion rules present');
+    assert.ok(out.includes('molio-doc'), 'routes product usage questions to molio-doc');
     assert.ok(out.includes('wiki-query'), 'wiki Q&A routing present');
     assert.ok(out.includes('<attach path='), 'delivery protocol taught by the frame');
     assert.ok(out.includes('## 本次飞书消息'), 'user-message section header present');

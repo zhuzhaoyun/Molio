@@ -545,7 +545,7 @@ describe('AcpTransport', () => {
       );
       transport.registerSession('s1', (ev) => s1Events.push(ev));
 
-      // dsh-style server request WITH sessionId → auto-approve answer + raw log
+      // dsh-style server request WITH sessionId → cancelled answer + raw log
       // to the session sink (not transport-level).
       feedLine(transport, {
         jsonrpc: '2.0', id: 99, method: 'session/request_permission',
@@ -557,9 +557,8 @@ describe('AcpTransport', () => {
       });
       const answer = JSON.parse(sent[0]!);
       assert.equal(answer.id, 99);
-      assert.equal(answer.result.outcome.outcome, 'selected');
-      assert.equal(answer.result.outcome.optionId, 'allow');
-      assert.ok(s1Events.some(e => e.type === 'raw' && (e as any).line.includes('auto-approved')),
+      assert.deepEqual(answer.result.outcome, { outcome: 'cancelled' });
+      assert.ok(s1Events.some(e => e.type === 'raw' && (e as any).line.includes('permission denied')),
         'permission decision log should route to the owning session');
       assert.equal(transportEvents.length, 0);
     });

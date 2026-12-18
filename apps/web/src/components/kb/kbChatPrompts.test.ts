@@ -52,6 +52,7 @@ test('deriveChatTitle: 折叠空白并截断 24 字', () => {
 // ── wiki-query 触发语（2026-10-24 软化为条件式 + 气泡剥离）──
 
 test('WIKI_QUERY_TRIGGER: 以「本库主题」为锚的条件式 + 答案形状要求', () => {
+  assert.match(WIKI_QUERY_TRIGGER('Molio 怎么导入资料？'), /molio-doc\b/);
   assert.ok(WIKI_QUERY_TRIGGER('x').includes('本库主题'));
   assert.ok(WIKI_QUERY_TRIGGER('x').includes('明显无关'));
   assert.ok(WIKI_QUERY_TRIGGER('x').includes('无需检索'));
@@ -70,6 +71,11 @@ test('WIKI_QUERY_TRIGGER: 触发语以换行结尾、问题在末行（标题派
 
 test('stripWikiQueryTrigger: 剥掉现行触发语，只剩用户问题', () => {
   assert.equal(stripWikiQueryTrigger(WIKI_QUERY_TRIGGER('什么是熵')), '什么是熵');
+});
+
+test('stripWikiQueryTrigger: 剥离加入 molio-doc 前的问答指令', () => {
+  const legacy = '（知识库问答：若问题涉及本库主题，先用 wiki-query skill 检索相关页面再回答；明显无关的通用问题直接回答，无需检索。答案直接给内容，不要以检索过程或「本库没有收录」开场）\n旧问题';
+  assert.equal(stripWikiQueryTrigger(legacy), '旧问题');
 });
 
 test('stripWikiQueryTrigger: #369 条件式触发语（历史会话）也剥', () => {

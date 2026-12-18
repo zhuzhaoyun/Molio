@@ -185,6 +185,7 @@ interface KbMainContentProps {
   onAskAboutFile?: () => void;
   /** 编辑后的内容（用于阅读模式显示未保存的更改） */
   editedContent?: string | null;
+  fileConflict?: boolean;
   /** Force-load a too-large file past the safe cap (wired to useKnowledge.forceLoadFile). */
   onForceLoad?: () => void;
   /** Close the active tab (wired from useKbTabs by KnowledgeBasePage). */
@@ -236,6 +237,7 @@ export function KbMainContent({
   onSearchFiles,
   onAskAboutFile,
   editedContent,
+  fileConflict,
   onForceLoad,
   onCloseTab,
   onNavigateToFile,
@@ -1221,6 +1223,12 @@ export function KbMainContent({
         </div>
       </div>
 
+      {fileConflict && (
+        <div className="kb-file-conflict" role="alert" data-testid="kb-file-conflict">
+          {t('kb.fileConflict')}
+        </div>
+      )}
+
       {/* ── Body: empty states / error / content ── */}
       {!selectedFile ? (
         !vaultId ? (
@@ -1333,7 +1341,7 @@ export function KbMainContent({
       ) : category === 'text' && isSmallMd && isTypesetMode ? (
         <MdTypesetEditor
           key={selectedFile}
-          initialContent={fileContent?.content ?? ''}
+          content={editedContent ?? fileContent?.content ?? ''}
           onContentChange={onContentChange}
           vaultId={vaultId ?? ''}
           selectedFile={selectedFile}
@@ -1342,7 +1350,7 @@ export function KbMainContent({
       ) : category === 'text' && isSmallMd && isEditMode ? (
         // Edit mode: Milkdown WYSIWYG Markdown editor
         <MdEditor
-          initialContent={fileContent?.content ?? ''}
+          content={editedContent ?? fileContent?.content ?? ''}
           onContentChange={onContentChange}
           selectedFile={selectedFile}
         />

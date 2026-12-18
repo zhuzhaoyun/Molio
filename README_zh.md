@@ -2,12 +2,12 @@
 
 # 📚 Molio (墨流)
 
-**让 AI 拥有你的个人知识底座。数据全在本地，始终属于你。**
+**让 AI 拥有你的个人知识底座。**
 
 [English](README.md) · [中文](README_zh.md) · [🌐 官网](https://molio.cn/)
 
 [![GitHub Release](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/releases)
-[![License](https://img.shields.io/github/license/zhuzhaoyun/Molio?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-Modified%20Apache%202.0-blue?style=flat-square)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/stargazers)
 [![Last Commit](https://img.shields.io/github/last-commit/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/commits)
 
@@ -20,7 +20,9 @@
 
 你的积累不止一种形态：散落在笔记、文档和聊天记录里的经验与方法，也有整本书、带图表的 PDF、成堆的行业资料。它们大多以 AI 读不下去的形态存在，于是每一次对话，都从零开始。
 
-Molio 把它们统一加工成 AI 可读、可调用的**个人知识底座**：Claude Code、Codex 等 Agent 进入你的知识空间，基于你的全部积累做研究、写作、问答、分析，产出以 Markdown 写回沉淀，底座越用越厚。所有内容存在你自己的电脑上，不经过任何第三方服务器。
+Molio 把它们统一加工成 AI 可读、可调用的**个人知识底座**：Claude Code、Codex 等 Agent 进入你的知识空间，基于你的全部积累做研究、写作、问答、分析，产出以 Markdown 写回沉淀，底座越用越厚。
+
+桌面版把知识库文件保存在你选择的目录里，Docker 版使用服务器挂载的目录。使用云端模型时，AI 助手会把问题和相关原文片段发送给模型提供方。接入微信、飞书或发布内容时，相应平台也会处理你发送的内容。详见[隐私政策](https://molio.cn/privacy.html)。
 
 还没有现成积累？[知识图谱资源库](https://molio.cn/resources.html)里有持续上新的**现成知识底座**，一键导入、开箱即用。
 
@@ -36,7 +38,7 @@ Molio 把它们统一加工成 AI 可读、可调用的**个人知识底座**：
 
 **01 · 收集与加工 — 从散落碎片，到一整本书，都变成可调用的知识底座**
 
-输入不被格式限制：Chrome 一键剪藏（[Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik)）、Obsidian 目录直接打开、本地文档批量导入；扫描版 PDF 与 Word / PPT / Excel 由内置的 docling 做版面解析、OCR 与表格还原，图片直接取字；百万字级的长书走分层预处理与分块摘要，可断点续传。落盘的是纯 Markdown，零迁移、无锁定，随时切回。
+输入不被格式限制：Chrome 一键剪藏（[Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik)）、Obsidian 目录直接打开、本地文档批量导入；Word、PPT、Excel 优先使用宿主已有的 Office 技能。扫描版 PDF 和复杂表格可用 Docling 做版面解析、OCR 与表格还原；百万字级的长书走分层预处理与分块摘要，可断点续传。落盘的是纯 Markdown，零迁移、无锁定，随时切回。
 
 Wiki 再从这个统一的 Markdown 层里提取实体与概念、建立密集交叉链接与分层索引——数据被加工，才开始成为底座。
 
@@ -60,7 +62,7 @@ Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里�
 | Obsidian 目录 | 直接打开，原文件只读、不改写 |
 | 百万字级长书 | 分层预处理 + 分块摘要，可断点续传 |
 
-> PDF / Office 的转换由内置的 docling 完成。首次转换需要下载 docling 与约 500MB 的模型，之后复用缓存。
+> DSH 插件处理常规 Office 文件无需额外下载 Docling。桌面端保留可选的 Docling 技能，首次使用可能需要下载依赖和模型。
 
 ### 📦 知识图谱资源库
 
@@ -138,22 +140,24 @@ Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里�
 
 ### 下载安装
 
-从 [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases) 下载最新版本：
+[官网下载区](https://molio.cn/#download)会根据设备推荐安装方式，你也可以手动选择。读取版本信息失败时，可在 [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases/latest) 按文件名选择安装包。
 
-- **Windows**: `Molio-Setup-x.x.x.exe`
-- **macOS**: `Molio-x.x.x.dmg`
+- **Windows x64**: `Molio-Setup-x.x.x-windows.exe`
+- **macOS（Apple 芯片，arm64）**: `Molio-x.x.x-mac-arm64.dmg`
+
+Intel Mac 和 Linux 暂无官方桌面安装包。可用浏览器访问部署在兼容 NAS 或服务器上的 Docker 版。
 
 安装后启动即可，首次使用会引导你配置 AI 运行时 CLI（如 Claude Code、Codex、Gemini 等）。
 
 ### 🐳 Docker / NAS 部署（自建服务）
 
-把 Molio 作为自建 Web 服务跑在 NAS 或服务器上。单个容器内置 daemon、Web 界面和 Claude Code CLI，同时支持 `linux/amd64` 和 `linux/arm64` — 群晖、威联通、铁威马、TrueNAS、Unraid 等主流 NAS 均可使用。
+把 Molio 作为自建 Web 服务跑在 NAS 或服务器上。单个容器内置 daemon、Web 界面和 Claude Code CLI，同时支持 `linux/amd64` 和 `linux/arm64`。请确认设备架构和 Docker 环境符合要求。
 
 > **⚠️ 与桌面端的区别（部署前请先了解）**
 >
 > - **只能用浏览器访问**，没有桌面客户端。Electron 桌面端只会连接它自己在本地启动的 daemon（`localhost`），**无法**连接到远程 NAS/服务器上的容器。
 > - **daemon 跑在容器内，只能读写挂载进容器的目录**。桌面端那种"用文件夹选择器随便挑一个本地文件夹当知识库"的用法在这里不成立——浏览器里没有目录选择器，添加知识库时需要**手填容器内路径**（如 `/vaults/你的文件夹名`，不是 NAS 宿主机路径）。
-> - 想让哪些文件夹成为知识库，就在 `docker-compose.yml` 的 `volumes` 里把它们挂载到 `/vaults` 下。你的数据仍然完全在自己手里（存在你的 NAS 上），只是访问方式从"桌面应用"变成了"浏览器 + 挂载目录"。
+> - 想让哪些文件夹成为知识库，就在 `docker-compose.yml` 的 `volumes` 里把它们挂载到 `/vaults` 下。文件保存在宿主机的挂载目录里，通过浏览器访问。
 
 **一键安装**（需要 Docker + Docker Compose v2）：
 
@@ -162,7 +166,7 @@ Claude Code、Codex、Gemini CLI、Qwen Code 等 Agent 在你的知识空间里�
 curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
 # 海外
 curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
-# 离线（先克隆仓库，再运行内置脚本）
+# 使用仓库内的脚本（仍需联网拉取镜像）
 bash install.sh
 ```
 
@@ -297,7 +301,7 @@ Molio/
 
 ### macOS 提示"已损坏，无法打开"
 
-这是 macOS Gatekeeper 的安全提示，因为 Molio 目前**未经过 Apple 公证**（需要 Apple Developer Program 年费 $99）。这不是应用本身的问题，请按以下任一方法解决：
+这是 macOS Gatekeeper 的安全提示，因为 Molio 目前**未经过 Apple 公证**（需要 Apple Developer Program 年费 $99）。请先核对下载来源和安装包完整性。如果无法确认，请停止安装。确认可信后可按以下方式处理。
 
 **方法一（推荐）**：右键点击应用 → 选择"打开" → 点击"打开"按钮（只需第一次）
 
@@ -310,7 +314,7 @@ sudo xattr -d com.apple.quarantine /Applications/Molio.app
 
 ## 🏢 定制服务
 
-把核心知识，留在你自己的院子里。散料炼成知识库，陪你用到会——数据处理、咨询、私有部署按需，一次演示见真章。
+提供数据处理、咨询和私有部署服务。对资料有内网要求时，请同时确认模型、工具和消息通道的配置。
 
 **[了解定制服务 →](https://molio.cn/enterprise.html)**
 
@@ -333,7 +337,7 @@ Molio 的诞生离不开以下优秀开源项目的启发与支持：
 
 ## 📄 License
 
-[Modified Apache 2.0](LICENSE) — 基于 Apache License 2.0，附加商业使用限制条款。内部使用和非商业场景完全免费，商业托管/嵌入需获取商业授权。
+[Modified Apache 2.0](LICENSE) — 基于 Apache License 2.0，附有额外条件。单一组织内部使用无需商业授权。向第三方提供托管服务、嵌入对外商业分发的产品或服务，以及前端标识和版权声明的要求，详见 [LICENSE](LICENSE)。
 
 ---
 

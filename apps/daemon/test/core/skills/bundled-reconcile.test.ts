@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { reconcileBundledSync, DEPRECATED_SKILLS } from '../../../src/core/skill-installer.js';
+import { reconcileBundledSync } from '../../../src/core/skill-installer.js';
 
 /**
  * reconcileBundledSync is the bundled-skill owner (skill-installer.ts). It is
@@ -17,7 +17,6 @@ import { reconcileBundledSync, DEPRECATED_SKILLS } from '../../../src/core/skill
  *   - removal of a managed-but-not-effective skill (deprecation/row deletion),
  *   - the RED LINE: a slug NOT in the managed set is never touched, even with
  *     the same name as a real bundled skill (user's own dir is sacred),
- *   - deprecated-skill cleanup,
  *   - CLAUDE.md rule convergence to the effective set,
  *   - version-bump propagation to an existing vault.
  */
@@ -91,37 +90,17 @@ describe('reconcileBundledSync', () => {
     assert.equal(fs.readFileSync(path.join(userDir, 'SKILL.md'), 'utf8'), 'user content');
   });
 
-  it('removes deprecated skills unconditionally (when they look Molio-installed)', () => {
-    const deprecated = DEPRECATED_SKILLS[0];
-    assert.ok(deprecated, 'there is at least one deprecated skill');
-    const depDir = skillDirInVault(deprecated!);
-    fs.mkdirSync(depDir, { recursive: true });
-    fs.writeFileSync(path.join(depDir, 'SKILL.md'), 'old molio skill', 'utf8');
-
-    reconcileBundledSync(new Set(), new Set(), vaultDir, { sourceDir });
-
-    assert.ok(!fs.existsSync(depDir), `deprecated "${deprecated}" removed`);
-  });
-
-  it('converges CLAUDE.md rule blocks to the effective set (gate off removes, gate on adds)', () => {
-    makeSourceSkill('docling');
+  it('gates product help independently from vault topic retrieval', () => {
+    makeSourceSkill('molio-doc');
     makeSourceSkill('wiki-query');
+    const managed = new Set(['molio-doc', 'wiki-query']);
+    reconcileBundledSync(managed, managed, vaultDir, { sourceDir });
+    assert.match(readClaudeMd(), /<!-- molio:product-help -->/);
+    assert.match(readClaudeMd(), /<!-- molio:wiki-query-preference -->/);
 
-    // Both effective → both gated rule blocks present (plus always-on rules).
-    reconcileBundledSync(new Set(['docling', 'wiki-query']), new Set(['docling', 'wiki-query']), vaultDir, {
-      sourceDir,
-    });
-    let md = readClaudeMd();
-    assert.ok(md.includes('<!-- molio:docling-preference -->'), 'docling rule present when effective');
-    assert.ok(md.includes('<!-- molio:wiki-query-preference -->'), 'wiki-query rule present when effective');
-    assert.ok(md.includes('<!-- molio:env-self-heal -->'), 'always-on rule present');
-
-    // Drop docling from effective → its gated rule is removed, wiki-query stays.
-    reconcileBundledSync(new Set(['wiki-query']), new Set(['docling', 'wiki-query']), vaultDir, { sourceDir });
-    md = readClaudeMd();
-    assert.ok(!md.includes('<!-- molio:docling-preference -->'), 'docling rule removed when not effective');
-    assert.ok(md.includes('<!-- molio:wiki-query-preference -->'), 'wiki-query rule kept');
-    assert.ok(md.includes('<!-- molio:env-self-heal -->'), 'always-on rule kept');
+    reconcileBundledSync(new Set(['wiki-query']), managed, vaultDir, { sourceDir });
+    assert.doesNotMatch(readClaudeMd(), /molio-doc/);
+    assert.match(readClaudeMd(), /<!-- molio:wiki-query-preference -->/);
   });
 
   it('gates the sandbox-suggest rule on the rule-sandbox skill', () => {
@@ -203,16 +182,9 @@ function stripEndSentinels(md: string): string {
  */
 describe('reconcileBundledSync — BEGIN/END sentinel rule blocks', () => {
   it('writes rule blocks wrapped in BEGIN and END sentinels', () => {
-    makeSourceSkill('docling');
-    reconcileBundledSync(new Set(['docling']), new Set(['docling']), vaultDir, { sourceDir });
-    const md = readClaudeMd();
-    assert.ok(md.includes('<!-- molio:docling-preference -->'), 'BEGIN present');
-    assert.ok(md.includes('<!-- /molio:docling-preference -->'), 'END present');
-    assert.ok(md.includes('<!-- /molio:env-self-heal -->'), 'always-on rule wrapped too');
-    assert.ok(
-      md.indexOf('<!-- /molio:docling-preference -->') > md.indexOf('<!-- molio:docling-preference -->'),
-      'END comes after BEGIN',
-    );
+    makeSourceSkill('wiki-query');
+    reconcileBundledSync(new Set(['wiki-query']), new Set(['wiki-query']), vaultDir, { sourceDir });
+    assert.match(readClaudeMd(), /<!-- molio:wiki-query-preference -->[\s\S]+<!-- \/molio:wiki-query-preference -->/);
   });
 
   it('keeps user content written AFTER the last rule block when the gated rule is removed', () => {
@@ -250,6 +222,7 @@ describe('reconcileBundledSync — BEGIN/END sentinel rule blocks', () => {
     assert.ok(!md.includes('<!-- molio:wiki-query-preference -->'), 'legacy block removed');
     assert.ok(md.includes('## My rules'), 'user content after the legacy block survives');
     assert.ok(md.includes('keep me'));
+    assert.ok(!md.includes('本库主题'), 'removes the full known block, not just its marker');
   });
 
   it('legacy migration: an active exact legacy block becomes wrapped and keeps trailing user content', () => {
@@ -275,22 +248,11 @@ describe('reconcileBundledSync — BEGIN/END sentinel rule blocks', () => {
     assert.ok(after.includes('User notes after.'), 'content still safe after migrated removal');
   });
 
-  it('legacy migration: a DRIFTED legacy block is replaced wholesale once (unknowable boundary)', () => {
-    makeSourceSkill('docling');
-    reconcileBundledSync(new Set(['docling']), new Set(['docling']), vaultDir, { sourceDir });
+  it('does not guess the end of an unknown single-sentinel legacy block', () => {
     const mdPath = path.join(vaultDir, '.claude', 'CLAUDE.md');
-    // Legacy format + user text injected INSIDE the docling block → drift: the
-    // block boundary is unknowable, so the whole legacy extent is replaced once.
-    const legacy = stripEndSentinels(fs.readFileSync(mdPath, 'utf8')).replace(
-      '<!-- molio:docling-preference -->',
-      '<!-- molio:docling-preference -->\nuser injected line',
-    );
-    fs.writeFileSync(mdPath, legacy, 'utf8');
-
-    reconcileBundledSync(new Set(['docling']), new Set(['docling']), vaultDir, { sourceDir });
-
-    const md = readClaudeMd();
-    assert.ok(!md.includes('user injected line'), 'drifted legacy extent replaced');
-    assert.ok(md.includes('<!-- /molio:docling-preference -->'), 'converged to wrapped format');
+    fs.mkdirSync(path.dirname(mdPath), { recursive: true });
+    fs.writeFileSync(mdPath, '<!-- molio:docling-preference -->\nCustom text\n## User notes\nKeep me');
+    reconcileBundledSync(new Set(), new Set(), vaultDir, { sourceDir });
+    assert.match(readClaudeMd(), /Custom text\n## User notes\nKeep me/);
   });
 });

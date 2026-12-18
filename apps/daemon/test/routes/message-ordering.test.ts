@@ -38,6 +38,12 @@ class MockRunManager {
     this.collectors.set(runId, collector);
   }
 
+  canAcceptMessage(runId: string) { return this.contexts.has(runId); }
+
+  getRunInfo(runId: string) {
+    return this.contexts.has(runId) ? { status: 'running' } : null;
+  }
+
   getRunContext(runId: string): MockRunContext | null {
     return this.contexts.get(runId) ?? null;
   }
@@ -78,6 +84,16 @@ describe('Multi-turn message ordering', () => {
   afterEach(() => {
     closeDatabase();
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('refuses an inactive run before appending a follow-up', async () => {
+    const res = await app.request('/api/runs/expired/messages', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'second' }),
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json() as any).error.code, 'RUN_INACTIVE');
+    assert.deepEqual(mockRunManager.operations, []);
   });
 
   it('should persist assistant reply before user message when sending follow-up', async () => {

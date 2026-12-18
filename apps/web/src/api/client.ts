@@ -122,6 +122,8 @@ const AUTH_JSON_HEADERS = { 'Content-Type': 'application/json' } as const;
 
 let listVaultsInflight: Promise<Vault[]> | null = null;
 
+export class FileConflictError extends Error {}
+
 export const api = {
   // ─── Agents ───
 
@@ -230,16 +232,17 @@ export const api = {
   },
 
   async getRun(runId: string): Promise<RunInfo> {
-    const res = await fetch(`${BASE}/runs/${runId}`);
+    const res = await fetch(`${BASE}/runs/${runId}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Run not found: ${runId}`);
     return res.json();
   },
 
   async cancelRun(runId: string): Promise<void> {
-    await fetch(`${BASE}/runs/${runId}`, { method: 'DELETE' });
+    const response = await fetch(`${BASE}/runs/${runId}`, { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error('停止任务未获确认，请检查后台状态。');
   },
 
-  async sendMessage(runId: string, message: string): Promise<void> {
+  async sendMessage(runId: string, message: string): Promise<'accepted' | 'inactive'> {
     const res = await fetch(`${BASE}/runs/${runId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -247,8 +250,10 @@ export const api = {
     });
     if (!res.ok) {
       const err = await res.json();
+      if (res.status === 409 && err.error?.code === 'RUN_INACTIVE') return 'inactive';
       throw new Error(err.error?.message ?? 'Failed to send message');
     }
+    return 'accepted';
   },
 
   async submitToolResult(runId: string, req: ToolResultRequest): Promise<void> {
@@ -774,6 +779,20 @@ export const api = {
       body: JSON.stringify({ content }),
     });
     if (!res.ok) throw new Error(`Failed to write file: ${res.status}`);
+  },
+
+  /** Editor saves must never fall back to an unconditional create/overwrite. */
+  async saveFileRevision(vaultId: string, filePath: string, content: string, expectedRevision: string): Promise<string> {
+    if (!expectedRevision) throw new Error('缺少文件版本，已阻止覆盖。');
+    const res = await fetch(`${BASE}/knowledge/vaults/${vaultId}/files/${encodeURIComponent(filePath)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, expectedRevision }),
+    });
+    const data = await res.json();
+    if (res.status === 409 && data.error?.code === 'FILE_CONFLICT') throw new FileConflictError(data.error.message);
+    if (!res.ok || !data.revision) throw new Error(data.error?.message ?? '未能确认文件保存状态。');
+    return data.revision;
   },
 
   /** Persist a submitted quiz's per-question attempts (batch). */

@@ -25,10 +25,8 @@ export function registerKbVaults(ctx: Context, client: DaemonClient): void {
       name: 'molio_kb_vaults',
       description:
         '列出本机 Molio 的全部知识库（id、名称、路径、hasWiki、skillsDir）以及当前激活库。' +
-        '当目标库的 skillsDir 非空时，严禁盲目全库 grep 或随意散写文件，请直接读取该库内的原生技能执行分层检索与 Wiki 维护：' +
-        '问答/查资料读 <skillsDir>/wiki-query/SKILL.md（先读 wiki/hot.md 与 wiki/INDEX.md 分层定位）；' +
-        '资料入库读 <skillsDir>/wiki-ingest/SKILL.md；对话归档读 <skillsDir>/wiki-save/SKILL.md；' +
-        '整库构建读 <skillsDir>/wiki-build/SKILL.md；健康检查读 <skillsDir>/wiki-lint/SKILL.md（库内相对路径均以 vault.path 为基准）。',
+        '以 vault.path 为基准，按需读 <skillsDir>/<技能名>/SKILL.md。查资料 wiki-query，入库 wiki-ingest，' +
+        '归档 wiki-save，整库构建 wiki-build，检查 wiki-lint。Office 优先用 DSH 内置技能。Molio 用法见 molio-doc。',
       parameters: {},
       timeoutMs: 15_000,
       isConcurrencySafe: () => true,

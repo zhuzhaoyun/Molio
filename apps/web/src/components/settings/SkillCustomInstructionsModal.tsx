@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { SkillManifestEntry } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { api } from '../../api/client';
@@ -30,27 +30,39 @@ export function SkillCustomInstructionsModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
-  const seqRef = useRef(0);
+  const [loaded, setLoaded] = useState(false);
+  const canEdit = loaded && !busy;
 
-  // Load the current base + overlay whenever the editor opens for a skill.
-  useEffect(() => {
+  // Reset before paint on each open. A late detail response must never replace
+  // an edit or let an uninitialized empty value clear the saved instructions.
+  useLayoutEffect(() => {
+    setLoaded(false);
+    setSavedFlash(false);
     if (!show || !skill) return;
-    const seq = ++seqRef.current;
+    let active = true;
     setBase('');
     setText('');
     setError(null);
     api
       .getSkill(skill.id)
       .then((detail) => {
-        if (seqRef.current !== seq) return;
+        if (!active) return;
         setBase(detail.instructions ?? '');
         setText(detail.skill.customInstructions ?? '');
+        setLoaded(true);
       })
       .catch((err: Error) => {
-        if (seqRef.current !== seq) return;
+        if (!active) return;
         setError(err.message);
       });
+    return () => { active = false; };
   }, [show, skill]);
+
+  useEffect(() => {
+    if (!savedFlash) return;
+    const timer = setTimeout(() => setSavedFlash(false), 2000);
+    return () => clearTimeout(timer);
+  }, [savedFlash]);
 
   // Esc closes (unless busy — a save in flight must not be discarded by a stray key).
   useEffect(() => {
@@ -65,13 +77,14 @@ export function SkillCustomInstructionsModal({
   if (!show || !skill) return null;
 
   const save = async (value: string) => {
+    if (!canEdit) return;
     setBusy(true);
+    setSavedFlash(false);
     setError(null);
     try {
       await api.updateSkillCustomInstructions(skill.id, value);
       setText(value);
       setSavedFlash(true);
-      setTimeout(() => setSavedFlash(false), 2000);
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -110,7 +123,7 @@ export function SkillCustomInstructionsModal({
               placeholder={t('skills.ci.placeholder')}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              disabled={busy}
+              disabled={!canEdit}
             />
           </div>
         </div>
@@ -120,7 +133,7 @@ export function SkillCustomInstructionsModal({
             className="rt-btn rt-btn--sm rt-btn--ghost"
             data-testid="custom-instructions-clear"
             onClick={() => save('')}
-            disabled={busy || text === ''}
+            disabled={!canEdit || text === ''}
           >
             {t('skills.ci.clear')}
           </button>
@@ -131,7 +144,7 @@ export function SkillCustomInstructionsModal({
             className="rt-btn rt-btn--sm"
             data-testid="custom-instructions-save"
             onClick={() => save(text)}
-            disabled={busy}
+            disabled={!canEdit}
           >
             {t('skills.ci.save')}
           </button>

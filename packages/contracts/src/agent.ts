@@ -13,6 +13,9 @@ export interface RuntimeBuildOptions {
 
 export interface RuntimeContext {
   cwd?: string;
+  codexHome?: string;
+  /** Explicit Molio selection. Omitted when inheriting the CLI provider. */
+  codexProvider?: 'openai' | 'molio';
 }
 
 // ─── Install source configuration ───

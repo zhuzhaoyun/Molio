@@ -1,3 +1,4 @@
+import { protectedCodexArgs } from './file-policy.js';
 import type { RuntimeAgentDef } from '@molio/contracts';
 
 export const codexAgentDef: RuntimeAgentDef = {
@@ -6,19 +7,10 @@ export const codexAgentDef: RuntimeAgentDef = {
   bin: 'codex',
   versionArgs: ['--version'],
 
-  fallbackModels: [
-    { id: 'default', label: 'Default' },
-    { id: 'o3', label: 'o3' },
-    { id: 'o4-mini', label: 'o4-mini' },
-    { id: 'gpt-4.1', label: 'gpt-4.1' },
-  ],
+  fallbackModels: [],
 
   buildArgs: (_prompt, options = {}, runtimeContext = {}) => {
-    const needsDanger = process.platform === 'win32'
-      || !!process.env['WSL_DISTRO_NAME'];
-    const args = needsDanger
-      ? ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'danger-full-access']
-      : ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'workspace-write'];
+    const args = protectedCodexArgs(runtimeContext.codexHome, runtimeContext.codexProvider, options.model);
 
     if (runtimeContext.cwd) {
       args.push('-C', runtimeContext.cwd);

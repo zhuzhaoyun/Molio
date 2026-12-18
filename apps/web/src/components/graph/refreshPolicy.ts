@@ -21,6 +21,30 @@ export const REFRESH_DEBOUNCE_LARGE_MS = 1500;
 const MEDIUM_NODE_THRESHOLD = 300;
 const LARGE_NODE_THRESHOLD = 800;
 
+/** 同序快照逐字段比较，无须在主线程分配、排序两份全图字符串。
+ * 仅在顺序可能发生变化时才回退到原有多重集比较，字段口径与 graphFingerprint 一致。 */
+export function sameGraph(a: GraphData, b: GraphData): boolean {
+  const af = a.focusNodes ?? [], bf = b.focusNodes ?? [];
+  const ad = a.deadLinks ?? [], bd = b.deadLinks ?? [];
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length ||
+      af.length !== bf.length || ad.length !== bd.length) return false;
+  for (let i = 0; i < a.nodes.length; i++) {
+    const n = a.nodes[i], m = b.nodes[i];
+    if (n.key !== m.key) return graphFingerprint(a) === graphFingerprint(b);
+    if (n.label !== m.label || n.path !== m.path || n.linkCount !== m.linkCount ||
+        (n.nodeType ?? '') !== (m.nodeType ?? '') || !!n.deadLink !== !!m.deadLink) return false;
+  }
+  for (let i = 0; i < a.edges.length; i++) {
+    const e = a.edges[i], f = b.edges[i];
+    if (e.source !== f.source || e.target !== f.target) return graphFingerprint(a) === graphFingerprint(b);
+  }
+  if (af.some((key, i) => key !== bf[i]) ||
+      ad.some((d, i) => d.sourceFile !== bd[i].sourceFile || d.targetName !== bd[i].targetName)) {
+    return graphFingerprint(a) === graphFingerprint(b);
+  }
+  return true;
+}
+
 /**
  * 按图规模选择尾随防抖延迟——延迟随节点数单调不减。
  *

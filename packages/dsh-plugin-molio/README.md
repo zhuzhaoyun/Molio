@@ -64,6 +64,18 @@ dsh plugin --profile web add dsh-plugin-molio
 
 ---
 
+## 使用帮助与文档处理
+
+直接问“Molio 怎么打开已有的笔记目录？”或“文件入库和构建 Wiki 有什么区别？”，Agent 可通过 `molio-doc` 查看随包指南。尚未打开知识库时也可读取。询问用法只提供说明，明确要求导入或构建时才执行。
+
+插件随包提供 `molio-doc`、五个 Wiki 技能和微信文章提取。Word、Excel、PPT 优先使用 DSH 已有的 Office 技能，不自动安装 Docling 或下载模型。扫描页和复杂版面的识别效果取决于当前环境可用的工具。
+
+## v0.2.7 更新亮点
+
+- 通过 `molio-doc` 查阅 Molio 和 DSH 插件的使用方法。还没打开知识库时也可读取随包指南。
+- DSH 内置技能从 12 个精简到 7 个。常规 Office 文档优先使用宿主能力，插件不再分发 Docling 技能。
+- 升级时按内容校验旧副本，保留手工修改和桌面端共用的技能。要安装这个版本，可运行 `dsh plugin add dsh-plugin-molio@0.2.7`。
+
 ## v0.2.5 更新亮点
 
 - **修复 macOS 符号链接路径下的双链跳转**：目录选择器注册的库路径与 DSH 资源系统给出的绝对路径在符号链接场景下形式不一致（如 `/var` 与 `/private/var`），点预览里的 `[[双链]]` 会误报「请先在文件入库菜单中选择知识库」，「在知识库中打开」则 404。现按 realpath 归一后比对，Dropbox / iCloud 等符号链接库路径全部恢复可用。
@@ -77,7 +89,7 @@ dsh plugin --profile web add dsh-plugin-molio
 
 | 工具名 | 参数 | 用途说明 |
 |---|---|---|
-| `molio_status` | — | 检查本地知识服务健康状态与当前激活的知识库 |
+| `molio_status` | `help?` | 默认检查服务与当前库。传 `help: true` 可直接读取使用指南，无需启动服务 |
 | `molio_kb_vaults` | — | 列出全部已接入的 Obsidian / 本地知识库 |
 | `molio_kb_tree` | `vaultId?` | 获取知识库目录树（省略时默认使用当前激活库） |
 | `molio_kb_search` | `query`, `vaultId?`, `limit?` | 全文检索笔记标题与内容，返回命中路径与上下文摘录 |

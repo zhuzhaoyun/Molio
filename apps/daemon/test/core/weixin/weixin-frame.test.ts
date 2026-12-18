@@ -15,6 +15,7 @@ describe('weixin channel frame message-prepend', () => {
     const out = buildWeixinFrameMessage('介绍一下韩立');
     // Frame identity + routing reach the model.
     assert.ok(out.includes('微信入口助手'), 'carries the weixin channel identity');
+    assert.ok(out.includes('molio-doc'), 'routes product usage questions to molio-doc');
     assert.ok(out.includes('wiki-query'), 'routes knowledge questions to the wiki-query skill');
     // Channel mechanics that used to live only in the system prompt survive.
     assert.ok(out.includes('raw/wechat'), 'keeps the raw/wechat 收件暂存 rule');

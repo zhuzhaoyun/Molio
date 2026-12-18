@@ -53,6 +53,9 @@ export function autoLinkStrength(degSource: number, degTarget: number): number {
   return 1 / Math.min(ds, dt);
 }
 
+/** 大图用社区分区布局，禁止 daemon 和浏览器再各做一轮全局力仿真。 */
+export const LARGE_GRAPH_NODES = 1500;
+
 /** 浏览器低温精修档（设计 §3.3）：全量种子 α=0.1 / 部分种子 α=0.3，加速衰减 ~65 ticks 烧完。 */
 export const REFINE_ALPHA_FULL = 0.1;
 export const REFINE_ALPHA_PARTIAL = 0.3;

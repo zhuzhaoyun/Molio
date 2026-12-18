@@ -82,7 +82,7 @@ export function reconcileVault(db: Database.Database, vault: Vault, opts?: Skill
     // pathMissing 报成 false（2026-12 E2E 抓现行）。跳过即可：路径恢复后下一次
     // fan-out（启动/新建/技能变更）自然补上副本。
     if (vaultPathMissing(vault.path)) return;
-    if (process.env['MOLIO_HARNESS_SIDECAR'] === '1') return installHarnessProjectSkills(vault.path);
+    if (process.env['MOLIO_HARNESS_SIDECAR'] === '1') return installHarnessProjectSkills(vault.path, db);
     const effective = getEffectiveSkills(db, vault.id);
 
     // library → molio-- single-file sync (orphan cleanup included).

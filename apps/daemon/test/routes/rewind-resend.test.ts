@@ -28,6 +28,7 @@ class MockRunManager {
     return Promise.resolve(runId);
   }
   getRunContext(runId: string) { return this.contexts.get(runId) ?? null; }
+  async waitForStop() { return true; }
   isTerminal(runId: string) { return this.terminal.has(runId); }
   // Mirrors the real RunManager.cancelRun after the Option A fix: cancelRun
   // synchronously marks the run terminal so isTerminal returns true immediately.
@@ -157,11 +158,21 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
   it('falls back to last assistant agentId when body.agentId absent', async () => {
     const conv = createDesktopConversation(db, 't');
     upsertMessage(db, conv.id, mkMsg('user', 'q1'));
-    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'qwen' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'codex' });
 
     await postRewind(conv.id, { newContent: 'q1' });
     const last = runManager.calls.at(-1)!;
-    assert.equal(last.agentId, 'qwen');
+    assert.equal(last.agentId, 'codex');
+  });
+
+  it('retains history when the requested adapter cannot enforce protection', async () => {
+    const conv = createDesktopConversation(db, 't');
+    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'qwen' });
+    const { status } = await postRewind(conv.id, { newContent: 'replacement' });
+    assert.equal(status, 409);
+    assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['q1', 'a1']);
+    assert.equal(runManager.calls.length, 0);
   });
 
   it('returns 400 when newContent is empty', async () => {

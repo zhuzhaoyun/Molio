@@ -38,6 +38,8 @@ interface ParsedWiki {
   /** Normalized text of wiki/*.md — populated lazily only when strict signals miss. */
   wikiBlob: string;
   wikiBlobLoaded: boolean;
+  /** Exact normalized name matches for the current blob, bounded to the current tree. */
+  mentions?: Map<string, boolean>;
   /** Approximate last wiki activity time (ms). */
   wikiActivityAt: number;
 }
@@ -67,10 +69,8 @@ export async function annotateTreeStatus(vaultPath: string, nodes: TreeNode[]): 
   }
 
   const mentionEnabled = nonWikiCount <= MENTION_CAP;
-  if (mentionEnabled && !parsed.wikiBlobLoaded && hasUnmatchedSource(nodes, parsed)) {
-    ensureWikiBlob(vaultPath, parsed);
-  }
-  annotateNodes(nodes, parsed, mentionEnabled);
+  const mentions = mentionEnabled ? collectMentions(vaultPath, nodes, parsed) : undefined;
+  annotateNodes(nodes, parsed, mentions);
 }
 
 export function invalidateLogCache(vaultPath: string): void {
@@ -151,20 +151,60 @@ function collectSourcesDirFrontmatter(sourcesDir: string, out: ParsedWiki): void
   }
 }
 
-function hasUnmatchedSource(nodes: TreeNode[], parsed: ParsedWiki): boolean {
-  for (const node of nodes) {
-    if (node.path === 'wiki' || node.path.startsWith('wiki/')) continue;
-    if (node.type === 'directory' && node.children) {
-      if (hasUnmatchedSource(node.children, parsed)) return true;
-      continue;
+/** Match many unresolved basenames in one pass instead of scanning the entire wiki per file.
+ * Keep includes() for small batches. Use UTF-16 indices like String.includes, including for
+ * non-BMP filenames. A terminal can also have children (overlapping and nested names). */
+function collectMentions(vaultPath: string, nodes: TreeNode[], parsed: ParsedWiki): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+  const missing: string[] = [];
+  function visit(items: TreeNode[]) {
+    for (const node of items) {
+      if (node.path === 'wiki' || node.path.startsWith('wiki/')) continue;
+      if (node.type === 'directory' && node.children) visit(node.children);
+      if (node.type !== 'file' || matchStrict(node, parsed)) continue;
+      const name = normalize(stripMd(node.name));
+      if (name.length < MIN_NORMALIZED_LEN || result.has(name)) continue;
+      const cached = parsed.mentions?.get(name);
+      if (cached === undefined) missing.push(name);
+      result.set(name, cached ?? false);
     }
-    if (node.type === 'file') {
-      if (matchStrict(node, parsed) === 0 && normalize(stripMd(node.name)).length >= MIN_NORMALIZED_LEN) {
-        return true;
+  }
+  visit(nodes);
+  if (missing.length && !parsed.wikiBlobLoaded) ensureWikiBlob(vaultPath, parsed);
+  const text = parsed.wikiBlob;
+  if (missing.length < 64 || text.length < 65536) {
+    for (const name of missing) result.set(name, text.includes(name));
+  } else {
+    interface Trie { next: Map<number, Trie>; name?: string }
+    const root: Trie = { next: new Map() };
+    for (const name of missing) {
+      let node = root;
+      for (let i = 0; i < name.length; i++) {
+        const char = name.charCodeAt(i);
+        let child = node.next.get(char);
+        if (!child) {
+          child = { next: new Map() };
+          node.next.set(char, child);
+        }
+        node = child;
+      }
+      node.name = name;
+    }
+    let remaining = missing.length;
+    for (let i = 0; i < text.length && remaining; i++) {
+      let node = root.next.get(text.charCodeAt(i));
+      for (let j = i + 1; node; j++) {
+        if (node.name) {
+          result.set(node.name, true);
+          node.name = undefined;
+          remaining--;
+        }
+        node = node.next.get(text.charCodeAt(j));
       }
     }
   }
-  return false;
+  parsed.mentions = result;
+  return result;
 }
 
 function ensureWikiBlob(vaultPath: string, out: ParsedWiki): void {
@@ -211,7 +251,7 @@ function countFiles(nodes: TreeNode[]): number {
   return n;
 }
 
-function annotateNodes(nodes: TreeNode[], parsed: ParsedWiki, mentionEnabled: boolean): IngestStatus | null {
+function annotateNodes(nodes: TreeNode[], parsed: ParsedWiki, mentions?: Map<string, boolean>): IngestStatus | null {
   const order: IngestStatus[] = ['tracked-clean', 'tracked-modified', 'pending'];
   let worst: IngestStatus | null = null;
 
@@ -219,13 +259,13 @@ function annotateNodes(nodes: TreeNode[], parsed: ParsedWiki, mentionEnabled: bo
     if (node.path === 'wiki' || node.path.startsWith('wiki/')) continue;
 
     if (node.type === 'directory' && node.children) {
-      const child = annotateNodes(node.children, parsed, mentionEnabled);
+      const child = annotateNodes(node.children, parsed, mentions);
       if (child) { node.ingestStatus = child; worst = pick(worst, child, order); }
       continue;
     }
 
     if (node.type === 'file') {
-      const s = statusForFile(node, parsed, mentionEnabled);
+      const s = statusForFile(node, parsed, mentions);
       node.ingestStatus = s;
       worst = pick(worst, s, order);
     }
@@ -233,7 +273,7 @@ function annotateNodes(nodes: TreeNode[], parsed: ParsedWiki, mentionEnabled: bo
   return worst;
 }
 
-function statusForFile(node: TreeNode, parsed: ParsedWiki, mentionEnabled: boolean): IngestStatus {
+function statusForFile(node: TreeNode, parsed: ParsedWiki, mentions?: Map<string, boolean>): IngestStatus {
   const mtime = node.modifiedAt ?? 0;
   const effectiveAt = matchStrict(node, parsed);
 
@@ -242,11 +282,8 @@ function statusForFile(node: TreeNode, parsed: ParsedWiki, mentionEnabled: boole
   }
 
   // Fallback: name-mention in the wiki blob.
-  if (mentionEnabled && parsed.wikiBlob) {
-    const n = normalize(stripMd(node.name));
-    if (n.length >= MIN_NORMALIZED_LEN && parsed.wikiBlob.includes(n)) {
-      return mtime > parsed.wikiActivityAt ? 'tracked-modified' : 'tracked-clean';
-    }
+  if (mentions?.get(normalize(stripMd(node.name)))) {
+    return mtime > parsed.wikiActivityAt ? 'tracked-modified' : 'tracked-clean';
   }
 
   return 'pending';
@@ -256,9 +293,11 @@ function statusForFile(node: TreeNode, parsed: ParsedWiki, mentionEnabled: boole
  *  effective ingest time (ms), or 0 if no strict match. */
 function matchStrict(node: TreeNode, parsed: ParsedWiki): number {
   let ingestedAt = 0;
-  for (const key of fileKeys(node)) {
-    const v = parsed.ingestedAt.get(key);
-    if (v && v > ingestedAt) ingestedAt = v;
+  if (parsed.ingestedAt.size > 0) {
+    for (const key of fileKeys(node)) {
+      const v = parsed.ingestedAt.get(key);
+      if (v && v > ingestedAt) ingestedAt = v;
+    }
   }
   const buildAt = (parsed.latestBuildAt > 0 && (node.modifiedAt ?? 0) <= parsed.latestBuildAt)
     ? parsed.latestBuildAt : 0;
@@ -355,14 +394,17 @@ const MENTION_CAP = 2000;
 function keysFor(s: string): string[] {
   if (!s) return [];
   const base = path.basename(s);
+  const normalized = normalize(s);
+  const normalizedBase = base === s ? normalized : normalize(base);
   return dedup([
     s, stripMd(s), base, stripMd(base),
-    ...(normalize(s).length >= MIN_NORMALIZED_LEN ? [normalize(s)] : []),
-    ...(normalize(base).length >= MIN_NORMALIZED_LEN ? [normalize(base)] : []),
+    ...(normalized.length >= MIN_NORMALIZED_LEN ? [normalized] : []),
+    ...(normalizedBase.length >= MIN_NORMALIZED_LEN ? [normalizedBase] : []),
   ]);
 }
 
 function fileKeys(node: TreeNode): string[] {
+  if (path.basename(node.path) === node.name) return keysFor(node.path);
   return dedup([...keysFor(node.path), ...keysFor(node.name)]);
 }
 

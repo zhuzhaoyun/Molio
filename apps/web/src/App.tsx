@@ -9,6 +9,7 @@ import { FloatingChatButton } from './components/kb/FloatingChatButton';
 import { KbChatSessionsPanel, type KbChatSessionsPanelHandle } from './components/kb/KbChatSessionsPanel';
 import { KbChatSessionsProvider } from './components/kb/KbChatSessionsProvider';
 import { UpdateNotification } from './components/UpdateNotification';
+import { VoiceModelNotice } from './components/VoiceModelPanel';
 import { PreloadToast } from './components/PreloadToast';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { LanguageProvider } from './i18n/LanguageProvider';
@@ -475,6 +476,7 @@ export default function App() {
         />
         <UpdateNotification />
         <PreloadToast />
+        <VoiceModelNotice />
         <SkillEditor
           show={pendingPrefill !== null}
           mode="prefill"

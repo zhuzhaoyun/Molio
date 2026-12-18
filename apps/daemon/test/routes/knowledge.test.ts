@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, renameSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { Hono } from 'hono';
 import { knowledgeRoutes } from '../../src/routes/knowledge.js';
 import { openDatabase, closeDatabase, createVault } from '../../src/core/db.js';
@@ -92,6 +92,57 @@ describe('Knowledge routes — file operations', () => {
         assert.equal(res.status, 404);
       }
     });
+  });
+
+  it('rejects stale, concurrent and deleted editor writes without replacing disk contents', async () => {
+    const file = join(vaultDir, 'editor.md');
+    const url = '/api/knowledge/vaults/' + vaultId + '/files/editor.md';
+    const save = (expectedRevision: unknown, content: string) => app.request(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision, content }),
+    });
+    writeFileSync(file, 'old');
+    const before = await json(await app.request(url));
+    assert.equal(typeof before.revision, 'string');
+    writeFileSync(file, 'new');
+    for (const token of [before.revision, '', null, 0]) {
+      const res = await save(token, 'stale');
+      assert.equal(res.status, 409);
+      assert.equal((await res.json() as any).error.code, 'FILE_CONFLICT');
+      assert.equal(readFileSync(file, 'utf8'), 'new');
+    }
+    const previous = await json(await app.request(url));
+    writeFileSync(file + '.replacement', 'new');
+    renameSync(file + '.replacement', file);
+    assert.equal((await save(previous.revision, 'identical bytes, different file')).status, 409);
+    const { revision } = await json(await app.request(url));
+    if (process.platform !== 'win32') {
+      chmodSync(file, 0o444);
+      try {
+        assert.equal((await save(revision, 'read-only')).status, 409);
+        assert.equal(readFileSync(file, 'utf8'), 'new');
+      } finally {
+        chmodSync(file, 0o644);
+      }
+    }
+    const listing = await app.request('/api/knowledge/vaults', { headers: { Prefer: 'return=minimal' } });
+    const session = (await json(listing)).writeSession;
+    assert.match(String(session), /^[a-f0-9-]{36}$/);
+    const lock = join(tmpdir(), 'molio-write-' + session);
+    mkdirSync(lock);
+    try {
+      assert.equal((await save(revision, 'during approval')).status, 409);
+      assert.equal(readFileSync(file, 'utf8'), 'new');
+    } finally {
+      rmSync(lock, { recursive: true });
+    }
+    const results = await Promise.all([save(revision, 'first'), save(revision, 'second')]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+    const saved = await json(results.find(r => r.ok)!);
+    assert.equal(saved.revision, (await json(await app.request(url))).revision);
+    rmSync(file);
+    assert.equal((await save(saved.revision, 'resurrect')).status, 409);
+    assert.equal(existsSync(file), false);
   });
 
   describe('POST /vaults/:id/files/* — create/write file', () => {
@@ -282,6 +333,18 @@ describe('Knowledge routes — file operations', () => {
   // ─── File delete ───
 
   describe('DELETE /vaults/:id/files/* — delete file', () => {
+    it('returns a conflict if a confirmed file has become a directory', async () => {
+      const target = join(vaultDir, 'replaced.md');
+      mkdirSync(target);
+      writeFileSync(join(target, 'keep.md'), 'keep');
+      const res = await app.request('/api/knowledge/vaults/' + vaultId + '/files/replaced.md', { method: 'DELETE' });
+      assert.equal(res.status, 409);
+      assert.deepEqual((await json(res)).error, {
+        code: 'DELETE_TARGET_CHANGED', message: '删除目标已改变或无效，请刷新后重新确认。',
+      });
+      assert.equal(readFileSync(join(target, 'keep.md'), 'utf8'), 'keep');
+    });
+
     it('should delete a file', async () => {
       writeFileSync(join(vaultDir, 'bye.md'), 'goodbye');
       const res = await app.request(`/api/knowledge/vaults/${vaultId}/files/bye.md`, {

@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 import { scanTree, resolveFilePath } from './knowledge.js';
-import { codeIntervals, intervalOverlaps } from './wikilink-text.js';
+import { codeIntervals } from './wikilink-text.js';
 import type { ExternalRootRef } from './external-roots.js';
 import type { GraphNode, GraphEdge, GraphData, DeadLinkInfo, GraphScope } from '@molio/contracts';
 
@@ -139,17 +139,20 @@ export function buildGraph(vaultPath: string, deps: GraphBuildDeps = {}): GraphD
     } catch { /* unreadable / vanished / locked — node stays, links dropped */ }
 
     nodeTypes.set(sourceKey, inferNodeType(f.path, content));
-    if (!content) continue;
+    if (!content.includes('[[')) continue;
 
     // 代码块/行内代码里的 [[...]] 是字面文本，不渲染成链接 —— 不进图、不算死链。
     // 与 deadcheck.mjs 的链接扫描同口径：检查员放行的东西，图谱里也不该冒出假节点。
-    const code = codeIntervals(content);
+    // 围栏和行内区间各自有序，但两组可以交叠。按起点合并顺序后随正则单向推进。
+    const code = codeIntervals(content).sort((a, b) => a[0] - b[0]);
+    let cursor = 0;
 
     // Match [[Page Name]] and [[Page Name|display]]
     const linkRegex = /\[\[([^\]|#]+?)(?:\|[^\]]+)?\]\]/g;
     let match: RegExpExecArray | null;
     while ((match = linkRegex.exec(content)) !== null) {
-      if (intervalOverlaps([match.index, match.index + match[0].length], code)) continue;
+      while (cursor < code.length && code[cursor]![1] <= match.index) cursor++;
+      if (cursor < code.length && code[cursor]![0] < linkRegex.lastIndex) continue;
       const rawName = (match[1] ?? '').trim();
       if (!rawName) continue;
 
@@ -249,8 +252,10 @@ export function filterLocalGraph(full: GraphData, scope: GraphScope): GraphData 
     focus = [center.key];
   } else {
     const prefix = `${scope.path.replace(/\/+$/, '')}/`;
+    const deadKeys = new Set<string>();
     for (const n of full.nodes) {
-      if (!n.deadLink && n.path.startsWith(prefix)) inSet.add(n.key);
+      if (n.deadLink) deadKeys.add(n.key);
+      else if (n.path.startsWith(prefix)) inSet.add(n.key);
     }
     if (inSet.size === 0) {
       return { nodes: [], edges: [], deadLinks: [], focusNodes: [] };
@@ -262,7 +267,7 @@ export function filterLocalGraph(full: GraphData, scope: GraphScope): GraphData 
       const tIn = inSet.has(e.target);
       if (sIn === tIn) continue;
       const otherKey = sIn ? e.target : e.source;
-      if (full.nodes.some((n) => n.key === otherKey && n.deadLink)) inSet.add(otherKey);
+      if (deadKeys.has(otherKey)) inSet.add(otherKey);
     }
     focus = Array.from(inSet);
   }
@@ -273,6 +278,73 @@ export function filterLocalGraph(full: GraphData, scope: GraphScope): GraphData 
   // deadLinks 元数据按「死链节点在子图内」过滤（不按 sourceFile——首见 source 可能不在子图）
   const deadLinks = full.deadLinks.filter((d) => keys.has(`__dead__${d.targetName.toLowerCase()}`));
   return { nodes, edges, deadLinks, focusNodes: focus };
+}
+
+// GraphCache 的全量结果是只读快照。首次单文件查询仍走线性扫描，第二次切换才建索引。
+// 快照失效时索引随对象一同释放。一次性调用和可变图仍走上面的纯函数。
+function indexSnapshot(full: GraphData) {
+  const byKey = new Map<string, { order: number; incident: number[] }>();
+  const aliases = new Map<string, string>();
+  full.nodes.forEach((n, i) => {
+    if (!n.deadLink && n.path !== n.key) aliases.set(n.path, n.key);
+    byKey.set(n.key, { order: i, incident: [] });
+  });
+  full.edges.forEach((edge, i) => {
+    byKey.get(edge.source)?.incident.push(i);
+    if (edge.target !== edge.source) byKey.get(edge.target)?.incident.push(i);
+  });
+  const deadOrder = new Map(full.deadLinks.map((d, i) => [`__dead__${d.targetName.toLowerCase()}`, i]));
+  return { byKey, aliases, deadOrder };
+}
+
+const snapshots = new WeakMap<GraphData, ReturnType<typeof indexSnapshot> | null>();
+const ascending = (a: number, b: number) => a - b;
+
+export function filterCachedLocalGraph(full: GraphData, scope: GraphScope): ReturnType<typeof filterLocalGraph> {
+  if (scope.type !== 'file') return filterLocalGraph(full, scope);
+  let index = snapshots.get(full);
+  if (index === undefined) {
+    snapshots.set(full, null);
+    return filterLocalGraph(full, scope);
+  }
+  if (index === null) {
+    index = indexSnapshot(full);
+    snapshots.set(full, index);
+  }
+  const { byKey, aliases, deadOrder } = index;
+  const entry = byKey.get(aliases.get(scope.path) ?? scope.path);
+  const center = entry && full.nodes[entry.order];
+  if (!entry || !center || center.deadLink || center.path !== scope.path || !center.linkCount) {
+    return { nodes: [], edges: [], deadLinks: [], focusNodes: [] };
+  }
+  const keys = new Set([center.key]);
+  for (const i of entry.incident) {
+    const e = full.edges[i]!;
+    const other = e.source === center.key ? e.target : e.source;
+    if (byKey.has(other)) keys.add(other);
+  }
+  // 高度数中心可能覆盖几乎整图，直接扫描避免排序。小邻域只取起点在集合中的边，
+  // 包括邻居之间的边；按原序号还原顺序，以免切换时改变布局或首见死链。
+  if (keys.size * 4 > full.nodes.length) return filterLocalGraph(full, scope);
+  const nodeIds: number[] = [];
+  const edgeIds: number[] = [];
+  const deadIds: number[] = [];
+  for (const key of keys) {
+    const node = byKey.get(key)!;
+    nodeIds.push(node.order);
+    const dead = deadOrder.get(key);
+    if (dead !== undefined) deadIds.push(dead);
+    for (const i of node.incident) {
+      const e = full.edges[i]!;
+      if (e.source === key && keys.has(e.target)) edgeIds.push(i);
+    }
+  }
+  return {
+    nodes: nodeIds.sort(ascending).map(i => full.nodes[i]!),
+    edges: edgeIds.sort(ascending).map(i => full.edges[i]!),
+    deadLinks: deadIds.sort(ascending).map(i => full.deadLinks[i]!),
+    focusNodes: [center.key],
+  };
 }
 
 /**

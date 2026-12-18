@@ -2,12 +2,12 @@
 
 # 📚 Molio
 
-**Give AI your personal knowledge base. Local-first, and every byte stays yours.**
+**Give AI your personal knowledge base.**
 
 [English](README.md) · [中文](README_zh.md) · [🌐 Official Website](https://molio.cn/)
 
 [![GitHub Release](https://img.shields.io/github/v/release/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/releases)
-[![License](https://img.shields.io/github/license/zhuzhaoyun/Molio?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-Modified%20Apache%202.0-blue?style=flat-square)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/stargazers)
 [![Last Commit](https://img.shields.io/github/last-commit/zhuzhaoyun/Molio?style=flat-square)](https://github.com/zhuzhaoyun/Molio/commits)
 
@@ -20,7 +20,9 @@
 
 What you've accumulated isn't one kind of thing: experience and methods scattered across notes, documents, and chat logs — and also whole books, PDFs full of figures, piles of industry material. Most of it sits in a form AI can't read, so every conversation starts from zero.
 
-Molio turns all of it into a **personal knowledge base** that AI can read and use: Claude Code, Codex, and other agents enter your knowledge space, work on top of everything you've accumulated — researching, writing, answering, analyzing — and write their results back as Markdown, so the base grows thicker with every task. Everything runs on your machine, never through a third-party server.
+Molio turns all of it into a **personal knowledge base** that AI can read and use: Claude Code, Codex, and other agents enter your knowledge space, work on top of everything you've accumulated — researching, writing, answering, analyzing — and write their results back as Markdown, so the base grows thicker with every task.
+
+The desktop app stores knowledge base files in the folder you choose. Docker uses a directory mounted on your server. When you use a cloud model, the assistant sends your question and relevant excerpts to the model provider. Messaging and publishing platforms also process the content you send through them. See the [privacy policy](https://molio.cn/privacy.html) (in Chinese).
 
 Starting from zero? The [resource library](https://molio.cn/resources.html) ships ready-made knowledge bases that keep growing — import one and start asking.
 
@@ -36,7 +38,7 @@ Starting from zero? The [resource library](https://molio.cn/resources.html) ship
 
 **01 · Collect & Process — scattered fragments, or a whole book, all become a callable knowledge base**
 
-Input isn't limited by format: clip pages with one click via the [Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik), open your Obsidian vault directly, or batch-import local documents. Scanned PDFs and Word / PPT / Excel files go through the bundled docling for layout analysis, OCR, and table reconstruction; images are read by OCR; million-word books run through a chunked preprocessing and digest pipeline with resumable progress. What lands on disk is plain Markdown — zero migration, no lock-in.
+Input isn't limited by format: clip pages with one click via the [Web Clipper](https://chromewebstore.google.com/detail/pjdacbbkjpegfkogoieejajljplngbik), open your Obsidian vault directly, or batch-import local documents. Host tools can read Office documents. The desktop app also offers Docling for layout analysis, OCR, and table reconstruction. Images are read by OCR; million-word books run through a chunked preprocessing and digest pipeline with resumable progress. What lands on disk is plain Markdown — zero migration, no lock-in.
 
 The Wiki engine then extracts entities and concepts from that unified Markdown layer, weaving dense cross-links and layered indexes — data becomes a foundation only after it's processed.
 
@@ -60,7 +62,7 @@ Every task's output is written back as Markdown — a reusable, long-term asset.
 | Obsidian vault | Opened in place — original files are read-only |
 | Million-word books | Chunked preprocessing + digest pipeline, resumable |
 
-> PDF and Office conversion is handled by the bundled docling skill. The first conversion downloads the tool plus ~500MB of models; later runs reuse the cache.
+> DSH uses the available Office skills for Word, Excel, and PowerPoint files. Desktop users can opt into Docling for complex files. Its first use may download dependencies and models.
 
 ### 📦 Ready-made Knowledge Bases
 
@@ -138,22 +140,24 @@ A single Molio instance can serve multiple channels in parallel. Most channels c
 
 ### Installation
 
-Download the latest release from [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases):
+The [download page](https://molio.cn/#download) suggests an installer for your device. You can also choose manually. If version information is unavailable, look for these files on [GitHub Releases](https://github.com/zhuzhaoyun/Molio/releases/latest).
 
-- **Windows**: `Molio-Setup-x.x.x.exe`
-- **macOS**: `Molio-x.x.x.dmg`
+- **Windows x64**: `Molio-Setup-x.x.x-windows.exe`
+- **macOS (Apple silicon, arm64)**: `Molio-x.x.x-mac-arm64.dmg`
+
+There are no official desktop installers for Intel Macs or Linux. You can use a browser to access Molio running in Docker on a compatible NAS or server.
 
 Install and launch. On first run, you'll be guided to configure an AI runtime CLI (e.g., Claude Code, Codex, Gemini).
 
 ### 🐳 Docker / NAS Deployment (self-hosted)
 
-Run Molio as a self-hosted web service on a NAS or server. A single container bundles the daemon, web UI, and Claude Code CLI, and works on both `linux/amd64` and `linux/arm64` — Synology, QNAP, TerraMaster, TrueNAS, Unraid, and most other NAS devices.
+Run Molio as a self-hosted web service on a NAS or server. A single container bundles the daemon, web UI, and Claude Code CLI, and works on both `linux/amd64` and `linux/arm64`. Check your device architecture and Docker support before installing.
 
 > **⚠️ How this differs from the desktop app (read before deploying)**
 >
 > - **Browser access only — there is no desktop client for this mode.** The Electron desktop app only ever talks to the daemon it launches locally (`localhost`); it **cannot** connect to a container running on a remote NAS/server.
 > - **The daemon runs inside the container and can only read/write directories mounted into it.** The desktop workflow of "pick any local folder as a knowledge base via a folder picker" does not apply here — the browser has no folder picker, so when you add a knowledge base you **type a container-internal path** (e.g. `/vaults/your-folder`, not the NAS host path).
-> - To expose folders as knowledge bases, mount them under `/vaults` in `docker-compose.yml` `volumes`. Your data still stays entirely yours (on your NAS) — only the access model changes, from "desktop app" to "browser + mounted volumes".
+> - To expose folders as knowledge bases, mount them under `/vaults` in `docker-compose.yml` `volumes`. Files are stored on the host and accessed through the browser.
 
 **One-click install** (requires Docker + Docker Compose v2):
 
@@ -162,7 +166,7 @@ Run Molio as a self-hosted web service on a NAS or server. A single container bu
 curl -fsSL https://molio-releases.oss-cn-guangzhou.aliyuncs.com/script/install.sh | bash
 # Overseas
 curl -fsSL https://raw.githubusercontent.com/zhuzhaoyun/Molio/main/install.sh | bash
-# Offline (clone the repo first, then run the bundled script)
+# Run the bundled script from a clone (pulling the image still requires internet access)
 bash install.sh
 ```
 
@@ -297,7 +301,7 @@ Molio/
 
 ### macOS says the app is "damaged and can't be opened"
 
-This is macOS Gatekeeper's security warning, because Molio is currently **not notarized with Apple** (requires an Apple Developer Program subscription at $99/year). It's not a problem with the app itself. Either:
+This is macOS Gatekeeper's security warning, because Molio is currently **not notarized with Apple** (requires an Apple Developer Program subscription at $99/year). Verify the download source and integrity of the installer before proceeding. If in doubt, stop the installation.
 
 **Option 1 (recommended)**: Right-click the app → "Open" → click "Open" in the dialog (first launch only).
 
@@ -310,7 +314,7 @@ After that, it opens normally with a double-click.
 
 ## 🏢 Custom Services
 
-Keep your core knowledge in your own yard — data processing, consulting, and private deployment on demand. One demo says it all.
+Data processing, consulting, and private deployment are available on request. For internal-only processing, check the configuration of your models, tools, and messaging channels.
 
 **[Learn more →](https://molio.cn/enterprise.html)**
 
@@ -343,7 +347,7 @@ Thanks to the authors and communities of these projects!
 
 ## 📄 License
 
-[Modified Apache 2.0](LICENSE) — Based on Apache License 2.0 with additional commercial use restrictions. Free for internal and non-commercial use; commercial hosting/embedding requires a commercial license.
+[Modified Apache 2.0](LICENSE) — Based on Apache License 2.0 with additional conditions. Internal use within a single organization does not require a commercial license. See [LICENSE](LICENSE) for restrictions on third-party hosting, embedding in commercially distributed products or services, and changes to frontend logos and copyright notices.
 
 ---
 

@@ -4,6 +4,15 @@ import assert from 'node:assert';
 import { lineDiff, hasRealChange } from '../../src/utils/diff.ts';
 
 describe('lineDiff', () => {
+  it('重复后缀仍匹配第一个相同行，保留原有增删顺序', () => {
+    assert.deepEqual(lineDiff('a\nb\nc', 'b\nx\nb\nc'), [
+      { type: 'del', text: 'a' }, { type: 'add', text: 'x' }, { type: 'add', text: 'b' },
+    ]);
+    assert.deepEqual(lineDiff('b\nx\nb\nc', 'a\nb\nc'), [
+      { type: 'del', text: 'b' }, { type: 'del', text: 'x' }, { type: 'add', text: 'a' },
+    ]);
+  });
+
   it('单行替换 → 一删一增', () => {
     const d = lineDiff('内容页共 318 页。', '内容页共 319 页。');
     assert.deepEqual(d, [

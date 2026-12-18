@@ -209,30 +209,8 @@ function formatClaudeModelId(
   return modelId;
 }
 
-/**
- * Codex CLI provider presets. Unlike CLAUDE_PROVIDERS (env-var based, applied
- * at spawn), these are applied by the daemon writing ~/.codex/config.toml +
- * auth.json (cc-switch style), so they also work outside Molio.
- *
- * Single source of truth: @molio/contracts (shared with the daemon's
- * codex-config.ts) — re-exported here so existing imports keep working.
- */
-import {
-  CODEX_PROVIDER_PRESETS,
-  HERMES_PROVIDER_PRESETS,
-  type CodexProviderPreset,
-  type HermesProviderPreset,
-} from '@molio/contracts';
-
-export type { CodexProviderPreset, HermesProviderPreset };
-export const CODEX_PROVIDERS: CodexProviderPreset[] = CODEX_PROVIDER_PRESETS;
-
-/**
- * Hermes Agent provider presets — same pattern as CODEX_PROVIDERS: the daemon
- * writes hermes-native config (<hermes home>/config.yaml + .env), so the
- * selection also works for `hermes` outside Molio. Single source of truth:
- * @molio/contracts (shared with the daemon's hermes-config.ts).
- */
+import { HERMES_PROVIDER_PRESETS, type HermesProviderPreset } from '@molio/contracts';
+export type { HermesProviderPreset };
 export const HERMES_PROVIDERS: HermesProviderPreset[] = HERMES_PROVIDER_PRESETS;
 
 /**

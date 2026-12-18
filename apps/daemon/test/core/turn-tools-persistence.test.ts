@@ -10,6 +10,21 @@ import { TurnTextCollector } from '../../src/core/turn-text-collector.js';
 import { openDatabase, closeDatabase, createProject, createConversation, upsertMessage, listMessages } from '../../src/core/db.js';
 import type { ChatMessage } from '@molio/contracts';
 
+it('工具乱序返回和重复事件不会重排或覆盖，下一轮可复用相同 ID', () => {
+  const turns: string[][] = [];
+  const collector = new TurnTextCollector('r', (_, tools) => turns.push(tools.map(t => t.id + t.result)));
+  for (const id of ['a', 'b', 'a']) collector.addToolUse({ id });
+  for (const id of ['b', 'a']) collector.addToolResult({ toolUseId: id, content: '1' });
+  collector.addToolResult({ toolUseId: 'a', content: '2' });
+  collector.flush();
+  collector.addToolUse({ id: 'b' });
+  collector.reset();
+  collector.addToolUse({ id: 'a' });
+  collector.addToolResult({ toolUseId: 'a', content: '3' });
+  collector.flush();
+  assert.deepEqual(turns, [['a1', 'b1'], ['a3']]);
+});
+
 describe('TurnTextCollector — tool event assembly', () => {
   it('assembles use/result pairs and delivers them with the turn text', () => {
     const seen: Array<{ text: string; tools: unknown[]; runId: string }> = [];

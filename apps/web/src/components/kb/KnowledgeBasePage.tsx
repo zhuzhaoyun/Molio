@@ -923,7 +923,11 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       }
     };
     collect(kb.tree);
+    // A review can move or remove the source. Keep a dirty tab alive so its
+    // draft remains available even when another tab would become active.
+    const dirtyId = kb.editedContent !== null ? 'file:' + kb.selectedFile : null;
     const staleIds = tabs.tabs
+      .filter(t => t.id !== dirtyId)
       .filter(t => t.vaultId === av.id && t.id.startsWith('file:') && !paths.has(t.id.slice(5)))
       .map(t => t.id);
     if (staleIds.length) {
@@ -931,7 +935,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
       tabs.removeWhere(t => staleSet.has(t.id));
       if (!tabs.activeTabId) kb.selectFile(null);
     }
-  }, [kb.tree, kb.treeVaultId, kb.activeVault?.id, tabs.tabs, tabs.removeWhere, kb.selectFile]);
+  }, [kb.tree, kb.treeVaultId, kb.activeVault?.id, tabs.tabs, tabs.removeWhere, kb.selectFile, kb.editedContent, kb.selectedFile]);
 
   // Panel resize drag handling
   const handleResizeStart = useCallback((e: React.MouseEvent) => {
@@ -1537,6 +1541,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
   const companionFile = useCompanionFile(
     kb.activeVault?.id ?? null,
     split?.companion?.type === 'file' ? split.companion.filePath : null,
+    kb.treeRevision,
   );
   const companionShown = !!(split?.companion && fileMain);
   const [showSplitFilePicker, setShowSplitFilePicker] = useState(false);
@@ -1735,6 +1740,8 @@ export function KnowledgeBasePage({ agentId, chatPanelRef }: KnowledgeBasePagePr
           >
             <KbMainContent
               fileContent={kb.fileContent}
+              editedContent={kb.editedContent}
+              fileConflict={kb.fileConflict}
               selectedFile={kb.selectedFile}
               fileLoadError={kb.fileLoadError}
               vaultId={kb.activeVault?.id ?? null}

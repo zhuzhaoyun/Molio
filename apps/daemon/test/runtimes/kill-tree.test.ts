@@ -98,3 +98,11 @@ describe('killAgentProcessTree — Windows orphan-leak regression', () => {
     );
   });
 });
+
+it('escalates a delivered SIGTERM if the child has not exited', {skip:process.platform === 'win32'}, async t => {
+  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{}); console.log('ready'); setInterval(()=>{},1000)"]);
+  t.after(()=> { if (child.exitCode===null && child.signalCode===null) child.kill('SIGKILL'); });
+  await new Promise(resolve => child.stdout.once('data',resolve));
+  killAgentProcessTree(child);
+  assert.ok(await waitFor(()=>child.signalCode==='SIGKILL', 6500));
+});

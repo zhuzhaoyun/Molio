@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openDatabase } from '../../src/core/db.js';
+import { createDirectoryLink } from '../../src/core/external-roots.js';
 import { reindexVault, rebuildVaultFtsAll } from '../../src/core/vault-search.js';
 
 let vaultDir: string;
@@ -72,7 +73,7 @@ describe('reindexVault — external source roots', () => {
     db.prepare("INSERT INTO vaults (id, name, path, created_at) VALUES (?,'ext',?,?)")
       .run(V, vaultDir, Date.now());
     fs.mkdirSync(path.join(vaultDir, 'external'), { recursive: true });
-    fs.symlinkSync(ext, path.join(vaultDir, 'external', 'AgentA'), 'dir');
+    createDirectoryLink(ext, path.join(vaultDir, 'external', 'AgentA'));
 
     await reindexVault(db, V, vaultDir);
     assert.equal(hit('素材甲乙'), 0, 'unregistered mount link stays invisible to the index');

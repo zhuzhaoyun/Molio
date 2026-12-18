@@ -221,23 +221,27 @@ describe('downloadVecModel 成功路径', () => {
 
   test('abort 中断：抛错、.part 保留、终文件不落位', async () => {
     const onnx = VEC_MODEL_FILES.find((f) => f.path.endsWith('.onnx'))!;
+    const body = fakeBody(onnx.size);
     const files: FakeMirrorFile[] = [
       ...VEC_MODEL_FILES.filter((f) => f !== onnx).map((f) => ({ rel: f.path, body: fakeBody(f.size) })),
-      { rel: onnx.path, body: fakeBody(onnx.size), throttleMs: 20, chunkSize: 32 * 1024 },
+      { rel: onnx.path, body, throttleMs: 20, chunkSize: 32 * 1024 },
     ];
     mirror = await startFakeMirror(files);
+    const abs = path.join(vecModelDir(), onnx.path);
+    const part = abs + '.part';
     const ac = new AbortController();
-    const p = downloadVecModel({
+    await assert.rejects(downloadVecModel({
       mirrors: [{ name: 'local', fileUrl: (rel) => mirror!.urlBase + rel }],
       signal: ac.signal,
-    });
-    void p.catch(() => {}); // 防未处理拒绝告警
-    await delay(120); // 小文件先完成，onnx 流到一半
-    ac.abort();
-    await assert.rejects(p, /abort/i);
-    const abs = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', onnx.path);
+      onProgress: () => {
+        // 进度回调早于当前块写入。等 ONNX 已有数据落盘再取消，避免慢机器还在下载前置文件。
+        if ((fs.statSync(part, { throwIfNoEntry: false })?.size ?? 0) > 0) ac.abort();
+      },
+    }), /abort/i);
     assert.equal(fs.existsSync(abs), false, 'final file must not land on abort');
-    assert.equal(fs.existsSync(abs + '.part'), true, '.part must survive abort for resume');
+    const partial = fs.readFileSync(part);
+    assert.ok(partial.length > 0 && partial.length < onnx.size, 'expected a resumable partial download');
+    assert.deepEqual(partial, body.subarray(0, partial.length));
   });
 });
 

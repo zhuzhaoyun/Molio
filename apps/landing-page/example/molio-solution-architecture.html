@@ -180,7 +180,7 @@ html.static .loop{animation:none}
   <!-- BACKGROUND -->
   <section class="reveal" style="margin-top:40px">
     <div class="kicker">背景与目标<span class="sep">/</span>BACKGROUND</div>
-    <p class="lead">模型正变成水电煤——周周变强、权重白送，<b>"用更好的模型"撑不过三个月</b>。真正的缺口不在模型，在<span class="am">「教」</span>：把领域专家"一看就知道不对、却说不清为什么"的暗知识，训成数字员工的判断力。Molio 是承载这件事的<b>通用平台</b>，行业方案建在它之上——而且<b>数据不出你的院、模型不绑你的脖子、训出来的资产归你自己</b>。</p>
+    <p class="lead">模型正变成水电煤——周周变强、权重白送，<b>"用更好的模型"撑不过三个月</b>。真正的缺口不在模型，在<span class="am">「教」</span>：把领域专家"一看就知道不对、却说不清为什么"的暗知识，训成数字员工的判断力。Molio 是承载这件事的<b>通用平台</b>，行业方案建在它之上——而且<b>知识库可在院内部署、模型不绑你的脖子、训出来的资产归你自己</b>。</p>
 
     <div class="statband">
       <div class="stat"><div class="num"><span class="cnt" data-to="620">620</span></div><div class="lab">Wiki 结构页</div></div>
@@ -328,8 +328,8 @@ html.static .loop{animation:none}
       <div class="sgrid">
         <div class="scard">
           <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><circle cx="12" cy="15.5" r="1.4"/></svg></div>
-          <h4>数据不出域</h4>
-          <p>本地优先、私有部署。图纸、规范、项目资料<b>全程留在客户域内</b>，不经公有云、不做在线试用、不扫码上传。</p>
+          <h4>内网部署条件</h4>
+          <p>如要求图纸、规范和项目资料留在内网，需同时核对<b>模型、工具和外部通道</b>的配置。使用云端模型时，相关内容会发送给模型提供方。</p>
           <div class="why">设计院的核心资产是图纸与规范——出域即失控，这是第一道红线。</div>
         </div>
         <div class="scard">
@@ -537,7 +537,7 @@ html.static .loop{animation:none}
 
   <footer class="foot reveal">
     <b>范畴说明：</b>本页为 Molio 通用平台 × 勘察设计行业的"解决方案架构"概念页，对标行业案例架构页之形态；面向行业交付视角，仅列<b>解决方案工程师</b>一岗（其统揽问答 / 检索 / 校审 / 审核等应用），平台完整数字员工名单见 <code>entities/molio/product-definition</code>。非签约客户案例，不含编造的客户名 / 成效百分比，亦不含任何具体机构名称。四条案例均为库内实测记录（逐条标注来源），非客户部署成效。<br>
-    <b>数据来源（库内实测）：</b>Wiki 620 页 / 11,801 边 / 75,933 行变更日志，见 <code>sources/toutiao-keji-fengxiangbiao-retrieval-paradigms-20260702</code>；语义库 58 表 / ~185K 行（2026-07-26 实测，主库 <code>semantic/db/meta_semantic.db</code>）；DRR 22,632 条、规则层 17/29、规范层 8/29，见 <code>wiki/log.md</code>（2026-07-28）与 <code>concepts/outdoor-municipal-pipeline-audit-checklist</code>；GB 50016→55037 最高级拦截，见 <code>comparisons/audit-prescription-catches-self-violation</code>（2026-07-27）；77 处替换闭环，见 <code>wiki/log.md</code> 修正记录；语义层 332 构件类型，见 <code>concepts/industrial-knowledge-graph</code>。"三条硬边界"中：数据不出域 / 本地优先见 <code>meta/constraint-manifest</code> 与 <code>entities/molio/product-definition</code>；模型不绑定见 <code>concepts/model-infrastructure-and-training-gap</code>；资产可迁移为"本地文件 + 语义层单一权威"之架构事实。客户 3（含勘察设计行业），见 <code>entities/molio/product-definition</code>。带 ~ 者为约数。
+    <b>数据来源（库内实测）：</b>Wiki 620 页 / 11,801 边 / 75,933 行变更日志，见 <code>sources/toutiao-keji-fengxiangbiao-retrieval-paradigms-20260702</code>；语义库 58 表 / ~185K 行（2026-07-26 实测，主库 <code>semantic/db/meta_semantic.db</code>）；DRR 22,632 条、规则层 17/29、规范层 8/29，见 <code>wiki/log.md</code>（2026-07-28）与 <code>concepts/outdoor-municipal-pipeline-audit-checklist</code>；GB 50016→55037 最高级拦截，见 <code>comparisons/audit-prescription-catches-self-violation</code>（2026-07-27）；77 处替换闭环，见 <code>wiki/log.md</code> 修正记录；语义层 332 构件类型，见 <code>concepts/industrial-knowledge-graph</code>。"三条硬边界"中：私有部署 / 本地优先见 <code>meta/constraint-manifest</code> 与 <code>entities/molio/product-definition</code>；模型不绑定见 <code>concepts/model-infrastructure-and-training-gap</code>；资产可迁移为"本地文件 + 语义层单一权威"之架构事实。客户 3（含勘察设计行业），见 <code>entities/molio/product-definition</code>。带 ~ 者为约数。
   </footer>
 
 </div>

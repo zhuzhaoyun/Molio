@@ -8,14 +8,15 @@
  */
 
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type Database from 'better-sqlite3';
 import { getVault, listExternalRoots } from '../core/db.js';
 import type { ExternalRootRef } from '../core/external-roots.js';
 import { GraphCache } from '../core/graph-cache.js';
-import { filterLocalGraph } from '../core/graph-build.js';
+import { filterCachedLocalGraph } from '../core/graph-build.js';
 import { buildGraphInWorker, getGraphPositions } from '../core/vault-worker.js';
 import { vaultPathMissing, vaultPathMissingMessage } from '../core/knowledge.js';
-import { REFINE_COVERAGE, type GraphData, type GraphScope } from '@molio/contracts';
+import { LARGE_GRAPH_NODES, REFINE_COVERAGE, type GraphData, type GraphScope } from '@molio/contracts';
 
 // 兼容既有导入点（测试与一次性调用都从这里拿）——实现已经搬去 core/graph-build.ts。
 // 注意：这里导出的是**同步**的进程内实现；HTTP 路由走的是 worker 版本。
@@ -50,6 +51,41 @@ export function graphRoutes(
 ): Hono {
   const app = new Hono();
 
+  // 只保存有序的 Float32 坐标，不保存笔记内容和路径。桌面端换端口也能恢复。
+  db.exec(`CREATE TABLE IF NOT EXISTS graph_layouts (
+    vault_id TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, positions BLOB NOT NULL,
+    PRIMARY KEY (vault_id, fingerprint)
+  )`);
+  const layoutPath = '/:vaultId/layout/:fingerprint';
+  app.use(layoutPath, async (c, next) => {
+    if (!getVault(db, c.req.param('vaultId'))) return c.notFound();
+    if (!/^[0-9a-f]{16}$/.test(c.req.param('fingerprint'))) return c.body(null, 400);
+    c.header('Cache-Control', 'no-store');
+    return next();
+  });
+  app.get(layoutPath, (c) => {
+    const coords = db.prepare('SELECT positions FROM graph_layouts WHERE vault_id=? AND fingerprint=?')
+      .pluck().get(c.req.param('vaultId'), c.req.param('fingerprint')) as Buffer | undefined;
+    if (!coords) return c.body(null, 204);
+    return c.body(new Uint8Array(coords), 200, { 'Content-Type': 'application/octet-stream' });
+  });
+  app.put(layoutPath, bodyLimit({ maxSize: 1024 * 1024 }), async (c) => {
+    if (c.req.header('Content-Type') !== 'application/octet-stream') return c.body(null, 415);
+    const id = c.req.param('vaultId');
+    const bytes = await c.req.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength % 8 !== 0 ||
+        !new Float32Array(bytes).every(n => Number.isFinite(n) && Math.abs(n) <= 1e7)) return c.body(null, 400);
+    if (!getVault(db, id)) return c.notFound();
+    db.transaction(() => {
+      db.prepare('INSERT OR REPLACE INTO graph_layouts VALUES (?, ?, ?)')
+        .run(id, c.req.param('fingerprint'), Buffer.from(bytes));
+      db.prepare(`DELETE FROM graph_layouts WHERE vault_id=? AND rowid NOT IN
+        (SELECT rowid FROM graph_layouts WHERE vault_id=? ORDER BY rowid DESC LIMIT 8)`).run(id, id);
+    })();
+    return c.body(null, 204);
+  });
+
   // GET /api/graph/:vaultId — build graph from vault markdown files
   app.get('/:vaultId', async (c) => {
     const vault = getVault(db, c.req.param('vaultId'));
@@ -65,6 +101,7 @@ export function graphRoutes(
     try {
       // Mounted folders contribute nodes too — the graph must match the tree.
       const graphData = await buildGraphCached(cache, vault, isCacheable, externalRefs(db, vault.id));
+      if (graphData.nodes.length >= LARGE_GRAPH_NODES) return c.json(graphData);
       // H3：布局种子 best-effort 附加——worker 预跑完成且覆盖率达标才附；缺失/未达标
       // （会话头预跑未完、图刚改过、worker 刚重建）= 字段缺省 = 浏览器走现状，零回归。
       let payload: GraphData = graphData;
@@ -127,7 +164,7 @@ export function graphRoutes(
         scopeType === 'file' ? { type: 'file', path: scopePath, depth } : { type: 'dir', path: scopePath };
       // 局部图 = 同一张全量图做一次过滤：缓存全量图，切 scope 就不用重扫整库
       const full = await buildGraphCached(cache, vault, isCacheable, externalRefs(db, vault.id));
-      return c.json(filterLocalGraph(full, scope));
+      return c.json(filterCachedLocalGraph(full, scope));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to build local graph';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);

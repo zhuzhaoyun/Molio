@@ -1,8 +1,8 @@
 /**
  * PixiGraphEngine — force-directed knowledge graph renderer.
  *
- * 忠实移植 Quartz v4 的 graph.inline.ts（MIT License, jackyzha0/quartz）：
- *   - per-node / per-link Graphics（PixiJS 8），d3-force 只算坐标不渲染
+ * 基于 Quartz v4 的 graph.inline.ts（MIT License, jackyzha0/quartz）：
+ *   - 小图用 d3-force 和 Pixi Graphics，大图用社区布局、共享精灵和索引网格
  *   - 标签 Text 用 resolution: devicePixelRatio * 4 —— 高分辨率栅格化，缩放不糊
  *   - d3-zoom（缩放/平移/触控 pinch）+ d3-drag（节点拖拽，<500ms 判为点击）
  *   - @tweenjs/tween.js 做 hover/焦点 alpha 平滑过渡
@@ -11,7 +11,7 @@
  *     link(distance/strength) + collide(绘制半径×5+4, iterations 3)。
  *     collide 半径远大于绘制半径 → 远看均布、放大后节点彼此分离（Obsidian 同款空气感）
  *
- * 为 Molio 适配（仅扩展，不改变 Quartz 渲染模型）：
+ * 为 Molio 适配：
  *   - setData(统一节点/边) 之外保留 Minimap getSnapshot/subscribeRender、
  *     搜索 focusNode、设置面板 setForces/setStyle 等公共 API
  *   - hover 高亮节点与连线（焦点模式，hover 优先于搜索选中）；单击节点跳转文档；
@@ -22,7 +22,11 @@
  *     trunkWeight 的边」（宽 ∝ log weight）。仿真用固定配方 TRUNK_FORCE（用户
  *     forces 只作用全量图），几十对象同步 settle 后立即 fit——不跑收敛三段式。
  */
-import { Application, Container, Graphics, Text, Circle, Rectangle, type ContainerChild } from 'pixi.js';
+import { Application, Container, Graphics, Text, Circle, Rectangle, Sprite, Texture, type ContainerChild } from 'pixi.js';
+import { LARGE_GRAPH_NODES } from '@molio/contracts';
+import { LocalSprings, placeLargeGraph } from './largeLayout';
+import { EdgeBatch } from './edgeBatch';
+import { LayoutStore, layoutFingerprint } from './layoutStore';
 import { computeExportRect, resolveExportScale, viewportWorldRect, type Bounds } from './exportImage';
 import {
   forceSimulation,
@@ -65,13 +69,10 @@ import {
   dedupeEdges,
   computeFitTransform,
   greedyLabelLayout,
-  tileIsolatedNodes,
   SUPER_HUB_DEGREE,
   collideRadiusValue,
-  COLLIDE_PAD,
-  type GraphDegreeNode,
 } from './graphUtils';
-import { selectLabels, type LabelLodNode } from '../labelLod';
+import { prioritizeLabels, rankLabels, selectRankedLabels, type LabelPriority } from '../labelLod';
 
 // ── Public types ──
 
@@ -101,6 +102,7 @@ export interface EngineCallbacks {
   onHoverChange?: (key: string | null) => void;
   /** trunk 模式：单击簇团（进入式导航 T3：宿主 enterCluster 进入该簇的场景/成员层） */
   onTrunkClusterClick?: (clusterId: string) => void;
+  onZoomOutLayer?: () => void;
   /** trunk blob hover（仅簇团节点触发）：屏幕坐标为 canvas 内 CSS px，r 为世界半径。
    *  null = 离开（立即回调，不等 150ms hover 迟滞）。 */
   onClusterHover?: (payload: { clusterId: string; sx: number; sy: number; r: number } | null) => void;
@@ -132,19 +134,19 @@ interface SimNode extends SimulationNodeDatum {
   /** trunk 模式：簇团标记（blob 渲染） */
   trunkCluster?: { size: number };
   radius: number;
-  /** 度数排名（0 = 最高），标签显隐预算用 */
-  rank: number;
 }
 
 interface SimLink extends SimulationLinkDatum<SimNode> {
+  source: SimNode;
+  target: SimNode;
   /** trunk 模式：聚合边真实权重（宽度 ∝ log2）；全量边恒 undefined */
   trunkWeight?: number;
 }
 
-interface NodeRenderData {
+interface NodeRenderData extends LabelPriority {
   simulationData: SimNode;
-  gfx: Graphics;
-  label: Text;
+  gfx: Graphics | Sprite;
+  label?: Text;
   /** 标签逻辑尺寸（与 resolution 无关），标签碰撞检测用（创建时测量一次） */
   labelW: number;
   labelH: number;
@@ -214,14 +216,6 @@ const CONTAIN_STRENGTH = GRAPH_LAYOUT_RECIPE.containStrength;
 // collide 半径公式（×5+4 封顶 100）与 COLLIDE_PAD 已移 graphUtils（单一来源，mini-sim/worker 共用）
 /** manyBody 电荷分母下限：d<DISTANCE_MIN 时按 DISTANCE_MIN 计，封顶 1/d² 电荷爆（拖拽级联的节点瞬时重叠加速）。值自 contracts recipe（H3 单一来源） */
 const DISTANCE_MIN = GRAPH_LAYOUT_RECIPE.distanceMin;
-/** 位移场期 collide 迭代降到 1（拖拽降质：collide 是每 tick 最大 CPU 成本） */
-const COLLIDE_ITERATIONS_MOTION = 1;
-/** 拖拽期 link 强度倍率：调软防「被拖 hub 的 683 条弹簧把整图拽向内收缩」，松手恢复全强度 */
-const DRAG_LINK_MULT = 0.4;
-/** 拖拽期 alphaTarget：中温保证邻居流体跟随；过高 → 存太多势能松手爆炸，过低 → 僵硬不跟手 */
-const DRAG_ALPHA_TARGET = 0.2;
-/** 拖拽期 velocityDecay：拖拽与松手共用，吸收回弹能量；过高 → 蠕行缓慢，过低 → 弹跳剧烈 */
-const DRAG_VELOCITY_DECAY = 0.6;
 /** trunk 仿真固定配方（设计 §4.2 评审 #6：几十个对象的布局语义与全量图不同，
  *  用户调的 forces 只为全量图生效）：强排斥撑开 + 中距弹簧 + 同步 settle 到位 */
 const TRUNK_FORCE = {
@@ -235,8 +229,6 @@ const TRUNK_FORCE = {
 /** 聚合边权重查表的 pairKey 分隔符（与 daemon graph-communities 同款 NUL 转义写法——
  *  别用裸 \x00 字节：源码会被工具判成二进制，grep 静默零命中） */
 const TRUNK_PAIR_SEP = '\u0000';
-/** 无焦点时的空邻居集（labelLod 入参，免每帧分配） */
-const NO_NEIGHBOURS: ReadonlySet<string> = new Set();
 /** 簇团单击派发延迟（ms）：给双击留出取消窗——双击簇团 no-op（T2 deferred minor）。
  *  成员/hub 单击零延迟（打开文件铁律不等待）。 */
 const TRUNK_CLUSTER_CLICK_DEFER_MS = 250;
@@ -257,7 +249,21 @@ export class PixiGraphEngine {
   private stage!: Container;
   private labelsLayer!: Container<Text>;
   private nodesLayer!: Container<ContainerChild>;
-  private linkLayer!: Container<Graphics>;
+  private linkLayer!: Container;
+  private edgeBatch: EdgeBatch | null = null;
+  private dotTexture?: Texture;
+  private large = false;
+  private groups: readonly string[][] = [];
+  private springs: LocalSprings | null = null;
+  private vaultId: string | null = null;
+  private layout: LayoutStore | null = null;
+  private layoutRestored = false;
+  private layoutMissing = false;
+  private layoutRevision = 0;
+  private zoomTimer: ReturnType<typeof setTimeout> | null = null;
+  private wheelDelta = 0;
+  private wheelAnchor: string | null = null;
+  private fitScale = 1;
   /** P0-2：全部边共用这一个 Graphics（替代 per-link Graphics，23k 边 23k→1 显示对象） */
   private edgesGfx!: Graphics;
   private selectionGfx!: Graphics;
@@ -281,7 +287,6 @@ export class PixiGraphEngine {
   private selectedId: string | null = null;
   /** hover 离开迟滞定时器（150ms）：跨节点移动时防高亮闪烁 */
   private hoverLingerTimer: ReturnType<typeof setTimeout> | null = null;
-  private focusedNeighbours = new Set<string>();
 
   private callbacks: EngineCallbacks = {};
   private destroyed = false;
@@ -359,12 +364,18 @@ export class PixiGraphEngine {
   private trunkClickDefer: ReturnType<typeof setTimeout> | null = null;
 
   private renderListeners = new Set<() => void>();
-  /** 上次同步标签 scale 的 k —— 标签恒定屏幕尺寸（scale=1/k），k 变化时才批量更新 */
-  private lastLabelK = 0;
+  private rankedLabels: NodeRenderData[] = [];
+  private orderedLabels: NodeRenderData[] = [];
+  private previousLabels: NodeRenderData[] = [];
 
   // ── P0-1 帧循环脏标记（失效协议，T2 trunk 渲染沿用）──
   /** 几何动了（sim tick / 拖拽钉点 / 孤立重铺 / resize / nodeScale）→ 重写节点位置 + 重画边 */
   private geometryDirty = true;
+  private geometryRevision = 0;
+
+  getGeometryRevision(): number {
+    return this.geometryRevision;
+  }
   /** 只有变换动了（zoom/pan/fit/视口动画）→ 只同步标签 + minimap + 选中环，边几何不失效 */
   private transformDirty = true;
   /** 边样式动了（hover 边 alpha tween 逐帧变 / color 即时切）→ 只重画边 */
@@ -421,8 +432,8 @@ export class PixiGraphEngine {
     // （不能用 'none' —— 会剪枝整棵子树，子节点 hover 全部失效）
     this.stage.eventMode = 'passive';
 
-    this.linkLayer = new Container<Graphics>({ zIndex: 1, isRenderGroup: true, sortableChildren: true });
-    this.nodesLayer = new Container<Graphics>({ zIndex: 2, isRenderGroup: true });
+    this.linkLayer = new Container({ zIndex: 1, isRenderGroup: true, sortableChildren: true });
+    this.nodesLayer = new Container({ zIndex: 2, isRenderGroup: true });
     this.labelsLayer = new Container<Text>({ zIndex: 3, isRenderGroup: true });
     this.stage.addChild(this.linkLayer, this.nodesLayer, this.labelsLayer);
 
@@ -463,6 +474,10 @@ export class PixiGraphEngine {
     this.callbacks = cb;
   }
 
+  setLayoutVault(id: string | null): void {
+    this.vaultId = id;
+  }
+
   /** Pause/resume the render loop and force simulation, keeping node positions
    *  and viewport intact. Used when the graph tab is tabbed-away but kept alive —
    *  stop burning rAF/CPU on a hidden canvas without losing the layout state. */
@@ -470,6 +485,7 @@ export class PixiGraphEngine {
     if (this.paused === paused) return;
     this.paused = paused;
     if (paused) {
+      this.clearWheelGesture();
       cancelAnimationFrame(this.rafId);
       this.sim?.stop();
       // A hidden pane has zero size — don't let it resize the renderer to 0.
@@ -487,7 +503,7 @@ export class PixiGraphEngine {
     nodes: EngineNode[],
     edges: EngineEdge[],
     seed?: Map<string, { x: number; y: number }>,
-    opts?: { staggerMs?: number; fitNow?: boolean },
+    opts?: { staggerMs?: number; fitNow?: boolean; groups?: readonly string[][] },
   ): void {
     if (this.destroyed) return;
     this.trunkMode = false;
@@ -495,9 +511,10 @@ export class PixiGraphEngine {
     this.swapGen++; // 直换接管：作废 cancelTransition 排队的兜底换景
     this.clearTrunkClickDefer(); // 换景取消未派发的簇单击 defer（旧簇 id 不得拽进新场景）
     this.pendingSeed = seed ?? null;
+    this.groups = opts?.groups ?? [];
     this.buildAndRender(
       nodes,
-      edges.map((e) => ({ ...e })),
+      edges,
       null,
       false,
       opts?.fitNow ?? false,
@@ -839,6 +856,14 @@ export class PixiGraphEngine {
     preserveViewport = false,
     fitNow = false,
   ): void {
+    this.clearWheelGesture();
+    this.springs = null;
+    this.dragFluidActive = this.dragging = this.motionMode = false;
+    this.dragStartXY = this.dragNodeAnchor = null;
+    this.dragNodeKey = null;
+    this.pendingReframe = null;
+    this.large = !trunk && nodes.length >= LARGE_GRAPH_NODES;
+    if (trunk) this.groups = [];
     // 上一批节点（此刻 this.nodeById 还是旧的）——用来给同名节点播种坐标。
     // 读的是「用户眼前这份布局」而非某个初始快照：布局被拖过、平移过，都该被继承。
     const prevNodes = this.inheritPositions ? this.nodeById : null;
@@ -860,7 +885,6 @@ export class PixiGraphEngine {
         dead: n.dead,
         trunkCluster: n.trunkCluster,
         radius: this.radiusOf(n),
-        rank: 0,
         // 老节点从原位继续仿真（刷新只微调，不重炸）；新节点优先吃布局种子
         // （daemon 预跑的近终态坐标——「出生定形」），无种子才交给 d3 默认散布。
         x: prev?.x ?? seeded?.x,
@@ -894,9 +918,21 @@ export class PixiGraphEngine {
     }));
     this.links = simLinks;
 
-    this.recomputeAdjacencyAndRank();
+    this.recomputeAdjacency();
+    if (this.large) {
+      // 场景首次落位用社区分区。仅在同一大图刷新时沿用现有节点位置。
+      placeLargeGraph(this.nodes, this.adjacency, this.groups, this.forces, this.nodeScale);
+      for (const node of this.nodes) {
+        const old = prevNodes && prevNodes.size >= LARGE_GRAPH_NODES ? prevNodes.get(node.id) : null;
+        if (old && !old.trunkCluster && old.x != null && old.y != null) {
+          node.x = old.x;
+          node.y = old.y;
+        }
+      }
+    }
 
     this.rebuildRendering();
+    this.bindLayout(preserveViewport);
 
     if (trunk) {
       // trunk：几十对象同步 settle（毫秒级）+ 立即 fit——设计 §4.2「秒级收敛 + 单次取景」，
@@ -915,6 +951,12 @@ export class PixiGraphEngine {
       return;
     }
 
+    if (this.large) {
+      if (fitNow || !this.hasFitFirstLayout) this.fitView();
+      this.hasFitFirstLayout = true;
+      if (this.refitTimer) clearTimeout(this.refitTimer);
+      return;
+    }
     if (fitNow || !this.hasFitFirstLayout) {
       this.fitView();
       this.hasFitFirstLayout = true;
@@ -923,6 +965,52 @@ export class PixiGraphEngine {
         if (!this.hasUserInteracted && !this.destroyed) this.fitView({ animate: true });
       }, 1500);
     }
+  }
+
+  private layoutSettingsChanged(): void {
+    if (!this.nodes.length) return;
+    if (this.large) {
+      placeLargeGraph(this.nodes, this.adjacency, this.groups, this.forces, this.nodeScale);
+      this.geometryDirty = true;
+      if (!this.hasUserInteracted) this.fitView();
+    }
+    this.bindLayout(this.hasUserInteracted);
+  }
+
+  /** 布局只属于当前知识库、节点顺序、连接和参数组合。异步回读期间可能
+   *  已经换图、调参、搜索或开始拖动，旧请求不能覆盖后来的交互。 */
+  private bindLayout(preserveViewport: boolean): void {
+    const revision = ++this.layoutRevision;
+    this.layout = null;
+    this.layoutRestored = this.layoutMissing = false;
+    if (!this.vaultId || !this.nodes.length || this.nodes.length > 131072) return;
+    const trunk = this.trunkSceneRef;
+    const recipe = JSON.stringify(['v1', trunk ? 'trunk' : this.large ? 'packed' : 'force', this.nodeScale,
+      trunk ? trunk.clusters.map(c => c.memberIds) : this.forces, this.groups]);
+    const layout = new LayoutStore(this.vaultId, layoutFingerprint(this.nodes, this.links, recipe));
+    this.layout = layout;
+    void layout.load(this.nodes.length).then(coords => {
+      if (this.destroyed || revision !== this.layoutRevision || coords === undefined) return;
+      if (coords === null) {
+        this.layoutMissing = true;
+        if (trunk || this.large || (this.sim && this.sim.alpha() <= this.sim.alphaMin())) layout.save(this.nodes);
+        return;
+      }
+      this.sim?.stop().alpha(0);
+      this.layoutRestored = true;
+      this.nodes.forEach((node, i) => {
+        node.x = coords[i * 2];
+        node.y = coords[i * 2 + 1];
+        node.vx = node.vy = 0;
+      });
+      this.geometryDirty = true;
+      if (this.refitTimer) clearTimeout(this.refitTimer);
+      const reframe = this.pendingReframe;
+      this.pendingReframe = null;
+      if (preserveViewport || this.transitionActive || this.hasUserInteracted) return;
+      if (reframe) reframe();
+      else this.fitView();
+    });
   }
 
   resetPositions(): void {
@@ -945,6 +1033,10 @@ export class PixiGraphEngine {
    */
   reframeAfterSettle(reframe: () => void): void {
     this.hasUserInteracted = false;
+    if (this.large) {
+      this.pendingReframe = null;
+      return;
+    }
     this.pendingReframe = reframe;
     if (this.refitTimer) {
       clearTimeout(this.refitTimer);
@@ -973,10 +1065,13 @@ export class PixiGraphEngine {
   }
 
   setForces(f: ForceParams): void {
+    const changed = (Object.keys(f) as (keyof ForceParams)[]).some(key => this.forces[key] !== f[key]);
     this.forces = { ...f };
     // trunk 仿真用固定配方（设计 §4.2 评审 #6）：用户力参先存着，退回全量后的
     // rebuild（setData → rebuildRendering 读 this.forces）自然生效
-    if (this.trunkMode) return;
+    if (this.trunkMode || !changed) return;
+    this.layoutSettingsChanged();
+    if (this.large) return;
     const sim = this.sim;
     if (!sim) return;
     sim.force<ForceManyBody<SimNode>>('charge')?.strength(f.repelStrength);
@@ -994,23 +1089,25 @@ export class PixiGraphEngine {
     if (style.theme) {
       this.theme = style.theme;
       this.app.renderer.background.color = style.theme.bg;
+      for (const label of this.labelsLayer.children) label.style.fill = style.theme.label;
       // P0-1 失效协议：redrawAllNodes 只重写节点 Graphics 上下文与 l.color，不触发
       // 渲染——空闲帧会停在旧配色，必须自己标脏（选中环边框色也换了）
       this.edgesDirty = true; // 边色随边重画生效
       this.selectionDirty = true;
       this.transformDirty = true; // 强制下一帧 render
     }
-    if (style.nodeScale !== undefined) this.nodeScale = style.nodeScale;
     if (style.edgeWidth !== undefined) {
       this.edgeWidth = style.edgeWidth;
       this.edgesDirty = true; // 边宽只在 redrawEdges 重画时生效
     }
 
-    if (style.nodeScale !== undefined) {
+    if (style.nodeScale !== undefined && this.nodeScale !== style.nodeScale) {
+      this.nodeScale = style.nodeScale;
       for (const n of this.nodeById.values()) {
         n.radius = this.radiusOf({ linkCount: n.linkCount, dead: n.dead, trunkCluster: n.trunkCluster });
       }
       this.sim?.force<ForceCollide<SimNode>>('collide')?.radius(collideRadius);
+      this.layoutSettingsChanged();
       this.geometryDirty = true; // 标签 y 偏移依赖 radius，几何要重写
     }
     this.redrawAllNodes();
@@ -1035,9 +1132,10 @@ export class PixiGraphEngine {
       this.width,
       this.height,
       FIT_PADDING,
-      K_MIN,
+      this.large ? 0.01 : K_MIN,
       K_MAX,
     );
+    this.fitScale = k;
     if (opts?.animate) {
       this.animateToViewport(tx, ty, k, opts.durationMs ?? 500);
     } else {
@@ -1078,6 +1176,7 @@ export class PixiGraphEngine {
     if (this.transitionActive) return false;
     const node = this.nodeById.get(key);
     if (!node || node.x == null || node.y == null) return false;
+    this.layoutRevision++; // 搜索已根据当前坐标定位，不让在途恢复移走目标。
     this.selectNode(key);
     const targetK = clamp(opts?.targetK ?? 1.5, K_MIN, K_MAX);
     const tx = this.width / 2 - (node.x + this.width / 2) * targetK;
@@ -1088,6 +1187,11 @@ export class PixiGraphEngine {
 
   getSelectedKey(): string | null {
     return this.selectedId;
+  }
+
+  getLayoutState() {
+    return { restored: this.layoutRestored, large: this.large, batched: !!this.edgeBatch,
+      localDrag: !!this.springs, transitioning: this.transitionActive, revision: this.layoutRevision };
   }
 
   getViewport(): { tx: number; ty: number; k: number } {
@@ -1109,8 +1213,8 @@ export class PixiGraphEngine {
   /** e2e/探针观测口：当前可见标签数（统一 LOD 规则的防汤断言用） */
   getVisibleLabelCount(): number {
     let count = 0;
-    for (const rd of this.nodeRenderData) {
-      if (rd.label.visible) count++;
+    for (const rd of this.previousLabels) {
+      if (rd.label?.visible) count++;
     }
     return count;
   }
@@ -1230,6 +1334,16 @@ export class PixiGraphEngine {
     this.renderListeners.clear();
     this.resizeObserver?.disconnect();
     cancelAnimationFrame(this.rafId);
+    this.clearWheelGesture();
+    this.canvas?.removeEventListener('pointermove', this.onLargePointer);
+    this.canvas?.removeEventListener('pointerleave', this.onLargeLeave);
+    this.canvas?.removeEventListener('wheel', this.onLevelWheel, true);
+    this.canvas?.removeEventListener('dblclick', this.onDoubleClick);
+    this.canvas?.removeEventListener('click', this.onCanvasClick);
+    this.layout = null;
+    this.springs = null;
+    this.edgeBatch?.destroy();
+    this.edgeBatch = null;
     this.sim?.stop();
     if (this.app) {
       // 步骤断开 + 各自吞错：销毁是终态操作，任何一步失败都只记日志——异常逃逸出 React
@@ -1241,6 +1355,9 @@ export class PixiGraphEngine {
       try {
         this.labelsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
         this.nodeRenderData = [];
+        this.rankedLabels = [];
+        this.orderedLabels = [];
+        this.previousLabels = [];
         this.swapFadeOverlay?.remove(); // 飞行中的换景溶解层随引擎销毁撤场（timeout 兜底双保险）
         this.swapFadeOverlay = null;
       } catch (err) {
@@ -1248,6 +1365,7 @@ export class PixiGraphEngine {
       }
       try {
         this.app.destroy(true, { children: true });
+        this.dotTexture?.destroy(true);
       } catch (err) {
         console.warn('[graph] engine destroy: app destroy failed', err);
       }
@@ -1256,8 +1374,7 @@ export class PixiGraphEngine {
 
   // ── Internals: 布局 / 渲染 ──
 
-  /** 邻域表 + 度数排名重算（buildAndRender 与展开/收起增量变更共用）。 */
-  private recomputeAdjacencyAndRank(): void {
+  private recomputeAdjacency(): void {
     const adjacency = new Map<string, Set<string>>();
     for (const n of this.nodes) adjacency.set(n.id, new Set());
     for (const l of this.links) {
@@ -1267,16 +1384,24 @@ export class PixiGraphEngine {
       adjacency.get(t.id)!.add(s.id);
     }
     this.adjacency = adjacency;
-    const byDegree = [...this.nodes].sort(
-      (a, b) => (adjacency.get(b.id)?.size ?? 0) - (adjacency.get(a.id)?.size ?? 0),
-    );
-    byDegree.forEach((n, i) => {
-      n.rank = i;
-    });
   }
 
   /** 节点渲染对象工厂（rebuildRendering 与展开增量注入共用）：gfx + 指针事件 + 高分辨率标签。 */
   private makeNodeRenderData(n: SimNode): NodeRenderData {
+    if (this.large) {
+      // All dots share one alpha mask. Sprite tint and scale stay batchable.
+      if (!this.dotTexture) {
+        const dot = new Graphics().circle(32, 32, 32).fill(0xffffff);
+        this.dotTexture = this.app.renderer.generateTexture({ target: dot, resolution: 1 });
+        dot.destroy();
+      }
+      const gfx = new Sprite({ texture: this.dotTexture, anchor: 0.5, eventMode: 'none' });
+      gfx.tint = n.dead ? this.theme.deadNode : nodeColorFor(n.nodeType, n.linkCount, this.theme);
+      gfx.scale.set(n.radius / 32);
+      this.nodesLayer.addChild(gfx);
+      return { key: n.id, degree: this.adjacency.get(n.id)?.size ?? 0, simulationData: n,
+        gfx, labelW: 0, labelH: 0, alpha: 1, active: false };
+    }
     // trunk 簇团：簇色（id 哈希进调色板）+ theme 感知描边；死链节点用中性色区分
     const isCluster = !!n.trunkCluster;
     const gfx = new Graphics({
@@ -1308,11 +1433,28 @@ export class PixiGraphEngine {
     });
     this.nodesLayer.addChild(gfx);
 
+    return {
+      key: n.id,
+      degree: this.adjacency.get(n.id)?.size ?? 0,
+      forceShow: isCluster,
+      simulationData: n,
+      gfx,
+      labelW: 0,
+      labelH: 0,
+      alpha: 1,
+      active: false,
+    };
+  }
+
+  /** 只为进入标签预算的节点构造并测量 Pixi Text，后续帧复用。 */
+  private ensureLabel(rd: NodeRenderData): Text {
+    if (rd.label) return rd.label;
     const label = new Text({
       interactive: false,
       eventMode: 'none',
-      text: n.text,
-      alpha: 0,
+      text: rd.simulationData.text,
+      visible: false,
+      zIndex: rd.simulationData.index, // 延迟创建也保持原节点绘制顺序
       anchor: { x: 0.5, y: 1 }, // 底边中点对齐 position；position 每帧设在节点上方（屏幕间距）
       style: {
         fontSize: LABEL_FONT_SIZE,
@@ -1323,16 +1465,10 @@ export class PixiGraphEngine {
       resolution: window.devicePixelRatio * 4,
     });
     this.labelsLayer.addChild(label);
-
-    return {
-      simulationData: n,
-      gfx,
-      label,
-      labelW: label.width,
-      labelH: label.height,
-      alpha: 1,
-      active: false,
-    };
+    rd.label = label;
+    rd.labelW = label.width;
+    rd.labelH = label.height;
+    return label;
   }
 
   /**
@@ -1402,7 +1538,12 @@ export class PixiGraphEngine {
 
   private rebuildRendering(): void {
     this.sim?.stop();
-    this.lastLabelK = 0; // 新标签 scale=1，需重新同步 1/k
+    this.edgeBatch?.destroy();
+    this.edgeBatch = null;
+    this.nodesLayer.interactiveChildren = !this.large;
+    this.zoomBehavior.scaleExtent([this.large ? 0.01 : K_MIN, K_MAX]);
+    this.canvas.style.cursor = '';
+    this.previousLabels = [];
     this.geometryDirty = true; // 重建即全量重画：显示对象全换新，消费过的脏标记不可信
     this.nodeRenderData = [];
     this.linkRenderData = [];
@@ -1417,8 +1558,11 @@ export class PixiGraphEngine {
 
     // trunk 用固定配方（TRUNK_FORCE），全量沿用用户 this.forces——两套语义互不污染
     const f = this.trunkMode ? TRUNK_FORCE : this.forces;
-    const sim = forceSimulation<SimNode>(this.nodes)
-      .force('charge', forceManyBody<SimNode>().strength(f.repelStrength).distanceMin(DISTANCE_MIN))
+    const sim = forceSimulation<SimNode>(this.nodes);
+    if (this.large) {
+      // The packed layout is already stable. Dragging uses a bounded neighbourhood.
+      sim.stop().alpha(0);
+    } else sim.force('charge', forceManyBody<SimNode>().strength(f.repelStrength).distanceMin(DISTANCE_MIN))
       .force('center', forceCenter<SimNode>(0, 0).strength(f.centerStrength))
       .force(
         'link',
@@ -1433,7 +1577,7 @@ export class PixiGraphEngine {
     // H3 播种精修档：种子覆盖率 × 配方完好性决定起跑温度（seedPolicy 三档）。
     // 全量种子+默认配方+nodeScale=1 → α=0.1 低温（出生定形）；部分 → 0.3；
     // 改过力参/nodeScale≠1/无种子 → 现状 α=1。trunk 用 TRUNK_FORCE 固定配方，不吃种子。
-    if (!this.trunkMode) {
+    if (!this.trunkMode && !this.large) {
       let seedCount = 0;
       if (this.pendingSeed) for (const n of this.nodes) if (this.pendingSeed.has(n.id)) seedCount++;
       const policy = planSeedRefine({
@@ -1450,6 +1594,7 @@ export class PixiGraphEngine {
     // （file-scope 要的是「圆心居中放大」而非 fit，目标不同）。
     sim.on('end', () => {
       if (this.destroyed) return;
+      if (this.layoutMissing) this.layout?.save(this.nodes);
       const pending = this.pendingReframe;
       this.pendingReframe = null;
       if (pending) {
@@ -1467,12 +1612,16 @@ export class PixiGraphEngine {
     for (const n of this.nodes) {
       this.nodeRenderData.push(this.makeNodeRenderData(n));
     }
+    this.rankedLabels = rankLabels(this.nodeRenderData);
 
     // P0-2：边几何状态留在 linkRenderData，绘制统一收进单个 edgesGfx（redrawEdges）。
     // 旧版每边一个 Graphics：23k 边 = 23k 显示对象每帧各自 clear+重画，实测占帧预算 ~86%。
     // trunk 聚合边宽 ∝ log2(weight)（trunkEdgeWidth），全量边恒 1×edgeWidth。
-    for (const l of this.links) {
-      this.linkRenderData.push(this.makeLinkRenderData(l));
+    if (this.large && this.links.length) {
+      this.edgeBatch = new EdgeBatch(this.links);
+      this.linkLayer.addChild(this.edgeBatch.mesh);
+    } else {
+      for (const l of this.links) this.linkRenderData.push(this.makeLinkRenderData(l));
     }
     this.edgesGfx = new Graphics({ interactive: false, eventMode: 'none' });
     this.linkLayer.addChild(this.edgesGfx);
@@ -1483,19 +1632,39 @@ export class PixiGraphEngine {
 
   private redrawAllNodes(): void {
     for (const n of this.nodeRenderData) {
+      if (n.gfx instanceof Sprite) {
+        const d = n.simulationData;
+        n.gfx.tint = d.dead ? this.theme.deadNode : nodeColorFor(d.nodeType, d.linkCount, this.theme);
+        continue;
+      }
       n.gfx.clear();
       this.drawBlobGraphics(n.gfx, n.simulationData);
     }
     for (const l of this.linkRenderData) {
       l.color = this.theme.edge;
     }
+    if (this.large) this.renderNodesTween();
   }
 
   /** 全部边重画进单个 Graphics。两遍扫描替代 per-link zIndex：active 边最后画 = 置顶。 */
-  private redrawEdges(): void {
+  private redrawEdges(moved?: Iterable<string>): void {
     this.edgesGfx.clear();
     const cx = this.width / 2;
     const cy = this.height / 2;
+    if (this.edgeBatch) {
+      const focus = this.focusId;
+      this.edgeBatch.update(cx, cy, this.edgeWidth, this.theme.edge, !!focus, moved);
+      // Keep the highlighted neighbours above the static mesh.
+      if (focus) {
+        for (const i of this.edgeBatch.focused(focus)) {
+          const l = this.links[i];
+          const a = l.source as SimNode, b = l.target as SimNode;
+          this.edgesGfx.moveTo(a.x! + cx, a.y! + cy).lineTo(b.x! + cx, b.y! + cy);
+        }
+        this.edgesGfx.stroke({ color: this.theme.edgeHover, width: this.edgeWidth });
+      }
+      return;
+    }
     // 两遍循环（inactive 先、active 后），零 per-edge 分配：不许 [...linkRenderData].sort()（收敛期每帧调用）
     for (const pass of [false, true] as const) {
       for (const l of this.linkRenderData) {
@@ -1551,10 +1720,13 @@ export class PixiGraphEngine {
       const adj = this.adjacency.get(focusId);
       if (adj) for (const id of adj) neighbours.add(id);
     }
-    this.focusedNeighbours = neighbours;
+    this.orderedLabels = prioritizeLabels(this.rankedLabels, {
+      hoveredKey: this.hoveredNodeId, neighbourKeys: neighbours,
+    });
     for (const n of this.nodeRenderData) {
       n.active = neighbours.has(n.simulationData.id);
     }
+    if (this.large) return;
     for (const l of this.linkRenderData) {
       const s = l.simulationData.source as SimNode;
       const t = l.simulationData.target as SimNode;
@@ -1590,6 +1762,11 @@ export class PixiGraphEngine {
         else if (active) targetScale = isSelected ? 1 : HOVER_ACTIVE_SCALE;
         else targetScale = 1 - (isSelected ? FOCUS_DIM_SIZE_RATIO : HOVER_DIM_SIZE_RATIO);
       }
+      if (n.gfx instanceof Sprite) {
+        n.gfx.alpha = alpha;
+        n.gfx.scale.set(n.simulationData.radius * targetScale / 32);
+        continue;
+      }
       const holder = { a: n.gfx.alpha, s: n.gfx.scale.x };
       group.add(
         new Tween(holder)
@@ -1605,6 +1782,10 @@ export class PixiGraphEngine {
   }
 
   private renderLinksTween(): void {
+    if (this.large) {
+      this.edgesDirty = true;
+      return;
+    }
     this.tweens.get('link')?.stop();
     this.tweenUntil = performance.now() + 250; // 200ms tween + 余量：期间帧必须照常上屏
     const group = new Group();
@@ -1645,12 +1826,8 @@ export class PixiGraphEngine {
     const cx = this.width / 2;
     const cy = this.height / 2;
 
-    // 标签恒定屏幕尺寸：k 变化时批量同步 scale（1/k）
-    if (k !== this.lastLabelK) {
-      this.lastLabelK = k;
-      const s = 1 / k;
-      for (const rd of this.nodeRenderData) rd.label.scale.set(s, s);
-    }
+    for (const rd of this.previousLabels) rd.label!.visible = false;
+    if (this.motionMode) return;
 
     const t = this.currentTransform;
     const view = {
@@ -1659,36 +1836,19 @@ export class PixiGraphEngine {
       w: this.width / t.k,
       h: this.height / t.k,
     };
-    const lodNodes: LabelLodNode[] = [];
-    const rdByKey = new Map<string, NodeRenderData>();
-    for (const rd of this.nodeRenderData) {
-      const d = rd.simulationData;
-      rd.label.visible = false; // 先灭后亮：候选经贪心碰撞检测再点亮
-      if (d.x == null || d.y == null) continue;
-      lodNodes.push({
-        key: d.id,
-        x: d.x,
-        y: d.y,
-        radius: d.radius,
-        degree: this.adjacency.get(d.id)?.size ?? 0,
-        forceShow: !!d.trunkCluster, // trunk 簇名常显（T2 承诺，直径豁免）
-      });
-      rdByKey.set(d.id, rd);
-    }
-    const orderedKeys = selectLabels({
-      nodes: lodNodes,
-      view,
-      k,
-      hoveredKey: this.hoveredNodeId,
-      neighbourKeys: focusId ? this.focusedNeighbours : NO_NEIGHBOURS,
+    const selected = selectRankedLabels(this.orderedLabels, {
+      view, k, hoveredKey: this.hoveredNodeId,
       minScreenDiameter: LABEL_MIN_SCREEN_DIAMETER,
       maxOnScreen: LABEL_MAX_ONSCREEN,
-    });
+    }, rd => rd.simulationData);
+    this.previousLabels = selected;
 
-    // 包围盒（stage-local）= 屏幕尺寸 / k；标签底边位于节点上方 LABEL_GAP_SCREEN 屏幕像素
-    const boxes = orderedKeys.map((key) => {
-      const rd = rdByKey.get(key)!;
+    // 只同步预算内标签的位置与缩放。镜头单独缩放时也须维持固定的屏幕间距。
+    const boxes = selected.map((rd) => {
       const d = rd.simulationData;
+      const label = this.ensureLabel(rd);
+      label.scale.set(1 / k, 1 / k);
+      label.position.set(d.x! + cx, d.y! + cy - d.radius - LABEL_GAP_SCREEN / k);
       const lx = d.x! + cx;
       const top = d.y! + cy - d.radius - LABEL_GAP_SCREEN / k;
       const w = rd.labelW / k;
@@ -1702,18 +1862,12 @@ export class PixiGraphEngine {
       };
     });
     // 钉住必放：1-hop 焦点标签（hover/选中语境下的关键信息）+ trunk blob（簇名）
-    const pinned = orderedKeys.map(
-      (key) => this.focusedNeighbours.has(key) || !!rdByKey.get(key)!.simulationData.trunkCluster,
-    );
-
+    const pinned = selected.map(rd => rd.active || !!rd.forceShow);
     const visible = greedyLabelLayout(boxes, pinned);
-
-    for (let i = 0; i < orderedKeys.length; i++) {
-      const rd = rdByKey.get(orderedKeys[i]!)!;
-      const focused = this.focusedNeighbours.has(orderedKeys[i]!);
-      rd.label.visible = visible[i]!;
-      rd.label.alpha = focusId !== null && !focused ? dim : 1;
-    }
+    selected.forEach((rd, i) => {
+      rd.label!.visible = visible[i]!;
+      rd.label!.alpha = focusId !== null && !rd.active ? dim : 1;
+    });
   }
 
   private syncSelectionRing(): void {
@@ -1761,7 +1915,7 @@ export class PixiGraphEngine {
     opts?: { clampK?: boolean },
   ): void {
     // clampK=false：进入过渡的 kEnd 远超 K_MAX（瞬时相机位，用户手势仍受 d3-zoom scaleExtent 约束）
-    const kClamped = opts?.clampK === false ? k : clamp(k, K_MIN, K_MAX);
+    const kClamped = opts?.clampK === false ? k : clamp(k, this.large ? 0.01 : K_MIN, K_MAX);
     if (durationMs <= 0) {
       this.setTransform(tx, ty, kClamped);
       return;
@@ -1800,18 +1954,6 @@ export class PixiGraphEngine {
     }
   }
 
-  // ── 拖拽全流动流体（P0-1）+ 移动降质（P0-2）──
-
-  /** 由当前 nodes/adjacency 构建平铺函数所需的 degree 节点数组 */
-  private degreeNodes(): GraphDegreeNode[] {
-    return this.nodes.map((n) => ({
-      id: n.id,
-      x: n.x ?? 0,
-      y: n.y ?? 0,
-      degree: this.adjacency.get(n.id)?.size ?? 0,
-    }));
-  }
-
   /** 把被拖节点钉到指定图坐标（写 x/y/fx/fy；sim 运行时 fx/fy 固定，x/y 落在 fx/fy 处） */
   private pinGraph(node: SimNode, x: number, y: number): void {
     node.x = x;
@@ -1821,76 +1963,25 @@ export class PixiGraphEngine {
     this.geometryDirty = true; // 单击钉住/未过阈值拖拽：不加热 sim 也在动几何
   }
 
-  /** 解除所有节点的 fx/fy（单击路径复位，让图恢复自由布局）。 */
-  private unpinAllNodes(): void {
-    for (const n of this.nodes) {
-      n.fx = null;
-      n.fy = null;
-    }
-  }
-
-  /**
-   * activateDragFluid：过 DRAG_THRESHOLD 后启动拖拽（Obsidian 标准：整图自由流动 + 中温 alphaTarget 0.3）。
-   */
-  /** 设置 link 强度：base(常量或按度数加权) × mult——拖拽期调软防 hub 把整图拽向内，松手恢复全强度。 */
-  private setDragLinkStrength(mult: number): void {
-    const force = this.sim?.force<ForceLink<SimNode, SimLink>>('link');
-    if (!force) return;
-    const base = this.forces.linkStrength > 0 ? this.forces.linkStrength : defaultLinkStrength(this.adjacency);
-    if (typeof base === 'number') force.strength(base * mult);
-    else force.strength((l) => base(l) * mult);
-  }
-
+  /** 过拖动阈值后只更新锚点和两跳内的邻居，不让全图重新升温。 */
   private activateDragFluid(): void {
-    const sim = this.sim;
-    if (!sim) return;
+    const anchor = this.dragNodeKey && this.nodeById.get(this.dragNodeKey);
+    if (!anchor) return;
+    this.sim?.stop().alpha(0);
+    this.pendingReframe = null;
     this.dragFluidActive = true;
-    this.setMotionMode(true); // 拖拽降质：藏标签 + minimap 暂停
-    // Obsidian 标准拖拽（整图自由流动，中温保温）+ hub 专用稳定：
-    // ① 被拖节点 collide 半径调小（deg683 hub 的 285 半径球碾压集群 → 电荷爆），
-    // ② link 调软（hub 的 683 条弹簧把整图拽向内收缩）。整图仍自由流动。
-    const dragKey = this.dragNodeKey;
-    sim.force<ForceCollide<SimNode>>('collide')?.radius((d: SimNode) =>
-      dragKey && d.id === dragKey ? d.radius + COLLIDE_PAD : collideRadius(d),
-    );
-    sim.force<ForceCollide<SimNode>>('collide')?.strength(1);
-    this.setDragLinkStrength(DRAG_LINK_MULT);
-    sim.velocityDecay(DRAG_VELOCITY_DECAY);
-    sim.alphaTarget(DRAG_ALPHA_TARGET).restart();
+    this.springs = new LocalSprings(anchor, this.adjacency, this.nodeById);
+    this.setMotionMode(true);
   }
 
-  /**
-   * endDragFluid：松手。恢复 rest 力配置（collide 半径 / link 强度 / damping），
-   * Obsidian 标准松手 alphaTarget(0) 冷却：整图（含被拖节点，fx/fy 已在 end 复位为 null）
-   * 自然沉降、边像弹簧一样回弹收敛，不被钉在落点。
-   */
   private endDragFluid(): void {
     this.dragFluidActive = false;
     this.dragNodeKey = null;
     this.setMotionMode(false);
-    this.tileIsolated();
-    const sim = this.sim;
-    if (!sim) return;
-    sim.force<ForceCollide<SimNode>>('collide')?.radius(collideRadius);
-    sim.force<ForceCollide<SimNode>>('collide')?.strength(1);
-    this.setDragLinkStrength(1);
-    sim.velocityDecay(DRAG_VELOCITY_DECAY);
-    sim.alphaTarget(0);
-  }
-
-  /** 重铺孤立节点到外围圆环并钉住（拖拽全流动解锁后归位）。 */
-  private tileIsolated(): void {
-    const tiled = tileIsolatedNodes(this.degreeNodes());
-    if (tiled.size === 0) return;
-    this.geometryDirty = true;
-    for (const [id, p] of tiled) {
-      const n = this.nodeById.get(id);
-      if (!n) continue;
-      n.x = p.x;
-      n.y = p.y;
-      n.fx = p.x;
-      n.fy = p.y;
-    }
+    if (!this.springs) return;
+    for (let i = 0; i < 8; i++) this.springs.step();
+    this.springs = null;
+    this.layout?.save(this.nodes);
   }
 
   /** 移动降质：拖拽期间隐藏标签 + minimap 暂停（collide 不迭代降级——保帧也保 spring 手感）。 */
@@ -1898,7 +1989,7 @@ export class PixiGraphEngine {
     this.motionMode = active;
     if (active) {
       // 隐藏标签：拖拽期不重测/重传标签纹理
-      for (const rd of this.nodeRenderData) rd.label.visible = false;
+      for (const rd of this.previousLabels) rd.label!.visible = false;
     } else {
       this.geometryDirty = true; // 松手恢复：标签 + minimap 同步要回来
     }
@@ -1928,20 +2019,21 @@ export class PixiGraphEngine {
     select<HTMLCanvasElement, SimNode | undefined>(canvas).call(
       drag<HTMLCanvasElement, SimNode | undefined>()
         .container(() => canvas)
-        .subject(() => (this.hoveredNodeId ? this.nodeById.get(this.hoveredNodeId) : undefined))
+        .subject(event => this.large
+          ? this.hitTest(event.sourceEvent.touches?.[0] ?? event.sourceEvent) ?? undefined
+          : this.hoveredNodeId ? this.nodeById.get(this.hoveredNodeId) : undefined)
         .on('start', (event: D3DragEvent<HTMLCanvasElement, SimNode | undefined, SimNode | undefined>) => {
           const subj = event.subject;
           if (!subj) return;
-          // 单击判定基准 + 全图质心：mousedown 只记录，不装流体、不 wake（=单击零力零运动，
-          // 消除「单击选中时图呼吸抖动」）。仅锁被拖节点防碰撞推走，并解锁其余节点（拖拽全流动）。
+          this.clearWheelGesture();
           this.dragStartTime = Date.now();
           this.dragStartXY = { x: event.x, y: event.y };
           this.dragNodeAnchor = { x: subj.x!, y: subj.y! };
           this.dragFluidActive = false;
           this.dragNodeKey = subj.id;
           this.dragging = true;
+          this.layoutRevision++;
           this.hasUserInteracted = true; // 交互过 → 拖拽松手后 sim end 不再重新 fit（防视口 pop）
-          // Obsidian 标准：整图自由（无 far-anchor），只钉被拖节点；sim 静止时点击零运动
           this.pinGraph(subj, subj.x!, subj.y!);
         })
         .on('drag', (event: D3DragEvent<HTMLCanvasElement, SimNode | undefined, SimNode | undefined>) => {
@@ -1967,7 +2059,7 @@ export class PixiGraphEngine {
           }
 
           if (!this.dragFluidActive) return; // activateDragFluid 可能因 sim 缺失等提前返回（安全兜底）
-          // 近流体：被拖节点钉跟光标；其余已释放节点交给物理自由流动（有机流体、沿图边流动）
+          // 锚点跟随光标，下一帧只更新两跳以内的邻居。
           this.pinGraph(subj, gx, gy);
         })
         .on('end', (event: D3DragEvent<HTMLCanvasElement, SimNode | undefined, SimNode | undefined>) => {
@@ -1982,12 +2074,11 @@ export class PixiGraphEngine {
             : Infinity;
           this.dragStartXY = null;
           if (wasFluid) {
-            this.endDragFluid(); // 撤质心锚定 + 孤立重铺 + 物理回弹
+            this.endDragFluid();
           } else {
             // 单击路径（未过阈值）：零力零运动。清掉 start 时记录的拖拽状态（fluid 未启动，不触发物理）。
             this.dragNodeAnchor = null;
             this.dragNodeKey = null;
-            this.unpinAllNodes(); // mousedown 钉过全部，单击也要解除，否则图被钉住
             if (Date.now() - this.dragStartTime < 500 && moved <= CLICK_MOVE_TOLERANCE) {
               // trunk 簇团单击：延迟派发给双击留取消窗（双击簇团 no-op，T2 deferred minor）；
               // hub/成员立即打开文件（铁律零延迟）。
@@ -2009,9 +2100,65 @@ export class PixiGraphEngine {
   }
 
   private bindNativeEvents(): void {
+    this.canvas.addEventListener('pointermove', this.onLargePointer);
+    this.canvas.addEventListener('pointerleave', this.onLargeLeave);
+    this.canvas.addEventListener('wheel', this.onLevelWheel, { passive: true, capture: true });
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
     this.canvas.addEventListener('click', this.onCanvasClick);
   }
+
+  private onLargePointer = (event: PointerEvent): void => {
+    if (!this.large || this.dragging || event.buttons) return;
+    const node = this.hitTest(event);
+    if (node) {
+      this.canvas.style.cursor = 'pointer';
+      if (this.hoveredNodeId !== node.id || this.hoverLingerTimer) this.onNodePointerOver(node.id);
+    } else this.onLargeLeave();
+  };
+
+  private onLargeLeave = (): void => {
+    if (!this.large || this.dragging) return;
+    this.canvas.style.cursor = '';
+    if (this.hoveredNodeId && !this.hoverLingerTimer) this.onNodePointerLeave(this.hoveredNodeId);
+  };
+
+  private clearWheelGesture(): void {
+    if (this.zoomTimer) clearTimeout(this.zoomTimer);
+    this.zoomTimer = null;
+    this.wheelDelta = 0;
+    this.wheelAnchor = null;
+  }
+
+  // Listen in capture phase: d3-zoom consumes wheel events. One sustained
+  // gesture enters at most one cluster. Ordinary pan, fit and search never drill.
+  private onLevelWheel = (event: WheelEvent): void => {
+    if (this.dragging || this.transitionActive || this.paused || !event.deltaY) return;
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
+    if (delta * this.wheelDelta < 0) this.clearWheelGesture();
+    if (delta < 0) {
+      if (!this.trunkMode) return;
+      const target = this.hitTest(event);
+      if (!target?.trunkCluster) {
+        this.clearWheelGesture();
+        return;
+      }
+      if (this.wheelAnchor !== target.id) this.clearWheelGesture();
+      this.wheelAnchor = target.id;
+    }
+    this.wheelDelta += delta;
+    if (this.zoomTimer) clearTimeout(this.zoomTimer);
+    this.zoomTimer = setTimeout(() => {
+      const amount = this.wheelDelta, anchor = this.wheelAnchor;
+      this.clearWheelGesture();
+      if (this.destroyed || this.dragging || this.transitionActive || this.paused) return;
+      const ratio = this.currentTransform.k / this.fitScale;
+      if (anchor && this.trunkMode && (ratio >= 1.8 || (amount <= -420 && this.currentTransform.k >= K_MAX))) {
+        this.callbacks.onTrunkClusterClick?.(anchor);
+      } else if (amount > 0 && (ratio < 0.62 || (amount >= 420 && this.currentTransform.k <= (this.large ? 0.01 : K_MIN)))) {
+        this.callbacks.onZoomOutLayer?.();
+      }
+    }, 180);
+  };
 
   /** 点击空白：清除搜索选中（选中态的强淡出会压制 hover，给用户一个还原手段） */
   private onCanvasClick = (e: MouseEvent): void => {
@@ -2067,8 +2214,10 @@ export class PixiGraphEngine {
     let bestDist = Infinity;
     for (const n of this.nodeById.values()) {
       if (n.x == null || n.y == null) continue;
-      const dist = Math.hypot(n.x - gx, n.y - gy);
-      if (dist < Math.max(n.radius * 1.5, 8) && dist < bestDist) {
+      const dx = n.x - gx, dy = n.y - gy;
+      const dist = dx * dx + dy * dy;
+      const hitRadius = Math.max(n.radius * 1.5, this.large ? 4 / this.currentTransform.k : 8);
+      if (dist < hitRadius * hitRadius && dist < bestDist) {
         bestDist = dist;
         best = n;
       }
@@ -2078,6 +2227,10 @@ export class PixiGraphEngine {
 
   private readonly renderFrame = (time: number): void => {
     if (this.destroyed) return;
+    if (this.springs) {
+      this.springs.step();
+      this.geometryDirty = true;
+    }
     this.advanceViewport(); // 视口动画步进（内部走 applyTransform → transformDirty）
     const tweensActive = time < this.tweenUntil;
     for (const t of this.tweens.values()) t.update(time); // onUpdate 置 edgesDirty
@@ -2091,20 +2244,23 @@ export class PixiGraphEngine {
     this.selectionDirty = false;
 
     if (geometryDirty) {
+      this.geometryRevision++;
       const cx = this.width / 2;
       const cy = this.height / 2;
+      const moved = this.edgeBatch ? new Set<string>() : undefined;
       for (const n of this.nodeRenderData) {
         const d = n.simulationData;
         if (d.x == null || d.y == null) continue;
         const x = d.x + cx;
         const y = d.y + cy;
+        if (n.gfx.x === x && n.gfx.y === y) continue;
+        moved?.add(d.id);
         n.gfx.position.set(x, y);
-        n.label.position.set(x, y - d.radius - LABEL_GAP_SCREEN / this.currentTransform.k);
       }
-      this.redrawEdges();
+      this.redrawEdges(moved);
       this.edgesDirty = false;
     } else if (this.edgesDirty) {
-      this.redrawEdges();
+      this.redrawEdges([]);
       this.edgesDirty = false;
     }
 

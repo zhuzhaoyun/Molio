@@ -54,6 +54,7 @@ export interface ChatMessage {
    *  Kept separate from `content` so saved messages don't carry an "Error:"
    *  prefix — the UI renders this as a distinct banner above the prose. */
   error?: string;
+  reconciling?: string;
   /** Frontend-only queue marker — the message is waiting for the current turn
    *  to end before dispatch. Never sent to the daemon, never persisted. */
   queued?: boolean;
@@ -128,7 +129,7 @@ const FALLBACK_IDLE_MS = 10 * 60 * 1000; // 10 minutes
  * reconnects to the SAME run with ?after=<lastSeq> so daemon replays missed
  * events (session/cache preserved, no createRun). 45s = 3× the 15s ping; only
  * a truly dead connection (3 missed pings) trips it. Backoff per attempt;
- * MAX_RECONNECT caps it, after which onDone fires (→ createRun next time).
+ * MAX_RECONNECT triggers a status check before any further action.
  *
  * Test hook: `window.__MOLIO_TEST_WATCHDOG_MS__` shortens the wait for E2E.
  */
@@ -162,10 +163,9 @@ export function useChatCore(options: UseChatCoreOptions) {
   // 提前把它标记为完成（gemini: usage 先于 turn_end）。窗口外一切正常 —— codex/gemini
   // 的 usage 发给仍在 streaming 的消息是合法的（它们不发 turn_end 或 turn_end 在后）。
   const drainedPendingRef = useRef(false);
-  // P2-3: fallback timer that force-unlocks the input if the daemon hangs or
-  // the SSE dies without a terminal event. Aligned with daemon's
-  // promptIdleTimeoutMs (5min) — if no terminal status arrives by then, the
-  // user gets the input back instead of a permanently locked composer.
+  // Each timer or SSE lifecycle change invalidates any in-flight status check.
+  const checkEpoch = useRef(0);
+  const reconcileRef = useRef<(() => void) | null>(null);
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Last received SSE seq — used as ?after= when the watchdog reconnects, so
   // daemon replays only the events missed during the dead connection.
@@ -220,6 +220,7 @@ export function useChatCore(options: UseChatCoreOptions) {
   }, []);
 
   const clearFallbackTimer = useCallback(() => {
+    checkEpoch.current++;
     if (fallbackTimerRef.current) {
       clearTimeout(fallbackTimerRef.current);
       fallbackTimerRef.current = null;
@@ -233,38 +234,22 @@ export function useChatCore(options: UseChatCoreOptions) {
    * Terminal status clears (does not re-arm) via clearFallbackTimer.
    */
   const resetFallbackTimer = useCallback(() => {
-    if (fallbackTimerRef.current) {
-      clearTimeout(fallbackTimerRef.current);
-    }
+    clearFallbackTimer();
     const fallbackMs = (typeof window !== 'undefined' &&
       (window as any).__MOLIO_TEST_FALLBACK_TIMEOUT_MS__) || FALLBACK_IDLE_MS;
-    fallbackTimerRef.current = setTimeout(() => {
-      console.warn('[chat] idle fallback fired after ' + fallbackMs + 'ms — no SSE events received; force-unlocking. assistantId=' + (assistantIdRef.current ?? '(empty)'));
-      setState((prev) => {
-        if (!prev.isRunning) {
-          console.debug('[chat] idle fallback noop — no longer running');
-          return prev;
-        }
-        const fallbackMessage = buildIdleFallbackMessage(lastKeepaliveAtRef.current);
-        const messages = prev.messages.map((msg) =>
-          msg.id === assistantIdRef.current && msg.streaming
-            ? { ...msg, streaming: false, error: msg.error ?? fallbackMessage }
-            : msg
-        );
-        return { ...prev, messages, isRunning: false, runId: null, runAgentId: null };
-      });
-      esRef.current?.close();
-      esRef.current = null;
-    }, fallbackMs);
-  }, []);
+    fallbackTimerRef.current = setTimeout(() => reconcileRef.current?.(), fallbackMs);
+  }, [clearFallbackTimer]);
 
   const closeEventSource = useCallback(() => {
-    esRef.current?.close();
-    esRef.current = null;
+    reconcileRef.current = null;
+    reconnectRef.current = null;
     clearFallbackTimer();
     clearWatchdog();
-    reconnectRef.current = null;
+    esRef.current?.close();
+    esRef.current = null;
   }, [clearFallbackTimer, clearWatchdog]);
+
+  useEffect(() => closeEventSource, [closeEventSource]);
 
   const attachRun = useCallback(async (
     runId: string,
@@ -300,6 +285,7 @@ export function useChatCore(options: UseChatCoreOptions) {
     // --- SSE callbacks (named so the watchdog can re-subscribe with the same
     // callbacks + ?after=<lastSeq> on reconnect) ---
     const onEventCb = (event: AgentEvent, seq?: number) => {
+      if (reconcileRef.current !== reconcile) return;
       const currentId = assistantIdRef.current;
       // DEBUG-level, dev only: fires per SSE event. In production this would
       // accumulate in Chromium's console buffer whenever DevTools is open —
@@ -335,30 +321,59 @@ export function useChatCore(options: UseChatCoreOptions) {
       setState((prev) => updateWithEvent(prev, currentId, event));
       if (event.type === 'status' && (event.label === 'completed' || event.label === 'failed' || event.label === 'canceled')) {
         clearFallbackTimer();
+        clearWatchdog();
+        reconcileRef.current = null;
+        reconnectRef.current = null;
       } else {
         resetFallbackTimer();
       }
     };
-    const onDoneCb = () => {
-      // During watchdog reconnect, closing the OLD es fires its onDone here —
-      // ignore it so we don't clear runId/isRunning mid-swap. Only the NEW es's
-      // onDone (or a genuine daemon exit) should unlock.
-      if (reconnectingRef.current) return;
-      console.warn('[chat] SSE onDone (CLOSED) — force-unlocking. runId=' + runId);
-      clearWatchdog();
-      reconnectRef.current = null;
-      // 连接关闭 → 尾随窗口作废（防御：防止 stale 窗口污染后续 run）。
-      drainedPendingRef.current = false;
-      setState((prev) => {
-        if (!prev.isRunning) return prev;
-        const messages = prev.messages.map((msg) =>
-          msg.streaming ? { ...msg, streaming: false } : msg
-        );
-        return { ...prev, messages, isRunning: false, runId: null, runAgentId: null, activity: null };
-      });
+    // A lost subscription is not a stopped process. Poll the SAME run and
+    // retain runId (and the queue) until an authoritative terminal response.
+    const reconcile = async () => {
+      const current = stateRef.current;
+      if (reconcileRef.current !== reconcile || current.runId !== runId || !current.isRunning) return;
       clearFallbackTimer();
+      const epoch = checkEpoch.current;
+      const id = assistantIdRef.current;
+      const info = await api.getRun(runId).catch(() => null);
+      if (epoch !== checkEpoch.current || id !== assistantIdRef.current ||
+          reconcileRef.current !== reconcile || stateRef.current.runId !== runId ||
+          !stateRef.current.isRunning) return;
+      const terminal = info?.id === runId && ['failed','canceled','succeeded'].includes(info.status);
+      const notice = info?.status === 'running'
+        ? '后台任务仍在运行，正在等待进度。请勿重复提交。'
+        : '连接中断，正在核实后台任务状态。请勿重复提交。';
+      if (terminal) closeEventSource();
+      setState(prev => {
+        if (prev.runId !== runId || !prev.isRunning) return prev;
+        const messages = prev.messages.map(msg => {
+          if (msg.id !== id) return msg;
+          if (!terminal) return { ...msg, reconciling: notice };
+          const error = info.status === 'succeeded' ? '后台任务已完成，请重新打开会话核对完整结果。'
+            : info.status === 'canceled' ? '后台任务已取消。'
+            : info.error || buildIdleFallbackMessage(lastKeepaliveAtRef.current);
+          return { ...msg, streaming: false, reconciling: undefined, error };
+        });
+        return terminal
+          ? { ...prev, messages, isRunning: false, runId: null, runAgentId: null, activity: null }
+          : { ...prev, messages };
+      });
+      if (!terminal) {
+        fallbackTimerRef.current = setTimeout(reconcile, 5000);
+        if (esRef.current?.readyState === EventSource.CLOSED && !reconnectTimerRef.current) {
+          reconnectTimerRef.current = setTimeout(() => doReconnect(lastSeqRef.current), 3000);
+        }
+      }
+    };
+    reconcileRef.current = reconcile;
+    const onDoneCb = () => {
+      if (reconnectingRef.current || reconcileRef.current !== reconcile) return;
+      clearWatchdog();
+      void reconcile();
     };
     const onKeepaliveCb = () => {
+      if (reconcileRef.current !== reconcile) return;
       // ping frame — connection alive. Same reset as a real event.
       reconnectAttemptRef.current = 0;
       lastKeepaliveAtRef.current = Date.now();
@@ -392,6 +407,7 @@ export function useChatCore(options: UseChatCoreOptions) {
     // always reflects the current run's wiring. Exponential backoff per attempt;
     // after MAX_RECONNECT, fall through to onDone (next send → createRun).
     const doReconnect = (afterSeq: number) => {
+      if (reconcileRef.current !== reconcile) return;
       // Guard: closing the old es fires its onDone — onDoneCb checks this flag
       // and skips. Reset only after the NEW es is wired.
       reconnectingRef.current = true;
@@ -424,7 +440,7 @@ export function useChatCore(options: UseChatCoreOptions) {
         (window as any).__MOLIO_TEST_WATCHDOG_MS__) || WATCHDOG_MS;
       if (attempt > MAX_RECONNECT) {
         console.warn('[sse] watchdog gave up after ' + MAX_RECONNECT + ' reconnects — onDone (next send → createRun)');
-        reconnectRef.current = null;
+        reconnectAttemptRef.current = 0;
         onDoneCb();
         return;
       }
@@ -432,7 +448,7 @@ export function useChatCore(options: UseChatCoreOptions) {
       console.warn('[sse] watchdog no frames for ' + wdMs + 'ms, reconnect attempt ' + attempt + ' in ' + delay + 'ms');
       reconnectTimerRef.current = setTimeout(() => doReconnect(lastSeqRef.current), delay);
     };
-  }, [agentId, onComplete, clearFallbackTimer, clearWatchdog, armWatchdog, resetFallbackTimer]);
+  }, [agentId, onComplete, clearFallbackTimer, clearWatchdog, armWatchdog, resetFallbackTimer, closeEventSource]);
 
   /**
    * Dispatch a message to the agent — the shared core for both a normal send
@@ -456,17 +472,19 @@ export function useChatCore(options: UseChatCoreOptions) {
     const cur = stateRef.current;
     const existingRunId = cur.runId;
     const agentChanged = agentId != null && cur.runAgentId != null && agentId !== cur.runAgentId;
-    if (existingRunId && !agentChanged) {
+    if (existingRunId) {
       try {
-        await api.sendMessage(existingRunId, text);
-        // Multi-turn reuses the existing SSE subscription, which does NOT
-        // re-arm the fallback timer (attachRun isn't called). Re-arm here so
-        // a hung follow-up turn still force-unlocks instead of spinning
-        // forever. Events from this turn keep resetting it (idle semantics).
-        resetFallbackTimer();
-        return; // SSE is still active, events route via assistantIdRef
+        if (agentChanged) {
+          await api.cancelRun(existingRunId);
+        } else {
+          // The server may accept the turn even if the response never arrives.
+          // Keep monitoring this run unless it explicitly refused the turn.
+          resetFallbackTimer();
+          if (await api.sendMessage(existingRunId, text) === 'accepted') return;
+        }
       } catch {
-        // Multi-turn failed — fall through to new run
+        void reconcileRef.current?.();
+        return;
       }
     }
 
@@ -489,11 +507,6 @@ export function useChatCore(options: UseChatCoreOptions) {
       }));
 
     closeEventSource();
-
-    // If the agent changed, cancel the old run so its process doesn't linger
-    if (agentChanged && existingRunId) {
-      api.cancelRun(existingRunId).catch(() => {});
-    }
 
     try {
       const result = await createRun({
@@ -569,7 +582,7 @@ export function useChatCore(options: UseChatCoreOptions) {
   }, [dispatchTurn]);
 
   // 排队 drain：当前 turn 结束后（isRunning → false）按序下发 pendingQueue 中的消息。
-  // 任何解锁路径（turn_end / usage / status completed / onDone / fallback）都会触发。
+  // 仅已确认的回合结束或任务终态解锁。断流本身不能触发排队消息。
   // drain 后立即 isRunning=true，effect 不会对同一条重复处理；多条排队逐 turn 下发；
   // 下发失败（createRun 抛错）→ 标 error、isRunning=false → 继续 drain 下一条。
   useEffect(() => {
@@ -722,7 +735,14 @@ export function useChatCore(options: UseChatCoreOptions) {
 
   const cancel = useCallback(async () => {
     if (stateRef.current.runId) {
-      await api.cancelRun(stateRef.current.runId);
+      const cancelId = stateRef.current.runId;
+      try {
+        await api.cancelRun(cancelId);
+      } catch (err) {
+        void reconcileRef.current?.();
+        throw err; // clear-and-resend must not continue after a failed stop.
+      }
+      if (stateRef.current.runId && stateRef.current.runId !== cancelId) return;
     }
     closeEventSource();
     assistantIdRef.current = null;
@@ -734,7 +754,7 @@ export function useChatCore(options: UseChatCoreOptions) {
     // 排队消息作废（设计 §6）：停止时把 queued 消息一并从会话移除，避免残留「排队中」徽标。
     const messages = prev.messages
       .filter((msg) => !msg.queued)
-      .map((msg) => (msg.streaming ? { ...msg, streaming: false } : msg));
+      .map((msg) => (msg.streaming ? { ...msg, streaming: false, reconciling: undefined } : msg));
     const next = { ...prev, messages, isRunning: false, runId: null, runAgentId: null, activity: null, pendingQueue: [] };
     stateRef.current = next;
     setState(next);
@@ -847,6 +867,7 @@ function updateWithEvent(
 
   const messages = prev.messages.map((msg) => {
     if (msg.id !== assistantId) return msg;
+    if (msg.reconciling) msg = { ...msg, reconciling: undefined };
 
     switch (event.type) {
       case 'text_delta':

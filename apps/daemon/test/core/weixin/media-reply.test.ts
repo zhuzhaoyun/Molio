@@ -17,6 +17,7 @@ function createEmittingRunManager(): { rm: RunManager; emit: (e: AgentEvent) => 
   let handler: ((e: AgentEvent) => void) | null = null;
   const rm = {
     createRun: async () => 'run-1',
+    getBufferedEvents: () => [],
     // These tests exercise the single-message reply path, not multi-turn
     // reuse, so canAcceptMessage reports false (no reuse → fresh spawn).
     canAcceptMessage: () => false,
@@ -139,6 +140,21 @@ describe('WeixinService media reply path', () => {
     // handleRawMessage is private; invoke directly to avoid polling flakiness.
     await (service as unknown as { handleRawMessage: (r: typeof raw) => Promise<void> }).handleRawMessage(raw);
   }
+
+  it('reports a rejected reply without exposing the payload or sending a duplicate', async () => {
+    await deliverUserMessage('https://mp.weixin.qq.com/s/example');
+    let attempts = 0;
+    WeixinApi.prototype.sendText = async () => {
+      attempts++;
+      return { ret: 0, errcode: 1234, errmsg: 'private-detail' };
+    };
+    emit({ type: 'text_delta', delta: 'summary' });
+    emit({ type: 'turn_end', stopReason: 'end_turn' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(attempts, 1);
+    assert.match(service.getStatus().lastError ?? '', /发送消息失败.*1234/);
+    assert.doesNotMatch(service.getStatus().lastError ?? '', /private-detail|summary/);
+  });
 
   it('does NOT auto-deliver an image written via Write (explicit-only)', async () => {
     const imgPath = join(tempDir, 'chart.png');

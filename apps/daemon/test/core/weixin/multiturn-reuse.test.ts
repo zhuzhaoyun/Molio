@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -30,6 +30,10 @@ class MockRunManager {
   private created = new Set<string>();
   private nonReceptive = new Set<string>();
   private listeners = new Map<string, (ev: AgentEvent) => void>();
+  private events = new Map<string, AgentEvent[]>();
+  getLastEventId = (runId: string) => this.events.get(runId)?.length ?? 0;
+  getBufferedEvents = (runId: string, afterId = 0) =>
+    (this.events.get(runId) ?? []).slice(afterId).map(data => ({ data }));
   readonly createRunCalls: Array<{ runId: string; agentId: string; cwd?: string; message: string }> = [];
   readonly sendMessageCalls: Array<{ runId: string; message: string }> = [];
   readonly flushCalls: string[] = [];
@@ -83,6 +87,8 @@ class MockRunManager {
 
   /** Test helper: emit an event to the run's current listener. */
   emit(runId: string, ev: AgentEvent): void {
+    if (!this.events.has(runId)) this.events.set(runId, []);
+    this.events.get(runId)!.push(ev);
     const cb = this.listeners.get(runId);
     if (cb) cb(ev);
   }
@@ -105,6 +111,8 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
   let mock: MockRunManager;
   let dispatcher: WeixinRunDispatcher;
   let conversationId: string;
+  let sent: string[];
+  let onSend: (text: string) => Promise<void>;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'molio-weixin-mt-'));
@@ -116,11 +124,16 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
     createVault(db, 'Test Vault', cwdDir);
     conversations = new ConversationService(db);
     mock = new MockRunManager();
+    sent = [];
+    onSend = async () => {};
     dispatcher = new WeixinRunDispatcher({
       runManager: mock.asRunManager(),
       conversations,
       db,
-      sink: { sendText: async () => {}, sendMediaFile: async () => {} },
+      sink: {
+        sendText: async (_, text) => { await onSend(text); sent.push(text); },
+        sendMediaFile: async (_, item) => { sent.push(item.fileName); },
+      },
       buildPrompt: (text) => text,
       frameFirstTurn: buildWeixinFrameMessage,
       // Mirrors production WeixinService wiring: reuse turns carry the compact
@@ -155,6 +168,87 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
   function dispatch(p: DispatchRequest): Promise<void> {
     return dispatcher.dispatch(p);
   }
+
+  it('recovers early errors and only replays the current turn on reuse', async () => {
+    const create = mock.createRun;
+    mock.createRun = async opts => {
+      const id = await create(opts);
+      mock.emit(id, { type: 'error', message: 'runtime failed' });
+      return id;
+    };
+    await dispatch(payload('first'));
+    await settle();
+    assert.match(sent.at(-1)!, /runtime failed/);
+    mock.sendMessage = id => {
+      mock.emit(id, { type: 'text_delta', delta: 'second answer' });
+      mock.emit(id, { type: 'turn_end', stopReason: 'end_turn' });
+    };
+    await dispatch(payload('second'));
+    await settle();
+    assert.equal(sent.at(-1), 'second answer');
+    assert.equal(sent.length, 4);
+  });
+
+  it('keeps the reply in order when the runtime finishes during the initial notification', async () => {
+    onSend = async text => {
+      if (!text.includes('正在处理')) return;
+      mock.emit('run-1', { type: 'text_delta', delta: 'summary' });
+      mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+      await settle();
+    };
+    await dispatch(payload('https://mp.weixin.qq.com/s/example'));
+    await settle();
+    assert.deepEqual(sent, ['Molio 正在处理...', 'summary']);
+  });
+
+  it('waits through tool_use, notifies at five minutes and delivers the final answer exactly once', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await dispatch(payload('https://mp.weixin.qq.com/s/example'));
+    await dispatch(payload('next'));
+    mock.emit('run-1', { type: 'tool_use', id: 't1', name: 'WebFetch', input: {} });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'tool_use' });
+    t.mock.timers.tick(300_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(mock.sendMessageCalls.length, 0);
+    assert.equal(mock.cancelCalls.length, 0);
+    assert.match(sent.at(-1)!, /仍在处理/);
+    assert.equal(listMessages(db, conversationId).length, 1);
+    mock.emit('run-1', { type: 'tool_result', toolUseId: 't1', content: 'article' });
+    mock.emit('run-1', { type: 'text_delta', delta: 'article summary' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sent.filter(s => s === 'article summary').length, 1);
+    assert.equal(mock.sendMessageCalls.length, 1);
+  });
+
+  it('five minutes of silence does not cancel the run or hide a later runtime error', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await dispatch(payload('slow'));
+    t.mock.timers.tick(300_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(mock.cancelCalls, []);
+    assert.match(sent.at(-1)!, /仍在处理/);
+    mock.emit('run-1', { type: 'error', message: '模型无响应' });
+    t.mock.timers.tick(300_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(sent.at(-1)!, /模型无响应/);
+    assert.equal(sent.length, 3);
+  });
+
+  it('notification and reply delivery failures do not wedge the next message', async () => {
+    onSend = async () => { throw new TypeError('fetch failed'); };
+    await dispatch(payload('first'));
+    await dispatch(payload('second'));
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    await settle();
+    assert.equal(mock.sendMessageCalls.length, 1);
+    onSend = async () => {};
+    mock.emit('run-1', { type: 'text_delta', delta: 'recovered' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    await settle();
+    assert.deepEqual(sent, ['recovered']);
+  });
 
   it('reuses the active run for a second message (sendMessage, no new spawn)', async () => {
     await dispatch(payload('first question'));
@@ -367,5 +461,36 @@ describe('WeixinRunDispatcher multi-turn run reuse', () => {
     await dispatch(payload('after new'));
     assert.equal(mock.createRunCalls.length, 2, 'next message after cancel spawns fresh');
     assert.equal(mock.sendMessageCalls.length, 0);
+  });
+
+  it('does not notify or deliver an abandoned turn after /new', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await dispatch(payload('first'));
+    dispatcher.cancelUser('u1');
+    mock.emit('run-1', { type: 'text_delta', delta: 'stale answer' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    t.mock.timers.tick(300_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['Molio 正在处理...']);
+    assert.equal(listMessages(db, conversationId).length, 1);
+  });
+
+  it('drops an already queued progress notice if /new wins before delivery', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    await dispatch(payload('first'));
+    t.mock.timers.tick(300_000);
+    dispatcher.cancelUser('u1');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent, ['Molio 正在处理...']);
+  });
+
+  it('does not start an attachment upload if /new arrived during the text send', async () => {
+    writeFileSync(join(cwdDir, 'old.pdf'), 'test');
+    await dispatch(payload('send file'));
+    onSend = async () => { dispatcher.cancelUser('u1'); };
+    mock.emit('run-1', { type: 'text_delta', delta: 'report<attach path="old.pdf"/>' });
+    mock.emit('run-1', { type: 'turn_end', stopReason: 'end_turn' });
+    await settle();
+    assert.deepEqual(sent, ['Molio 正在处理...', 'report']);
   });
 });

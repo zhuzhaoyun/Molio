@@ -402,6 +402,7 @@ export function ChatSessionView({
   const composer = composerArea ?? (
     <ChatComposer
       key={composerMountKey}
+      active={active}
       composerKey={composerKey}
       isRunning={isRunning}
       onSend={handleSend}

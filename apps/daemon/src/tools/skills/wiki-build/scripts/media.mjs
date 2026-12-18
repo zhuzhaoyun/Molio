@@ -12,7 +12,7 @@
 // the agent's job (see SKILL.md「含图源文件（图版）处理」).
 //
 // Usage:
-//   node media.mjs collect <docling输出目录|md文件> <stem> --vault <dir>
+//   node media.mjs collect <图片及 Markdown 输出目录|md文件> <stem> --vault <dir>
 //                           [--min-px N] [--force]
 //   node media.mjs pages   <pdf> <stem> --vault <dir>
 //                           [--dpi N] [--pages 1-20,42] [--force]
@@ -67,18 +67,18 @@ function usage() {
   process.stderr.write(
     [
       'Usage:',
-      '  node media.mjs collect <docling输出目录|md文件> <stem> --vault <dir> [--min-px N] [--force]',
+      '  node media.mjs collect <图片及 Markdown 输出目录|md文件> <stem> --vault <dir> [--min-px N] [--force]',
       '  node media.mjs pages   <pdf> <stem> --vault <dir> [--dpi N] [--pages 1-20,42] [--force]',
       '  node media.mjs check   --vault <dir> [--json <out>] [--quiet]',
       '',
-      '  collect  收拢 docling --image-export-mode referenced 导出的图形 → wiki/images/<stem>/',
+      '  collect  收拢 Markdown 引用的本地图片 → wiki/images/<stem>/',
       '           并输出图片引用已规范化的 media-<stem>.md（给 prep.mjs 当源）',
       '  pages    整页渲染 PDF → wiki/images/<stem>/page-NNN.png（裁切失效时的兜底）',
       '  check    校验所有 ![[图片]] 引用存在（悬空 exit 3），并报告孤儿图',
       '',
       `  --min-px N   collect 的最小边长，低于此值的裁切视为噪点丢弃（默认 ${DEFAULT_MIN_PX}）`,
       '  --append     collect 追加模式：接续已有编号、追加到 media-<stem>.md',
-      '               （长文档分块跑 docling 用：逐块 collect --append，编号自动接着排。',
+      '               （长文档分块处理时使用：逐块 collect --append，编号自动接着排。',
       '                判断依据是 media-<stem>.md 是否已存在——追加到已有集合时，',
       '                第一块也要带 --append）',
       '  --force      collect：集合已由多块拼成时，不带 --append 必须加它才放行',
@@ -168,7 +168,7 @@ function findMarkdown(input) {
   if (nested.length === 1) return path.resolve(nested[0]);
   if (nested.length > 1) {
     throw new Error(
-      `${input} 下有 ${nested.length} 份 docling 输出，无法确定收哪一份。\n` +
+      `${input} 下有 ${nested.length} 份 Markdown 输出，无法确定收哪一份。\n` +
       '  分块跑时请对每一块单独 collect：\n' +
       nested.slice(0, 5).map((m) => `    media.mjs collect "${m}" <主名> [--append]`).join('\n'),
     );
@@ -246,7 +246,7 @@ function cmdCollect(opts) {
     .map((m) => ({ raw: m[0], alt: m[1], src: m[2].trim(), index: m.index }));
   if (refs.length === 0) {
     process.stderr.write(`[media] ERROR: ${path.basename(mdPath)} 里没有任何 markdown 图片引用。\n` +
-      '  本命令消费的是 docling --image-export-mode referenced 的输出；\n' +
+      '  需要 ![说明](相对路径) 引用的本地图片；\n' +
       '  如果源文件本身没有图，跳过 media.mjs 直接跑 prep.mjs。\n');
     process.exit(2);
   }
@@ -367,7 +367,7 @@ function cmdCollect(opts) {
   }
 
   if (unresolved.length) {
-    process.stderr.write(`[media] ERROR: ${unresolved.length} 个图片引用解析不到文件，先修 docling 输出再重跑：\n`);
+    process.stderr.write(`[media] ERROR: ${unresolved.length} 个图片引用解析不到文件，先修正图片路径再重跑：\n`);
     for (const u of unresolved.slice(0, 5)) process.stderr.write(`  ${u}\n`);
     process.exit(2);
   }

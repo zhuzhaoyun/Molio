@@ -1,3 +1,4 @@
+import { requireProtectedRuntime } from '../core/runtimes/file-policy.js';
 import { Hono } from 'hono';
 import type { CreateRunRequest } from '@molio/contracts';
 import type Database from 'better-sqlite3';
@@ -23,6 +24,12 @@ export function runsRoutes(
       return c.json({
         error: { code: 'BAD_REQUEST', message: 'agentId and message are required' },
       }, 400);
+    }
+
+    try {
+      requireProtectedRuntime(body.agentId);
+    } catch (err) {
+      return c.json({ error: { code: 'FILE_PROTECTION', message: (err as Error).message } }, 409);
     }
 
     try {
@@ -84,6 +91,15 @@ export function runsRoutes(
     }
     try {
       const runId = c.req.param('id');
+      // Only this explicit refusal (before persistence and stdin) permits
+      // the client to resubmit the message as a fresh run.
+      const info = runManager.getRunInfo(runId);
+      if (!info || ['succeeded', 'failed', 'canceled'].includes(info.status)) {
+        return c.json({ error: { code: 'RUN_INACTIVE', message: '原任务已结束。' } }, 409);
+      }
+      if (!runManager.canAcceptMessage(runId)) {
+        return c.json({ error: { code: 'RUN_BUSY', message: '原任务暂时无法接收消息。' } }, 409);
+      }
       const runContext = runManager.getRunContext(runId);
 
       // Flush pending assistant reply BEFORE inserting user message
@@ -111,8 +127,12 @@ export function runsRoutes(
   });
 
   // DELETE /api/runs/:id — cancel a run
-  app.delete('/:id', (c) => {
-    runManager.cancelRun(c.req.param('id'), 'api:delete-run');
+  app.delete('/:id', async (c) => {
+    const id = c.req.param('id');
+    runManager.cancelRun(id, 'api:delete-run');
+    if (!await runManager.waitForStop(id)) {
+      return c.json({ error: { code: 'STOPPING', message: '任务仍在停止，请稍后核实。' } }, 409);
+    }
     return c.body(null, 204);
   });
 

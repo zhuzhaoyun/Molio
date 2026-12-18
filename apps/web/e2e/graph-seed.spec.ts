@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { clickNav } from './helpers/navigation';
+import { deleteVault } from './helpers/cleanup';
 
 /**
  * @area graph
@@ -30,11 +31,12 @@ function makeSeedVault(dir: string): void {
       );
 }
 
-const vaultDirs: string[] = [];
+const seedVaults: Array<{ dir: string; id?: string }> = [];
 
 async function createSeedVault(label: string): Promise<{ id: string; dir: string }> {
   const dir = mkdtempSync(path.join(tmpdir(), `molio-graph-seed-${label}-`));
-  vaultDirs.push(dir);
+  const fixture: { dir: string; id?: string } = { dir };
+  seedVaults.push(fixture);
   makeSeedVault(dir);
   const res = await fetch(`${DAEMON_API}/knowledge/vaults`, {
     method: 'POST',
@@ -42,11 +44,25 @@ async function createSeedVault(label: string): Promise<{ id: string; dir: string
     body: JSON.stringify({ name: `e2e-graph-seed-${label}`, path: dir }),
   });
   if (!res.ok) throw new Error(`create vault failed: ${res.status}`);
-  return { id: (await res.json()).id, dir };
+  const { id } = await res.json() as { id: string };
+  fixture.id = id;
+  return { id, dir };
 }
 
 test.afterAll(async () => {
-  for (const d of vaultDirs) rmSync(d, { recursive: true, force: true });
+  await Promise.all(seedVaults.map(async ({ id, dir }) => {
+    try {
+      if (id) await deleteVault(id);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }));
+  // 共享 daemon 不能留下路径失效的测试库，否则后续用例会进入文件夹补救面板。
+  const res = await fetch(`${DAEMON_API}/knowledge/vaults`);
+  expect(res.ok).toBe(true);
+  const { vaults } = await res.json() as { vaults: Array<{ path: string }> };
+  expect(vaults.filter(v => seedVaults.some(seed => seed.dir === v.path))).toEqual([]);
+  seedVaults.length = 0;
 });
 
 interface GraphPayload {
