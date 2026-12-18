@@ -13,12 +13,6 @@ import { virtualClock } from './test-utils/clock.mjs';
 import { PKG, startFakeRegistry } from './test-utils/fake-registry.mjs';
 
 const SCRIPTS = fileURLToPath(new URL('.', import.meta.url));
-// publishMain 在 env 为空时读仓库里真实的 packages/dsh-plugin-molio/package.json——
-// 期望值必须跟着它推导，钉死版本号会在下一次 bump 后把 CI 弄红（0.2.7 已踩）。
-const REPO_ROOT = join(SCRIPTS, '..', '..');
-const PLUGIN_VERSION = JSON.parse(
-  await readFile(join(REPO_ROOT, 'packages', 'dsh-plugin-molio', 'package.json'), 'utf8'),
-).version;
 const TOKEN = 'npm_secret_token_value';
 // 端到端用例靠 PATH 上一个 shell 脚本冒充 pnpm，只在 POSIX 上跑（发布工作流也只在 ubuntu 上跑）。
 const POSIX_ONLY = process.platform === 'win32' ? 'needs a fake pnpm shell script on PATH' : false;
@@ -263,7 +257,7 @@ test("publish.mjs: defaults to the public npm registry and waits past npm's docu
   assert.deepEqual(uploads, [
     ['--filter', PKG, 'publish', '--no-git-checks', '--registry=https://registry.npmjs.org'],
   ]);
-  assert.deepEqual(requests[0], ['GET', `https://registry.npmjs.org/${PKG}/${PLUGIN_VERSION}`]);
+  assert.deepEqual(requests[0], ['GET', `https://registry.npmjs.org/${PKG}/0.2.6`]);
   // npm 的说法是「通常 5 分钟，高峰 15 分钟以上」——15 分钟就放弃等于没等
   assert.ok(clock.now() > 15 * 60_000, `gave up after ${clock.now()} ms`);
 });
