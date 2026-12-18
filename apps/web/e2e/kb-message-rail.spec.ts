@@ -169,9 +169,11 @@ test.describe('KB message rail', () => {
   });
 
   test('追加一轮消息 → 刻度数 +1，点新刻度落位不陈旧', async ({ page }) => {
+    // 首屏就会读取可用运行时。先注册发送模拟，再由 openQaWithConv 提供历史和空的活跃任务列表。
+    await mockChatRun(page, { conversationId: 'conv-rail' });
     await openQaWithConv(page, vault, 'conv-rail', '出题会话', 3);
-    await mockChatRun(page, { conversationId: 'conv-rail', persistedMessages: history(3) });
     const textarea = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
+    await expect(textarea).toBeEditable();
     await textarea.fill('第四问：请就第四章出三道判断题');
     await textarea.press('Enter');
     await expect(page.locator('[data-testid="kb-chat-panel"] [data-testid="user-message"]')).toHaveCount(4, { timeout: 10_000 });
