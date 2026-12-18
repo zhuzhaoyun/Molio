@@ -166,17 +166,18 @@ else {
   assert.ok(!local.args.includes('local-1'));
   assert.equal(local.hasKey, false);
   assert.ok(local.args.includes('model_providers.molio.base_url="http://127.0.0.1:1234/v1"'));
+  // Use a unique marker: the working directory can be under /private/tmp on macOS.
   fs.writeFileSync(path.join(native, 'config.toml'), [
-    'model_provider = "private"', 'model = "private-model"', 'model_reasoning_effort = "high"',
-    '[model_providers.private]', 'name = "Other"', 'base_url = "https://other.example/v1"',
-    '[mcp_servers.editor]', 'command = "private-command"',
+    'model_provider = "fixture_private"', 'model = "fixture_private-model"', 'model_reasoning_effort = "high"',
+    '[model_providers.fixture_private]', 'name = "Other"', 'base_url = "https://other.example/v1"',
+    '[mcp_servers.editor]', 'command = "fixture_private-command"',
   ].join('\n'));
   saveCodexSettings({ presetId: 'official', model: 'gpt-default' });
   const official = await run('gpt-explicit');
   assert.ok(official.args.includes('model_provider=openai'));
   assert.ok(official.args.includes('gpt-explicit'));
   assert.ok(official.args.includes('model_reasoning_effort=high'));
-  assert.doesNotMatch(official.args.join(' '), /private|other\.example|gpt-default/);
+  assert.doesNotMatch(official.args.join(' '), /fixture_private|other\.example|gpt-default/);
   assert.match(fs.readFileSync(path.join(local.home, 'config.toml'), 'utf8'), /127\.0\.0\.1:1234\/v1/);
 });
 

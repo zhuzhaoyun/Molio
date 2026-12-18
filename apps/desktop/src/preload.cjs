@@ -21,6 +21,11 @@ function fetchAppInfo() {
 const desktopAPI = {
   platform: process.platform,
   fileReview: {
+    onChanged: (listener) => {
+      const handler = (_event, vaultId) => listener(vaultId);
+      ipcRenderer.on('file-review:changed', handler);
+      return () => ipcRenderer.removeListener('file-review:changed', handler);
+    },
     preview: (conversationId, raw) => ipcRenderer.invoke('file-review:preview', conversationId, raw),
     decide: (id, indexes) => ipcRenderer.invoke('file-review:decide', id, indexes),
     restore: (id) => ipcRenderer.invoke('file-review:restore', id),

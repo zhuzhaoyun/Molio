@@ -22,6 +22,7 @@ test('a file proposal never applies on render, requires selection and supports r
               files: ['merged/1.md', 'merged/2.md'],
               bytes: 300,
               directory: true,
+              directories: ['merged', 'merged/empty'],
             },
             { op: 'remove', path: 'manifest.json', files: ['manifest.json'], bytes: 100 },
           ],
@@ -49,6 +50,10 @@ test('a file proposal never applies on render, requires selection and supports r
   await page.getByTestId('file-preview').click();
   const apply = page.getByTestId('file-apply');
   await expect(apply).toBeDisabled();
+  await expect(page.getByTestId('file-group').first()).not.toBeChecked();
+  await page.getByTestId('file-review').locator('.file-review-group summary').first().click();
+  await expect(page.getByTestId('file-review')).toContainText('merged/empty/');
+  await expect(page.getByTestId('file-review')).toContainText('2 个文件夹');
   await page.getByTestId('file-group').first().check();
   await expect(apply).toBeDisabled();
   await page.getByTestId('file-ack').check();

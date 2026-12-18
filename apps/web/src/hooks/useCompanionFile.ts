@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import type { FileContent } from '@molio/contracts';
 import { api } from '../api/client';
 
-export function useCompanionFile(vaultId: string | null, filePath: string | null): {
+export function useCompanionFile(vaultId: string | null, filePath: string | null, revision = 0): {
   fileContent: FileContent | null;
   error: string | null;
   loading: boolean;
@@ -38,7 +38,7 @@ export function useCompanionFile(vaultId: string | null, filePath: string | null
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [vaultId, filePath]);
+  }, [vaultId, filePath, revision]);
 
   return { fileContent, error, loading };
 }

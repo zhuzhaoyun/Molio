@@ -20,6 +20,7 @@ interface UpdaterAPI {
 
 interface DesktopAPI {
   fileReview?: {
+    onChanged?(listener: (vaultId: string) => void): () => void;
     preview(conversationId: string, raw: string): Promise<import('../components/FileReview').FilePreview>;
     decide(id: string, indexes: number[]): Promise<{id: string; count: number} | null>;
     restore(id: string): Promise<{id: string; count: number} | null>;

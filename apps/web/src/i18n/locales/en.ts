@@ -868,6 +868,7 @@ const en: Record<string, string> = {
   'kb.ctxLocalGraph': 'View local graph',
   'kb.cannotOpen': 'Cannot open file',
   'kb.loadFailed': 'Load failed',
+  'kb.fileConflict': 'The file changed or is being written. Your edits are preserved. Copy your draft before reopening the file to compare and merge.',
   'kb.fileNotFound': 'This file may have been deleted, renamed, or never created (possibly an AI-generated broken reference).',
   'kb.fileTooLargeHint': 'File is large ({size}); loading may affect performance.',
   'kb.forceLoad': 'Load anyway',

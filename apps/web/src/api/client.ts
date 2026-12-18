@@ -122,6 +122,8 @@ const AUTH_JSON_HEADERS = { 'Content-Type': 'application/json' } as const;
 
 let listVaultsInflight: Promise<Vault[]> | null = null;
 
+export class FileConflictError extends Error {}
+
 export const api = {
   // ─── Agents ───
 
@@ -777,6 +779,20 @@ export const api = {
       body: JSON.stringify({ content }),
     });
     if (!res.ok) throw new Error(`Failed to write file: ${res.status}`);
+  },
+
+  /** Editor saves must never fall back to an unconditional create/overwrite. */
+  async saveFileRevision(vaultId: string, filePath: string, content: string, expectedRevision: string): Promise<string> {
+    if (!expectedRevision) throw new Error('缺少文件版本，已阻止覆盖。');
+    const res = await fetch(`${BASE}/knowledge/vaults/${vaultId}/files/${encodeURIComponent(filePath)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, expectedRevision }),
+    });
+    const data = await res.json();
+    if (res.status === 409 && data.error?.code === 'FILE_CONFLICT') throw new FileConflictError(data.error.message);
+    if (!res.ok || !data.revision) throw new Error(data.error?.message ?? '未能确认文件保存状态。');
+    return data.revision;
   },
 
   /** Persist a submitted quiz's per-question attempts (batch). */

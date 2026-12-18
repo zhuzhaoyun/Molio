@@ -12,6 +12,7 @@ export interface FilePreview {
     files: string[];
     bytes: number;
     directory?: boolean;
+    directories?: string[];
     before?: string;
     after?: string;
   }[];
@@ -30,6 +31,7 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
   const [notice, setNotice] = useState('');
   const groups = selected.map((i) => plan!.groups[i]!);
   const count = groups.reduce((n, g) => n + g.files.length, 0);
+  const directories = groups.reduce((n, g) => n + (g.directories?.length ?? 0), 0);
   const bulk =
     groups.some((g) => g.directory) ||
     count >= 10 ||
@@ -106,9 +108,10 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
               </label>
               <details>
                 <summary>
-                  {group.files.length} 个文件 · {group.bytes.toLocaleString()} 字节
+                  {group.files.length} 个文件
+                  {!!group.directories?.length && `、${group.directories.length} 个文件夹`} · {group.bytes.toLocaleString()} 字节
                 </summary>
-                <pre>{group.files.join('\n')}</pre>
+                <pre>{[...(group.directories ?? []).map(dir => dir + '/'), ...group.files].join('\n')}</pre>
                 {group.before !== undefined && (
                   <>
                     <strong>原内容</strong>
@@ -135,7 +138,7 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
               我已核对整批操作和目录范围
             </label>
           )}
-          <p>已选 {count} 个文件。未选中的项目保持原样。恢复副本保留 30 天。</p>
+          <p>已选 {count} 个文件{directories > 0 && `、${directories} 个文件夹`}。未选中的项目保持原样。恢复副本保留 30 天。</p>
           <div className="file-review-actions">
             <button type="button" disabled={busy} onClick={() => decide([])}>
               保留全部

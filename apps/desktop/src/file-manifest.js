@@ -56,7 +56,13 @@ export async function checkRoot(root) {
     );
     if (stdout.trim() !== 'ok') throw new Error('当前仅支持本机固定 NTFS 磁盘。');
   } else if (process.platform === 'darwin') {
-    if ((await fs.statfs(root)).type !== 26) throw new Error('当前仅支持本机 APFS 磁盘。');
+    // Darwin's numeric statfs type varies across systems. Ask df to filter
+    // this exact path by filesystem name and require a local disk device.
+    const { stdout } = await promisify(execFile)('/bin/df', ['-P', '-t', 'apfs', real], {
+      timeout: 5000,
+      env: { LC_ALL: 'C' },
+    }).catch(() => ({ stdout: '' }));
+    if (!/^\/dev\/disk\d+(?:s\d+)*\s/m.test(stdout)) throw new Error('当前仅支持本机 APFS 磁盘。');
   } else if (![0xef53, 0x794c7630, 0x9123683e, 0x1021994].includes((await fs.statfs(root)).type)) {
     throw new Error('无法确认本地文件系统。');
   }
@@ -147,6 +153,7 @@ export async function buildManifest(root, operations) {
       if (src.directory) {
         if (item.op !== 'remove') throw new Error('只支持移动单个文件。');
         group.directory = true;
+        (group.directories ??= []).push(name);
         for (const child of (await fs.readdir(src.abs)).sort()) await visit(name + '/' + child);
         group.steps.push({ name, chain: src.chain, directory: true });
         return;

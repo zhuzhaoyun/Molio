@@ -113,6 +113,8 @@
         "apps/web/src/components/kb/docExport/*",
         "apps/web/src/utils/exportFileName*",
         "apps/web/src/hooks/useKnowledge*",
+        "apps/web/src/hooks/useCompanionFile*",
+        "apps/desktop/src/file-review*",
         "apps/web/src/utils/kbImage*",
         "apps/web/src/hooks/useKbTabs*",
         "apps/web/src/hooks/useScrollMemory*",
@@ -170,6 +172,7 @@
         "kb-chat-resume-multi",
         "kb-chat-resume",
         "kb-tab-drag",
+        "kb-file-sync",
         "kb-tabs",
         "kb-tree-folder-state",
         "navigation-history",
@@ -799,6 +802,10 @@
     "kb-tab-drag": {
       "priority": "P1",
       "file": "kb-tab-drag.spec.ts"
+    },
+    "kb-file-sync": {
+      "priority": "P0",
+      "file": "kb-file-sync.spec.ts"
     },
     "kb-tabs": {
       "priority": "P1",
