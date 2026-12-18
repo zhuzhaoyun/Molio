@@ -5,6 +5,7 @@ import { ChannelsPanel } from './ChannelsPanel';
 import { SkillsPanel } from './SkillsPanel';
 import { useI18n } from '../../i18n';
 import { LanguageSettings } from './LanguageSettings';
+import { VoiceModelSettings } from '../VoiceModelPanel';
 import { ThemeSettings } from './ThemeSettings';
 import { VaultSwitchWindowSettings } from './VaultSwitchWindowSettings';
 import { UpdateSettings } from './UpdateSettings';
@@ -65,6 +66,7 @@ export function SettingsPage() {
             <LanguageSettings />
             <ThemeSettings />
             <VaultSwitchWindowSettings />
+            <VoiceModelSettings />
             <UpdateSettings />
           </>
         )}

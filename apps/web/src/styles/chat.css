@@ -739,6 +739,7 @@
   flex-shrink: 0;
 }
 .composer-shell {
+  container: composer / inline-size;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-panel);
@@ -1044,13 +1045,14 @@
   background: color-mix(in srgb, var(--bg-panel) 80%, transparent);
 }
 
-/* Upload image button — compact icon, left side of composer row */
+/* Image, history and dictation share a 36px target and an 18px icon. */
 .composer-upload-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 36px;
   height: 36px;
+  padding: 0;
   border: none;
   background: transparent;
   color: var(--text);
@@ -1058,6 +1060,13 @@
   border-radius: 6px;
   flex-shrink: 0;
   transition: color 120ms ease, background 120ms ease;
+}
+
+.composer-upload-btn > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
 }
 
 .composer-upload-btn:hover {
@@ -1070,7 +1079,7 @@
   cursor: not-allowed;
 }
 
-/* ── Runtime/model pill（composer-row 左侧，承接原顶栏 agent chip 的视觉基因） ── */
+/* ── Runtime/model pill（工具栏右侧） ── */
 /* 默认透明底，hover 才浮出 bg-subtle——安静、不与图标按钮抢视觉 */
 .composer-model-wrap {
   flex-shrink: 1;
@@ -2614,6 +2623,26 @@
      而不是把「发送」挤成两行。 */
   flex: 0 1 auto;
   max-width: 50%;
+}
+
+/* 按输入框实际宽度换行，避免窄侧栏的文件名和移除按钮被挤掉。 */
+@container composer (max-width: 360px) {
+  .composer-row:has(.composer-file-refs) {
+    flex-wrap: wrap;
+  }
+  .composer-file-refs {
+    flex-basis: 100%;
+    max-width: 100%;
+    padding-block: 0;
+  }
+  .composer-spacer:has(+ .composer-model-wrap) { display: none; }
+  .composer-model-wrap {
+    display: flex;
+    justify-content: flex-end;
+    flex: 1 1 0;
+  }
+  .composer-model-pill { padding-inline: 5px; }
+  .composer-send { padding-inline: 8px; }
 }
 
 .composer-file-ref {
