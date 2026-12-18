@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { api } from '../api/client';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { useI18n } from '../i18n';
+import { splitMultiFilePrefix, fileRefChipLabel } from './composerFileRefs';
 import { MessageToolbar, type ToolbarAction } from './MessageToolbar';
 import { useSelectMode, useIsSelected } from '../stores/messageSelectionStore';
 import { MessageCheckbox } from './MessageCheckbox';
@@ -111,7 +112,8 @@ export function UserMessage({ message, isLast, onEdit, onRequestDelete, disabled
   const isPaperSubmission = displayContent.startsWith('提交判卷：《');
   const [paperExpanded, setPaperExpanded] = useState(false);
 
-  const rendered = renderContent(displayContent, vaultId, t);
+  const files = splitMultiFilePrefix(displayContent);
+  const rendered = renderContent(files?.text ?? displayContent, vaultId, t);
   const paperSummary = isPaperSubmission
     ? (() => {
       const firstLine = displayContent.split('\n', 1)[0] ?? displayContent;
@@ -219,6 +221,13 @@ export function UserMessage({ message, isLast, onEdit, onRequestDelete, disabled
       ) : (
         <>
           <div className="user-text">
+            {files && (
+              <span className="user-file-refs">
+                {files.paths.map((path, index) => (
+                  <span key={index} title={path} data-testid="message-file-ref">{fileRefChipLabel(path)}</span>
+                ))}
+              </span>
+            )}
             {rendered}
             {isPaperSubmission && (
               <button
