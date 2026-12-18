@@ -205,6 +205,23 @@ test.describe('KB chat sessions', () => {
     await expect.poll(() => cancelRequests).toBe(1);
   });
 
+  test('中断请求失败时保留原任务，不启动第二次构建', async ({ page }) => {
+    await mockChatRun(page, { frameDelay: 800, script: [{type:'status',label:'running'}] });
+    let starts = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/api/runs')) starts++;
+    });
+    await page.route('**/api/runs/test-run-1', route => route.fulfill({status:503}));
+    await page.goto(`/knowledge?vault=${vault.id}`);
+    const build = page.getByTestId('kb-btn-build-wiki');
+    await build.click();
+    await expect(page.getByTestId('kb-chat-session-running').first()).toBeVisible();
+    await build.click();
+    await page.getByTestId('confirm-dialog').getByRole('button', {name:'中断并立即执行'}).click();
+    await expect(page.getByTestId('run-reconciling').first()).toBeVisible();
+    expect(starts).toBe(1);
+  });
+
   test('构建中再点构建 → 三选一；中断后新构建开始（cancel 旧 run）', async ({ page }) => {
     // frameDelay 400ms × 5 帧 ≈ 1.2s 内第一个构建保持 running，第二次点击才能命中三选一
     await mockChatRun(page, { frameDelay: 400 });

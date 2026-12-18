@@ -12,7 +12,7 @@ import { build } from 'esbuild';
 import { cpSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 打包守卫（trash-binaries.test.js）与本脚本共用同一份扫描实现——拷贝什么、查什么不许分叉。
 import { findUrlLiterals, isSkipped } from './lib/daemon-url-literals.mjs';
@@ -635,6 +635,26 @@ function copySampleVaultSources() {
   console.log('  Sample vault sources copied.');
 }
 
+// The Node child runs outside app.asar. Keep the exact optional platform
+// dependency next to sherpa's JS loader, including all sibling dylibs / DLLs.
+function copyVoiceRuntime() {
+  if (!['win32', 'darwin'].includes(process.platform)) return;
+  const require = createRequire(import.meta.url);
+  const dest = join(resourcesDir, 'voice');
+  const wrapper = require.resolve('sherpa-onnx-node/package.json');
+  const platform = process.platform === 'win32' ? 'win' : process.platform;
+  const nativeName = 'sherpa-onnx-' + platform + '-' + process.arch;
+  const native = createRequire(wrapper).resolve(nativeName + '/package.json');
+  if (require(native).version !== require(wrapper).version) throw new Error('Mismatched sherpa binary');
+  for (const pkg of [wrapper, native]) {
+    cpSync(dirname(pkg), join(dest, 'node_modules', require(pkg).name), {
+      recursive: true, dereference: true, filter: src => !src.endsWith(sep + 'node_modules'),
+    });
+  }
+  cpSync(join(desktopDir, 'src', 'voice', 'worker.cjs'), join(dest, 'worker.cjs'));
+  cpSync(join(desktopDir, 'voice-licenses'), join(dest, 'licenses'), {recursive:true});
+}
+
 // ─── Main ───
 
 // Graceful skip: if daemon/web haven't been built yet (e.g. during `pnpm install`
@@ -657,6 +677,7 @@ await bundleVaultWorker();
 await bundleMonitoring();
 copyNativeDependencies();
 copyOnnxRuntimeNative();
+copyVoiceRuntime();
 copySharp();
 copyTrashBinaries();
 downloadElectronPrebuilds();

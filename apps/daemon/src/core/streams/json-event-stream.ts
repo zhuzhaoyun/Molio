@@ -15,6 +15,9 @@ export function createJsonEventStreamHandler(
   kind: string,
   onEvent: (ev: AgentEvent) => void,
 ): StreamHandler {
+  // Codex restarts item ids on each invocation. Deduplication must be per run.
+  const codex = kind === 'codex' ? { toolUseIds: new Set<string>(), errorEmitted: false } : null;
+
   function handleLine(line: string): void {
     let obj: unknown;
     try {
@@ -24,7 +27,7 @@ export function createJsonEventStreamHandler(
       return;
     }
 
-    if (kind === 'codex' && handleCodexEvent(obj, onEvent)) return;
+    if (codex && handleCodexEvent(obj, onEvent, codex)) return;
     if (kind === 'gemini' && handleGeminiEvent(obj, onEvent)) return;
 
     // Unrecognized kind or event — pass through as raw
@@ -36,26 +39,29 @@ export function createJsonEventStreamHandler(
 
 // ─── Codex handler (refactored from codex-stream.ts) ───
 
-const codexToolUseIds = new Set<string>();
-let codexErrorEmitted = false;
-
-function handleCodexEvent(obj: unknown, onEvent: (ev: AgentEvent) => void): boolean {
+function handleCodexEvent(
+  obj: unknown,
+  onEvent: (ev: AgentEvent) => void,
+  state: { toolUseIds: Set<string>; errorEmitted: boolean },
+): boolean {
   if (!isRecord(obj)) return false;
 
   // Errors
   if (obj.type === 'error') {
     const message = typeof obj.message === 'string' ? obj.message : 'Codex error';
-    if (!codexErrorEmitted) {
-      codexErrorEmitted = true;
+    if (!state.errorEmitted) {
+      state.errorEmitted = true;
       onEvent({ type: 'error', message });
     }
     return true;
   }
 
   if (obj.type === 'turn.failed') {
-    if (!codexErrorEmitted) {
-      codexErrorEmitted = true;
-      onEvent({ type: 'error', message: 'Codex turn failed' });
+    if (!state.errorEmitted) {
+      state.errorEmitted = true;
+      const detail = isRecord(obj.error) ? obj.error.message : undefined;
+      const message = typeof detail === 'string' && detail.trim() ? detail : 'Codex turn failed';
+      onEvent({ type: 'error', message });
     }
     return true;
   }
@@ -73,8 +79,8 @@ function handleCodexEvent(obj: unknown, onEvent: (ev: AgentEvent) => void): bool
   // Tool use (command_execution)
   if (obj.type === 'item.started' && isRecord(obj.item)) {
     const item = obj.item;
-    if (item.type === 'command_execution' && typeof item.id === 'string' && !codexToolUseIds.has(item.id)) {
-      codexToolUseIds.add(item.id);
+    if (item.type === 'command_execution' && typeof item.id === 'string' && !state.toolUseIds.has(item.id)) {
+      state.toolUseIds.add(item.id);
       onEvent({
         type: 'tool_use',
         id: item.id,
@@ -90,8 +96,8 @@ function handleCodexEvent(obj: unknown, onEvent: (ev: AgentEvent) => void): bool
 
     // Tool result
     if (item.type === 'command_execution' && typeof item.id === 'string') {
-      if (!codexToolUseIds.has(item.id)) {
-        codexToolUseIds.add(item.id);
+      if (!state.toolUseIds.has(item.id)) {
+        state.toolUseIds.add(item.id);
         onEvent({
           type: 'tool_use',
           id: item.id,

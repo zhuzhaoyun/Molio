@@ -11,8 +11,7 @@ import { geminiAgentDef } from '../../src/core/runtimes/gemini.js';
  * "no response".
  *
  * Fix: Pass -p (headless), --output-format stream-json (JSONL events on
- * stdout), and --yolo (auto-approve tool calls — daemon has no human in
- * the loop to click "yes").
+ * stdout). Auto-approval is forbidden.
  */
 
 describe('Gemini CLI runtime stream-json configuration', () => {
@@ -52,9 +51,9 @@ describe('Gemini CLI runtime stream-json configuration', () => {
     assert.ok(args.includes('-p'), 'should have -p flag for non-interactive (headless) mode');
   });
 
-  it('should include --yolo for auto-approving tool calls', () => {
+  it('must not skip trust or approve tools automatically', () => {
     const args = geminiAgentDef.buildArgs('test prompt', {}, {});
-    assert.ok(args.includes('--yolo'), 'should have --yolo to auto-approve tools (daemon has no human in the loop)');
+    assert.ok(!args.includes('--yolo') && !args.includes('--skip-trust'));
   });
 
   it('should add --model flag when model is specified', () => {

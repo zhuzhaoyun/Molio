@@ -656,6 +656,50 @@ test.describe('Skills quarantine banner (safety net)', () => {
 });
 
 test.describe('Skills custom instructions on LIBRARY rows', () => {
+  test('library editor waits for the saved instructions before allowing edits', async ({ page }) => {
+    const daemon = `http://localhost:${process.env.MOLIO_E2E_DAEMON_PORT ?? '3100'}`;
+    const created = await page.request.post(`${daemon}/api/skills`, {
+      data: { name: `E2E慢加载${Date.now()}`, description: 'd', instructions: '正文' },
+    });
+    expect(created.ok()).toBeTruthy();
+    const { skill } = await created.json();
+    const url = `${daemon}/api/skills/${skill.id}`;
+    const gate = Promise.withResolvers<void>();
+    try {
+      const seed = await page.request.patch(`${url}/custom-instructions`, {
+        data: { customInstructions: '原有要求' },
+      });
+      expect(seed.ok()).toBeTruthy();
+      await gotoSkillsTab(page);
+      await page.route(`**/api/skills/${skill.id}`, async route => {
+        await gate.promise;
+        await route.continue();
+      }, { times: 1 });
+      const open = page.getByTestId(`skill-custom-${skill.id}`);
+      const input = page.getByTestId('custom-instructions-textarea');
+      const save = page.getByTestId('custom-instructions-save');
+      const clear = page.getByTestId('custom-instructions-clear');
+      await open.click();
+      await expect(input).toBeVisible();
+      await expect(input).toBeDisabled();
+      await expect(save).toBeDisabled();
+      await expect(clear).toBeDisabled();
+
+      gate.resolve();
+      await expect(input).toHaveValue('原有要求');
+      await input.fill('新的要求');
+      await save.click();
+      await expect(page.getByTestId('custom-instructions-saved')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await open.click();
+      await expect(input).toHaveValue('新的要求');
+      await expect(clear).toBeEnabled();
+    } finally {
+      gate.resolve();
+      await page.request.delete(url);
+    }
+  });
+
   test('library (incl. hub-installed) skills expose the overlay entry; badge reflects state', async ({ page }) => {
     await gotoSkillsTab(page);
 

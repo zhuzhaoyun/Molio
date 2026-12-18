@@ -7,8 +7,17 @@
     "chat": {
       "paths": [
         "apps/web/src/components/ChatComposer.*",
+        "apps/web/src/components/useVoiceInput.*",
+        "apps/web/src/components/voiceSuggestions.*",
+        "apps/web/src/components/VoiceWaveform.*",
+        "apps/web/src/components/VoiceModelPanel.*",
+        "apps/web/src/components/settings/SettingsPage.tsx",
+        "apps/web/src/styles/voice.css",
+        "apps/web/src/components/captureVoice.*",
+        "apps/web/public/voice-capture.js",
         "apps/web/src/components/UserMessage.*",
         "apps/web/src/components/AssistantMessage.*",
+        "apps/web/src/components/FileReview.*",
         "apps/web/src/components/MessageToolbar.*",
         "apps/web/src/components/OverflowMenu.*",
         "apps/web/src/components/SelectionConfirmBar.*",
@@ -73,6 +82,7 @@
         "chat-delete",
         "chat-repairing",
         "chat-timeout-fallback",
+        "chat-file-protection",
         "chat-work-visibility",
         "source-chips-ledger",
         "chat-fullscreen",
@@ -90,6 +100,7 @@
         "chat-doc-ref-chip",
         "activity-tree",
         "chat-composer-queue",
+        "composer-voice",
         "chat-sse-watchdog",
         "chat-timeout-idle-reset",
         "composer-file-picker",
@@ -111,6 +122,8 @@
         "apps/web/src/components/kb/docExport/*",
         "apps/web/src/utils/exportFileName*",
         "apps/web/src/hooks/useKnowledge*",
+        "apps/web/src/hooks/useCompanionFile*",
+        "apps/desktop/src/file-review*",
         "apps/web/src/utils/kbImage*",
         "apps/web/src/hooks/useKbTabs*",
         "apps/web/src/hooks/useScrollMemory*",
@@ -168,6 +181,7 @@
         "kb-chat-resume-multi",
         "kb-chat-resume",
         "kb-tab-drag",
+        "kb-file-sync",
         "kb-tabs",
         "kb-tree-folder-state",
         "navigation-history",
@@ -698,8 +712,12 @@
       "priority": "P1",
       "file": "chat-save-kb.spec.ts"
     },
+    "chat-file-protection": {
+      "priority": "P0",
+      "file": "chat-file-protection.spec.ts"
+    },
     "chat-timeout-fallback": {
-      "priority": "P1",
+      "priority": "P0",
       "file": "chat-timeout-fallback.spec.ts"
     },
     "composer-hints": {
@@ -754,6 +772,10 @@
       "priority": "P1",
       "file": "activity-tree.spec.ts"
     },
+    "composer-voice": {
+      "priority": "P1",
+      "file": "composer-voice.spec.ts"
+    },
     "chat-composer-queue": {
       "priority": "P1",
       "file": "chat-composer-queue.spec.ts"
@@ -793,6 +815,10 @@
     "kb-tab-drag": {
       "priority": "P1",
       "file": "kb-tab-drag.spec.ts"
+    },
+    "kb-file-sync": {
+      "priority": "P0",
+      "file": "kb-file-sync.spec.ts"
     },
     "kb-tabs": {
       "priority": "P1",

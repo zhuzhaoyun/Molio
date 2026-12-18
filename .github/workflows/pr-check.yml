@@ -9,6 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # main 按矩阵生成的检查名保护分支。调整这两个标签前需同步必需检查（#480）。
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     # 35：windows 侧含 NSIS 安装器真打包验证（installer.nsh 语法只有真编译才验得
@@ -119,6 +120,10 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
 
+      # 官网使用 node:test 驱动 Chromium，不在 apps/web 的 spec 选择范围内。
+      - name: Run landing page tests and download E2E
+        run: node --test apps/landing-page/test/*.test.mjs apps/landing-page/test/download.e2e.mjs
+
       - name: Select affected E2E specs
         id: specs
         run: |
@@ -149,3 +154,19 @@ jobs:
           name: test-results-${{ github.run_id }}
           path: apps/web/test-results/
           retention-days: 7
+
+  # npm 发布脚本（scripts/npm-publish/）的测试：只依赖 Node，不用装依赖。发布工作流在
+  # ubuntu 上跑，这里也只用 ubuntu——端到端用例靠 PATH 上的 shell 脚本冒充 pnpm。
+  npm-publish-tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test npm publish scripts
+        run: node --test "scripts/npm-publish/*.test.mjs"

@@ -18,10 +18,7 @@ import type { RuntimeAgentDef } from '@molio/contracts';
  * `session/set_config_option` right after session/new. 'default'/unset →
  * dsh's own default (currently deepseek-v4-flash) is left untouched.
  *
- * Permissions: dsh sends `session/request_permission` for sensitive
- * operations; AcpTransport auto-answers with the most permissive allow
- * option, consistent with the auto-approve posture of the other runtimes
- * (claude --dangerously-skip-permissions, codex danger-full-access on Win).
+ * Permissions: host rejects requests until an isolated worker is available.
  *
  * Credentials: env-only (DEEPSEEK_API_KEY via the provider config UI; no
  * backing file), so env.ts deliberately has NO strip branch for dsh. The

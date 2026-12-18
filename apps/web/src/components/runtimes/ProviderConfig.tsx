@@ -1,10 +1,10 @@
+import { CodexProviderConfig } from './CodexProviderConfig';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { GearIcon } from '../icons';
 import {
   CLAUDE_PROVIDERS,
-  CODEX_PROVIDERS,
   HERMES_PROVIDERS,
   DSH_PROVIDERS,
   detectProvider,
@@ -12,7 +12,6 @@ import {
   buildProviderEnv,
   buildDshEnv,
   type ProviderPreset,
-  type CodexProviderPreset,
   type HermesProviderPreset,
   type DshProviderPreset,
 } from './providers';
@@ -32,6 +31,11 @@ interface ModelMapping {
 const EMPTY_MAPPING: ModelMapping = { sonnet: '', haiku: '', opus: '' };
 
 export function ProviderConfig({ agentId }: ProviderConfigProps) {
+  if (agentId === 'codex') return <CodexProviderConfig />;
+  return <StandardProviderConfig agentId={agentId} />;
+}
+
+function StandardProviderConfig({ agentId }: ProviderConfigProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
@@ -43,15 +47,10 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
   const [showMapping, setShowMapping] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
 
-  const isCodex = agentId === 'codex';
   const isHermes = agentId === 'hermes';
   const isDsh = agentId === 'dsh';
-  const [codexModel, setCodexModel] = useState('');
   const [hermesModel, setHermesModel] = useState('');
-  const [codexWireApi, setCodexWireApi] = useState<'responses' | 'chat'>('responses');
-  // auth.json already holds an OPENAI_API_KEY — the key field stays empty by
-  // design (secrets are never sent back to the UI), so show a hint instead of
-  // letting the blank field look like "nothing was saved".
+  // Never populate the key field from a saved secret.
   const [hasSavedKey, setHasSavedKey] = useState(false);
   // Hermes only: whether a real provider has been chosen. A fresh install ships
   // `provider: auto` + a built-in base_url — that is NOT configured, and the
@@ -94,27 +93,6 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
       });
       return;
     }
-    if (isCodex) {
-      api.getAgentProvider(agentId).then((raw) => {
-        if (touchedRef.current) return; // 用户已在编辑，不覆盖
-        const s = raw as { presetHint: string; baseUrl: string | null; model: string | null; wireApi: string | null; hasKey: boolean };
-        const matched = CODEX_PROVIDERS.find((p) => p.id === s.presetHint);
-        if (matched) setProviderId(s.presetHint);
-        if (s.baseUrl) setCustomBaseUrl(s.baseUrl);
-        if (s.hasKey) setHasSavedKey(true);
-        if (s.wireApi === 'chat' || s.wireApi === 'responses') setCodexWireApi(s.wireApi);
-        if (s.model) {
-          setCodexModel(s.model);
-        } else if (matched && !matched.isCustom && !matched.isOfficial && matched.models.length > 0) {
-          // config.toml 有 model_provider 但没有顶层 model 时，下拉框会显示第一个模型，
-          // 状态也要同步，否则直接保存会发出空 model → 400
-          setCodexModel(matched.models[0]?.id ?? '');
-        }
-      }).catch(() => {
-        // Ignore — defaults are fine
-      });
-      return;
-    }
     if (isDsh) {
       api.getAgentConfig(agentId).then((config) => {
         if (touchedRef.current) return; // 用户已在编辑，不覆盖
@@ -149,23 +127,19 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
     }).catch(() => {
       // Ignore — defaults are fine
     });
-  }, [agentId, isCodex, isHermes, isDsh]);
+  }, [agentId, isHermes, isDsh]);
 
-  const provider: ProviderPreset | CodexProviderPreset | HermesProviderPreset | DshProviderPreset = isDsh
+  const provider: ProviderPreset | HermesProviderPreset | DshProviderPreset = isDsh
     ? DSH_PROVIDERS.find((p) => p.id === providerId) ?? DSH_PROVIDERS[0]
-    : isCodex
-      ? CODEX_PROVIDERS.find((p) => p.id === providerId) ?? CODEX_PROVIDERS[0]
-      : isHermes
-        ? HERMES_PROVIDERS.find((p) => p.id === providerId) ?? HERMES_PROVIDERS[0]
-        : CLAUDE_PROVIDERS.find((p) => p.id === providerId) ?? CLAUDE_PROVIDERS[0];
+    : isHermes
+      ? HERMES_PROVIDERS.find((p) => p.id === providerId) ?? HERMES_PROVIDERS[0]
+      : CLAUDE_PROVIDERS.find((p) => p.id === providerId) ?? CLAUDE_PROVIDERS[0];
 
   const providers: { id: string; name: string }[] = isDsh
     ? DSH_PROVIDERS
-    : isCodex
-      ? CODEX_PROVIDERS
-      : isHermes
-        ? HERMES_PROVIDERS
-        : CLAUDE_PROVIDERS;
+    : isHermes
+      ? HERMES_PROVIDERS
+      : CLAUDE_PROVIDERS;
 
   /** Hermes preset driving the current selection (baseUrl field visibility etc.). */
   const hermesPreset = isHermes ? HERMES_PROVIDERS.find((p) => p.id === providerId) : undefined;
@@ -188,14 +162,6 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
       setCustomBaseUrl('');
       return;
     }
-    if (isCodex) {
-      setProviderId(id);
-      markTouched();
-      setApiKey('');
-      const p = CODEX_PROVIDERS.find((x) => x.id === id);
-      setCodexModel(p && !p.isCustom && !p.isOfficial ? (p.models[0]?.id ?? '') : '');
-      return;
-    }
     setProviderId(id);
     markTouched();
     setApiKey('');
@@ -215,7 +181,7 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
     } else {
       setMapping(EMPTY_MAPPING);
     }
-  }, [isCodex, isHermes, isDsh, markTouched]);
+  }, [isHermes, isDsh, markTouched]);
 
   const handleSave = useCallback(async () => {
     setSaveState('saving');
@@ -238,18 +204,6 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
       } else if (isDsh) {
         const env = buildDshEnv(providerId, apiKey, customBaseUrl);
         await api.updateAgentConfig(agentId, { env });
-      } else if (isCodex) {
-        const body: Record<string, unknown> = { presetId: providerId };
-        if (providerId === 'custom') {
-          body.baseUrl = customBaseUrl;
-          body.wireApi = codexWireApi;
-        }
-        if (providerId !== 'official') {
-          body.model = codexModel;
-          if (apiKey) body.apiKey = apiKey;
-        }
-        await api.updateAgentProvider(agentId, body);
-        if (apiKey) setHasSavedKey(true);
       } else {
         const modelMapping = (mapping.sonnet || mapping.haiku || mapping.opus)
           ? mapping
@@ -262,7 +216,7 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
     } catch (err) {
       setSaveState('error');
     }
-  }, [agentId, isCodex, isHermes, isDsh, providerId, apiKey, customBaseUrl, mapping, codexModel, codexWireApi, hermesModel]);
+  }, [agentId, isHermes, isDsh, providerId, apiKey, customBaseUrl, mapping, hermesModel]);
 
   const isThirdParty = providerId !== 'anthropic';
 
@@ -313,10 +267,6 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
           </select>
         </label>
 
-        {isCodex && (
-          <p className="rt-provider-form__hint">{t('runtimes.codexConfigHint')}</p>
-        )}
-
         {isHermes && (
           <p className="rt-provider-form__hint" data-testid="hermes-config-hint">
             {t('runtimes.hermesConfigHint')}
@@ -361,72 +311,7 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
           </>
         )}
 
-        {isCodex && providerId === 'official' && (
-          <p className="rt-provider-form__hint">{t('runtimes.officialHint')}</p>
-        )}
-
-        {isCodex && providerId !== 'official' && (
-          <label className="rt-provider-form__field">
-            <span className="rt-provider-form__label">{t('runtimes.model')}</span>
-            {(() => {
-              const preset = CODEX_PROVIDERS.find((p) => p.id === providerId);
-              const options = preset?.models ?? [];
-              const inList = options.some((m) => m.id === codexModel);
-              if (!preset?.isCustom && options.length > 0 && (inList || !codexModel)) {
-                return (
-                  <select
-                    data-testid="codex-model-field"
-                    className="rt-provider-form__select"
-                    value={inList || !codexModel ? (codexModel || options[0]?.id || '') : ''}
-                    onChange={(e) => { setCodexModel(e.target.value); markTouched(); }}
-                  >
-                    {options.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                  </select>
-                );
-              }
-              return (
-                <input
-                  data-testid="codex-model-field"
-                  type="text"
-                  className="rt-provider-form__input"
-                  value={codexModel}
-                  onChange={(e) => { setCodexModel(e.target.value); markTouched(); }}
-                  placeholder="deepseek-v4-flash"
-                />
-              );
-            })()}
-          </label>
-        )}
-
-        {isCodex && providerId === 'custom' && (
-          <>
-            <label className="rt-provider-form__field">
-              <span className="rt-provider-form__label">{t('runtimes.baseUrl')}</span>
-              <input
-                type="url"
-                className="rt-provider-form__input"
-                value={customBaseUrl}
-                onChange={(e) => { setCustomBaseUrl(e.target.value); markTouched(); }}
-                placeholder="https://api.example.com/v1"
-              />
-            </label>
-            <label className="rt-provider-form__field">
-              <span className="rt-provider-form__label">{t('runtimes.wireApi')}</span>
-              <select
-                data-testid="codex-wire-api-field"
-                className="rt-provider-form__select"
-                value={codexWireApi}
-                onChange={(e) => { setCodexWireApi(e.target.value as 'responses' | 'chat'); markTouched(); }}
-              >
-                <option value="responses">responses</option>
-                <option value="chat">chat</option>
-              </select>
-            </label>
-          </>
-        )}
-
-        {/* API Key — hermes presets all take a key, so always show it there; dsh always too */}
-        {(isDsh || (isCodex ? providerId !== 'official' : isHermes ? true : providerId !== 'anthropic')) && (
+        {(isDsh || isHermes || providerId !== 'anthropic') && (
           <label className="rt-provider-form__field">
             <span className="rt-provider-form__label">
               {t('runtimes.apiKey')}
@@ -452,19 +337,19 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
                 {t('runtimes.getApiKey')} →
               </a>
             )}
-            {(isCodex || isHermes) && hasSavedKey && !apiKey && (
+            {isHermes && hasSavedKey && !apiKey && (
               <p
                 className="rt-provider-form__hint"
-                data-testid={isCodex ? 'codex-key-saved-hint' : 'hermes-key-saved-hint'}
+                data-testid="hermes-key-saved-hint"
               >
-                {isCodex ? t('runtimes.codexKeySavedHint') : t('runtimes.hermesKeySavedHint')}
+                {t('runtimes.hermesKeySavedHint')}
               </p>
             )}
           </label>
         )}
 
         {/* Base URL (for claude custom provider) */}
-        {!isCodex && !isHermes && !isDsh && providerId === 'custom' && (
+        {!isHermes && !isDsh && providerId === 'custom' && (
           <label className="rt-provider-form__field">
             <span className="rt-provider-form__label">{t('runtimes.baseUrl')}</span>
             <input
@@ -493,7 +378,7 @@ export function ProviderConfig({ agentId }: ProviderConfigProps) {
         )}
 
         {/* Model mapping for claude third-party providers */}
-        {!isCodex && !isHermes && !isDsh && isThirdParty && (
+        {!isHermes && !isDsh && isThirdParty && (
           <div className="rt-provider-form__mapping">
             <button
               type="button"

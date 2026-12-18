@@ -7,6 +7,7 @@
 // - 产物一律过 normalize 硬校验（与云端 service.create 同口径：名称 ≤30 码点、
 //   简介 ≤100 码点、标签 ≤2×10 码点、icon 必须在 MARKET_ICONS 白名单内）。
 // - runner 可注入（测试替身），真实路径走 spawnOneShot。
+import { checkShimArgs, CLAUDE_READ_ONLY, protectedCodexArgs, requireProtectedRuntime } from '../runtimes/file-policy.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -232,7 +233,6 @@ function spawnOneShot(binary: string, args: string[], env: NodeJS.ProcessEnv, pr
       cwd: workDir,
       shell: isCmd,
       windowsHide: true,
-      windowsVerbatimArguments: process.platform === 'win32' && !isCmd,
     });
     let stdout = '';
     let stdoutLen = 0;
@@ -304,6 +304,7 @@ export type OneShotRunner = (agentId: string, prompt: string, timeoutMs: number)
 
 /** 真实 runner：解析二进制 → 组 env → spawn → 按 agent 提取最终文本 */
 export const defaultOneShotRunner: OneShotRunner = async (agentId, prompt, timeoutMs) => {
+  requireProtectedRuntime(agentId);
   const def = getAgentDef(agentId);
   if (!def) throw new Error('suggest_unavailable');
   const agentConfig = getAgentConfig(agentId);
@@ -314,12 +315,9 @@ export const defaultOneShotRunner: OneShotRunner = async (agentId, prompt, timeo
   const picked = await pickFirstWorkingCandidateAsync(candidates, def.versionArgs);
   if (!picked?.version) throw new Error('suggest_unavailable');
   const args = agentId === 'claude'
-    ? ['-p', '--output-format', 'json']
-    : ['exec', '--json', '--skip-git-repo-check',
-      // 与 runtimes/codex.ts 同策略：Windows/WSL 无 read-only 沙箱可用
-      ...(process.platform === 'win32' || !!process.env['WSL_DISTRO_NAME']
-        ? ['--sandbox', 'danger-full-access']
-        : ['--sandbox', 'read-only'])];
+    ? ['-p', '--output-format', 'json', ...CLAUDE_READ_ONLY]
+    : protectedCodexArgs(env['CODEX_HOME']);
+  if (needsShellOnWindows(picked.candidate.binary)) checkShimArgs([picked.candidate.binary, ...args]);
   const stdout = await spawnOneShot(picked.candidate.binary, args, env, prompt, timeoutMs);
   return agentId === 'claude' ? extractClaudeResult(stdout) : extractCodexMessage(stdout);
 };

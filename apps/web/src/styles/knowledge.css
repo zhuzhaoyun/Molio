@@ -4903,3 +4903,11 @@
 .kb-mindmap-banner-text {
   line-height: 1.5;
 }
+
+.kb-file-conflict {
+  flex: none;
+  padding: 8px 16px;
+  font-size: 13px;
+  background: color-mix(in srgb, #e39119 16%, transparent);
+  border-left: 3px solid #e39119;
+}

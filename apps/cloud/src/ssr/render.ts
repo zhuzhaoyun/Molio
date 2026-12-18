@@ -154,13 +154,14 @@ function faqJsonLd(m: MarketListing): string {
 const NAV = `
 <nav class="top-nav" aria-label="主导航">
   <div class="nav-inner">
-    <a href="/index.html" class="nav-logo"><img class="logo-icon-sm" src="/images/new/black.png" alt="Molio" /> Molio</a>
+    <a href="/index.html" class="nav-logo"><img class="logo-icon-sm" src="/images/home/logo-mark.png" alt="" /> Molio</a>
     <div class="nav-links">
       <a href="/index.html" class="nav-link">首页</a>
       <a href="/resources.html" class="nav-link active">资源</a>
       <a href="/blog/index.html" class="nav-link">博客</a>
       <a href="/enterprise.html" class="nav-link">定制服务</a>
       <span id="nav-auth"></span><a href="https://github.com/zhuzhaoyun/Molio" target="_blank" rel="noopener noreferrer" class="nav-gh" aria-label="GitHub 仓库"><svg viewBox="0 0 24 24"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.102 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg></a>
+      <a class="nav-download" href="/index.html#download">下载 Molio</a>
     </div>
   </div>
 </nav>`;
@@ -169,32 +170,37 @@ const FOOTER = `
 <footer class="site-footer">
   <div class="footer-inner">
     <div class="footer-brand">
-      <a href="/index.html" class="footer-logo"><img class="logo-icon-sm" src="/images/new/black.png" alt="Molio" /> Molio</a>
-      <p>兼容 Obsidian 的本地 AI 知识库。内置 Claude Code 图形界面、微信 AI 助手和 Chrome Web Clipper，数据全在你自己电脑上。</p>
+      <a href="/index.html" class="footer-logo"><img class="logo-icon-sm" src="/images/home/logo-mark.png" alt="" width="26" height="26"> Molio</a>
+      <p>Molio 把笔记、书籍、PDF、网页和项目资料，整理成本地个人知识底座，让 Agent 可以直接读取、调用，并将成果继续沉淀回来。</p>
     </div>
     <div class="footer-links">
       <h4>产品</h4>
       <a href="/index.html">首页</a>
-      <a href="/resources.html">资源</a>
+      <a href="/index.html#download">下载</a>
       <a href="/enterprise.html">定制服务</a>
       <a href="https://github.com/zhuzhaoyun/Molio" target="_blank" rel="noopener noreferrer">GitHub 开源</a>
     </div>
     <div class="footer-links">
       <h4>资源</h4>
-      <a href="https://www.bilibili.com/video/BV1M68H6nEGs/" target="_blank" rel="noopener noreferrer">2 分钟上手视频</a>
-      <a href="/resources.html">现成知识底座</a>
-      <a href="https://github.com/zhuzhaoyun/Molio/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+      <a href="/resources.html">现成知识库</a>
+      <a href="/help.html">使用指南</a>
+      <a href="/blog/index.html">博客</a>
+      <a href="/blog/web-clipper-guide.html">网页剪藏扩展</a>
     </div>
     <div class="footer-links">
       <h4>关于</h4>
-      <a href="/blog/index.html">博客</a>
       <a href="/privacy.html">隐私政策</a>
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">粤ICP备2023134483号-4</a>
+      <a href="/terms.html">用户协议</a>
+      <a href="https://github.com/zhuzhaoyun/Molio/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+    </div>
+    <div class="footer-qr">
+      <img src="/images/qrcode.png" alt="Molio 墨流用户交流群二维码" width="96" height="96" loading="lazy">
+      <span>微信交流群</span>
     </div>
   </div>
   <div class="footer-bottom">
-    <span>© 2026 Molio 墨流. 基于 MIT 协议开源.</span>
-    <span>Molio 墨流 — 兼容 Obsidian 的本地知识库 + Claude Code GUI + 微信 AI 助手，数据全在你自己电脑上</span>
+    <span>© 2026 Molio 墨流。<a href="https://github.com/zhuzhaoyun/Molio/blob/main/LICENSE">Modified Apache 2.0</a> 许可。</span>
+    <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">粤ICP备2023134483号-4</a>
   </div>
 </footer>`;
 
@@ -250,7 +256,7 @@ const DELIVERY_BOUNDARY = `<p class="res-boundary"><strong>这是一份 Markdown
       <p class="res-boundary">解压后，Obsidian 与 Molio（墨流）可以直接打开；
         <strong>放进你自己的环境，Claude Code、Codex 这类 Agent 也能直接读它</strong>。
         这是它和电子书最根本的区别。
-        <strong>数据全程在你自己电脑上，不需要上传，也不需要注册任何服务。</strong></p>`;
+        文件可以在本地直接阅读。使用云端模型时，AI 助手会把问题和相关原文发送给模型提供方。</p>`;
 
 function renderCta(m: MarketListing): { cta: string; note: string } {
   const price = formatPriceYuan(m.priceCents);
@@ -451,10 +457,9 @@ const RESOURCE_LINK_STYLES = `<style>
   .res-detail-head > div { min-width: 0; }
   .res-detail-title h1 { overflow-wrap: anywhere; }
   @media (max-width: 1600px) {
-    .float-qr-wrap { position: static; width: fit-content; margin: 20px auto; }
+    .float-qr-wrap, .float-qr-pill-wrap { display: none; }
   }
   @media (max-width: 900px) {
-    .rl-hero h1 { font-size: clamp(24px, 8vw, 34px); }
     .res-detail-head .res-icon { display: none; }
     .res-detail-title h1 { font-size: 25px; }
     .res-read a { display: block; padding-block: 4px; }
@@ -498,7 +503,7 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#1A1714">
+<meta name="theme-color" content="#FAF8F5">
 
 <!-- SEO：每个商品独立 title/description/canonical（CSR 时代全站共用一份，是收录失败的根因之一） -->
 <title>${escapeHtml(title)}</title>
@@ -506,11 +511,9 @@ export function renderProductPage(m: MarketListing, related: MarketListing[]): s
 <meta name="robots" content="${isPublicResource(m) ? 'index' : 'noindex'}, follow">
 <link rel="canonical" href="${url}">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" type="image/png" href="/images/favicon-32.png">
-<link rel="apple-touch-icon" href="/images/favicon-180.png">
-<link rel="stylesheet" href="/styles.css?v=20261103-copylink">
+<link rel="icon" type="image/png" href="/images/home/logo-mark.png">
+<link rel="apple-touch-icon" href="/images/home/logo-mark.png">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 
 <!-- Open Graph -->
 <meta property="og:title" content="${escapeHtml(title)}">
@@ -532,7 +535,7 @@ ${isPublicResource(m) ? productJsonLd(m) : ''}
 ${breadcrumbJsonLd(m)}
 ${faqJsonLd(m)}
 </head>
-<body>
+<body data-float-qr-mode="pill">
 ${NAV}
 
 <main class="page-content page-wide">
@@ -597,7 +600,7 @@ ${FOOTER}
 <script src="/auth.js?v=20260824a"></script>
 <script src="/pay.js?v=20261103-copylink"></script>
 <script src="/resource-hydrate.js?v=20260901a"></script>
-<script src="/shared.js?v=20260813a"></script>
+<script src="/shared.js?v=20261218a"></script>
 ${ANALYTICS}
 </body>
 </html>`;
@@ -612,10 +615,11 @@ export function renderNotFoundPage(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>资源不存在 — Molio 资源</title>
 <meta name="robots" content="noindex">
-<link rel="icon" type="image/png" href="/images/favicon-32.png">
-<link rel="stylesheet" href="/styles.css?v=20261027b">
+<link rel="icon" type="image/png" href="/images/home/logo-mark.png">
+<link rel="apple-touch-icon" href="/images/home/logo-mark.png">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 </head>
-<body>
+<body data-float-qr-mode="pill">
 ${NAV}
 <main class="page-content page-wide">
   <div class="breadcrumb"><a href="/index.html">首页</a><span class="sep">/</span><a href="/resources.html">资源</a></div>
@@ -623,6 +627,7 @@ ${NAV}
   <div class="tip-box">你访问的资源不存在或已下架。<a href="/resources.html">返回资源库 →</a></div>
 </main>
 ${FOOTER}
+<script src="/shared.js?v=20261218a"></script>
 </body>
 </html>`;
 }
@@ -764,7 +769,7 @@ export function renderListingPage(listings: MarketListing[]): string {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#1A1714">
+<meta name="theme-color" content="#FAF8F5">
 
 <!-- SEO -->
 <title>${escapeHtml(title)}</title>
@@ -772,11 +777,9 @@ export function renderListingPage(listings: MarketListing[]): string {
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="${SITE_BASE}/resources.html">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="icon" type="image/png" href="/images/favicon-32.png">
-<link rel="apple-touch-icon" href="/images/favicon-180.png">
-<link rel="stylesheet" href="/styles.css?v=20261027b">
+<link rel="icon" type="image/png" href="/images/home/logo-mark.png">
+<link rel="apple-touch-icon" href="/images/home/logo-mark.png">
+<link rel="stylesheet" href="/styles.css?v=20261214d">
 
 <!-- Open Graph -->
 <meta property="og:title" content="${escapeHtml(title)}">
@@ -796,7 +799,7 @@ export function renderListingPage(listings: MarketListing[]): string {
 ${RESOURCE_LINK_STYLES}
 ${itemListJsonLd(listings)}
 </head>
-<body>
+<body data-float-qr-mode="pill">
 ${NAV}
 
 <main class="rl-page">
@@ -891,7 +894,7 @@ ${FOOTER}
   if (window.MolioAuth && window.MolioAuth.refreshLabels) window.MolioAuth.refreshLabels();
 })();
 </script>
-<script src="/shared.js?v=20260813a"></script>
+<script src="/shared.js?v=20261218a"></script>
 ${ANALYTICS}
 </body>
 </html>`;
@@ -1009,7 +1012,7 @@ export async function renderLlmsTxt(listings: MarketListing[]): Promise<string> 
     '## 本站卖什么',
     '',
     '- **知识图谱资源（核心，付费）**：把经典著作 / 专业领域整理成结构化、可关联、可被 AI 问答引用的知识图谱，不是散乱资料堆。',
-    '- **Molio 软件（免费开源）**：本地优先的 AI 知识库 + 知识图谱桌面应用，是上述资源的阅读器与载体，永久免费。',
+    '- **Molio 软件**可用于阅读和管理本地知识库。个人使用免费，付费资源和第三方模型服务可能产生额外费用。',
     '',
     '## 与免费开源资源的区别',
     '',
@@ -1045,9 +1048,12 @@ export async function renderLlmsTxt(listings: MarketListing[]): Promise<string> 
   }
 
   out.push(
-    '## 软件（免费）',
+    '## Molio 软件',
     '',
-    '- Molio 桌面端：本地 AI 知识库，免费开源（MIT），GitHub：https://github.com/zhuzhaoyun/Molio',
+    '- 桌面安装包支持 Windows x64 和 Apple 芯片 Mac（arm64）。Intel Mac 和 Linux 暂无桌面安装包。',
+    '- Docker 版支持 linux/amd64 和 linux/arm64，通过浏览器访问。',
+    '- 本地知识库文件保存在选定的目录中。使用云端模型时，问题和相关资料会发送给模型提供方。',
+    '- 软件采用 [Modified Apache 2.0](https://github.com/zhuzhaoyun/Molio/blob/main/LICENSE) 许可。',
     '',
     '## 核心页面',
     '',

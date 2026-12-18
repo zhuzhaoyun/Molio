@@ -5,6 +5,11 @@
 #   仓库 Settings → Secrets 添加 NPM_TOKEN（automation 类型 access token；
 #   dsh-plugin-molio 是非 scoped 包，token 所属 npm 账号需已首发过该包名）
 #
+# 成功的标准：这个版本在 npmjs 上真的可安装，而不是「上传请求返回了成功」。npm 发布时
+# 会先扫描新版本——上传被接受后通常约 5 分钟、高峰 15 分钟以上才可安装，所以上传后要等。
+# 只上传一次：重复上传同一个版本会被 409 拒绝。实现在 scripts/npm-publish/，
+# 测试：pnpm test:npm-publish。
+#
 # 版本规则：tag `dsh-plugin-vX.Y.Z` 必须与 packages/dsh-plugin-molio/package.json
 # version 一致（workflow 会校验）。含 `-` 的预发布版本（如 0.2.0-beta.1）发布到
 # `beta` dist-tag，不影响 `dsh plugin add dsh-plugin-molio` 默认安装的 latest。
@@ -23,7 +28,8 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 等 npm 扫描（最多 25 分钟）+ 等镜像同步（最多 10 分钟）+ 构建测试
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -86,43 +92,21 @@ jobs:
       - name: Show publish contents (dry run)
         run: cd packages/dsh-plugin-molio && npm pack --dry-run 2>&1 | tail -40
 
-      - name: Publish to npm
+      # 只上传一次，然后等 npm 的发布时扫描结束、版本真的可安装才算成功（最多 25 分钟）。
+      # v0.2.5、v0.2.6 两次「发布失败」都是旧的 Verify 只等 3 分钟造成的：上传早已成功，
+      # 重跑也发不出任何东西（一次被 409 拒绝，一次 pnpm 直接跳过）。重跑本工作流是安全的——
+      # 脚本认得「已上传」的拒绝，只继续等待。
+      - name: Publish to npm and wait until installable
         shell: bash
-        run: |
-          set -euo pipefail
-          VERSION=$(node -p "require('./packages/dsh-plugin-molio/package.json').version")
-          DIST_TAG_FLAG=""
-          # 预发布版本（含 -）走 beta dist-tag，latest 只留给正式版
-          if [[ "$VERSION" == *-* ]]; then
-            DIST_TAG_FLAG="--tag beta"
-          fi
-          # --registry 显式传 CLI flag：根 .npmrc 指向 npmmirror（只读镜像，PUT 401），
-          # 仅靠 npm_config_registry env 覆盖不掉（cli-publish.yml run 39446092169 实测）
-          pnpm --filter dsh-plugin-molio publish --no-git-checks --registry=https://registry.npmjs.org $DIST_TAG_FLAG
+        run: node scripts/npm-publish/publish.mjs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           npm_config_registry: https://registry.npmjs.org
 
-      - name: Verify on registry
+      # 国内用户默认从 npmmirror 安装。它靠变更流自动同步，偶尔会漏掉一次发布（v0.2.6
+      # 落库后 1.5 小时仍停在旧版）。同步不上不该把「已经发布成功」判成失败，所以放行；
+      # 但步骤会标红，并打印可以直接执行的手动触发命令。
+      - name: Sync to npmmirror (best effort)
+        continue-on-error: true
         shell: bash
-        run: |
-          set -euo pipefail
-          VERSION=$(node -p "require('./packages/dsh-plugin-molio/package.json').version")
-          # 直接请求单版本端点 /dsh-plugin-molio/$VERSION，绕开 npm view 拉取整包 packument
-          # 时命中的 npmjs CDN 缓存延迟（3.7MB 包发布后整包元数据常有 3~5 分钟缓存）。
-          LAST_ERR=""
-          for i in $(seq 1 18); do
-            if META=$(curl -fsSL "https://registry.npmjs.org/dsh-plugin-molio/$VERSION" 2>/tmp/npm-view.err); then
-              PUBLISHED=$(node -e 'console.log(JSON.parse(process.argv[1]).version || "")' "$META" 2>/dev/null || echo "")
-              if [[ "$PUBLISHED" == "$VERSION" ]]; then
-                echo "✅ dsh-plugin-molio@$VERSION 已发布"
-                exit 0
-              fi
-            else
-              LAST_ERR=$(cat /tmp/npm-view.err || true)
-            fi
-            echo "registry 暂未可见（第 $i/18 次），10s 后重试..."
-            sleep 10
-          done
-          echo "❌ registry 上未查到 dsh-plugin-molio@$VERSION（最后一次输出：$LAST_ERR）"
-          exit 1
+        run: node scripts/npm-publish/sync-mirror.mjs

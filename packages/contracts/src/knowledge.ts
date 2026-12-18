@@ -65,6 +65,8 @@ export interface TreeNode {
 export type IngestStatus = 'pending' | 'tracked-clean' | 'tracked-modified';
 
 export interface FileContent {
+  /** Opaque version of the exact file read. Required for editor saves. */
+  revision?: string;
   path: string; // Relative path from vault root
   content: string; // Empty for binary files (use raw file URL instead); empty + tooLarge when over cap
   size: number;

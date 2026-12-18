@@ -32,7 +32,7 @@ describe('RunManager ACP integration (dsh)', () => {
   const origEnv = { ...process.env };
 
   beforeEach(() => {
-    runManager = new RunManager();
+    runManager = new RunManager({}, (id) => assert.equal(id, 'dsh'));
     // launch.ts computes envKey as `${def.id.toUpperCase()}_BIN` = 'DSH_BIN'
     process.env['DSH_BIN'] = fakeDshPath;
     // Fast ACP timeouts so a blocked/hung fake fails the test quickly.
@@ -206,7 +206,7 @@ describe('RunManager ACP integration (dsh)', () => {
     delete process.env['FAKE_DSH_NO_API_KEY'];
   });
 
-  it('session/request_permission is auto-approved and the turn completes', async () => {
+  it('session/request_permission is rejected and the turn completes', async () => {
     process.env['FAKE_DSH_REQUEST_PERMISSION'] = '1';
     const runId = await runManager.createRun({ agentId: 'dsh', message: 'hi' });
     // The fake ONLY streams the turn after the permission answer arrives —
@@ -217,10 +217,10 @@ describe('RunManager ACP integration (dsh)', () => {
       .filter((e): e is Extract<AgentEvent, { type: 'raw' }> => e.type === 'raw')
       .map((e) => e.line);
     assert.ok(
-      raws.some((l) => l.includes('auto-approved permission request') && l.includes('allow')),
-      `expected auto-approve decision log, got: ${JSON.stringify(raws)}`,
+      raws.some((l) => l.includes('permission denied')),
+      `expected denial log, got: ${JSON.stringify(raws)}`,
     );
-    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should stream after auto-approve');
+    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should resume after denial');
     delete process.env['FAKE_DSH_REQUEST_PERMISSION'];
   });
 

@@ -4,8 +4,10 @@
 
 import { Hono } from 'hono';
 import { stream } from 'hono/streaming';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import type Database from 'better-sqlite3';
 import type { CreateVaultRequest, ExternalRoot, ExternalRootsResponse, RelocateVaultRequest, TreeNode } from '@molio/contracts';
 import { MAX_IMPORT_FILE_SIZE, MAX_IMPORT_BATCH_SIZE } from '@molio/contracts';
@@ -40,8 +42,10 @@ import {
   resolveFilePath,
   resolveCanonicalPath,
   writeFile,
+  FileConflictError,
   MindMapProtectedError,
   deleteFile,
+  DeleteTargetError,
   createDirectory,
   deleteDirectory,
   validateVaultPath,
@@ -109,6 +113,25 @@ export function knowledgeRoutes(
 ): Hono {
   const app = new Hono();
 
+  // Electron commits outside this process. Both sides use exclusive mkdir
+  // from the final validation through replacement, never while awaiting the
+  // user. A fresh session prevents a crashed instance blocking future saves.
+  const writeSession = randomUUID();
+  const lock = path.join(tmpdir(), 'molio-write-' + writeSession);
+  function saveFile(root: string, relPath: string, content: string, revision: unknown) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new FileConflictError();
+      throw err;
+    }
+    try {
+      return writeFile(root, relPath, content, revision);
+    } finally {
+      rmdirSync(lock);
+    }
+  }
+
   const uncachedTreeInflight = new Map<string, Promise<TreeNode[]>>();
   const buildUncachedTreeDedup = (vaultId: string, vaultPath: string): Promise<TreeNode[]> => {
     const existing = uncachedTreeInflight.get(vaultId);
@@ -130,6 +153,7 @@ export function knowledgeRoutes(
     c.header('Vary', 'Prefer');
     if (c.req.header('Prefer') === 'return=minimal') {
       return c.json({
+        writeSession,
         vaults: rows.map(({ fileCount: _count, ...metadata }) => ({
           ...metadata,
           pathMissing: vaultPathMissing(metadata.path),
@@ -418,15 +442,21 @@ export function knowledgeRoutes(
     }
 
     try {
-      const body = await c.req.json<{ content: string }>();
-      writeFile(vault.path, relPath, body.content);
+      const body = await c.req.json<{ content: string; expectedRevision?: unknown }>();
+      // Request bodies are asynchronous. Recheck the vault after receiving the
+      // body so relocation cannot direct a stale save into the previous root.
+      if (getVault(db, vault.id)?.path !== vault.path) throw new FileConflictError();
+      const revision = saveFile(vault.path, relPath, body.content, body.expectedRevision);
       // 检索 P0 层1：经 Molio API 的写入即时更新索引（不等 watcher/sweep）
       indexVaultFile(db, vault.id, vault.path, relPath);
       // 树缓存就地失效（同上：不等 chokidar 的 ~1s 轮询，否则刚建的文件刷新树看不到）
       treeCache.invalidate(vault.id);
       addKbHistory(db, vault.id, 'edit', `File "${relPath}" saved`);
-      return c.json({ ok: true });
+      return c.json({ ok: true, revision });
     } catch (err) {
+      if (err instanceof FileConflictError) {
+        return c.json({ error: { code: 'FILE_CONFLICT', message: err.message } }, 409);
+      }
       // 思维导图源文件只读（XMind 资产）：文本写入路径一律 400，防覆盖原文件
       if (err instanceof MindMapProtectedError) {
         return c.json({ error: { code: 'MINDMAP_READONLY', message: err.message } }, 400);
@@ -461,6 +491,9 @@ export function knowledgeRoutes(
       addKbHistory(db, vault.id, 'edit', `File "${relPath}" deleted`);
       return c.body(null, 204);
     } catch (err) {
+      if (err instanceof DeleteTargetError) {
+        return c.json({ error: { code: 'DELETE_TARGET_CHANGED', message: '删除目标已改变或无效，请刷新后重新确认。' } }, 409);
+      }
       const message = err instanceof Error ? err.message : 'Failed to delete file';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);
     }
@@ -1043,6 +1076,9 @@ export function knowledgeRoutes(
       addKbHistory(db, vault.id, 'edit', `Directory "${relPath}" deleted`);
       return c.body(null, 204);
     } catch (err) {
+      if (err instanceof DeleteTargetError) {
+        return c.json({ error: { code: 'DELETE_TARGET_CHANGED', message: '删除目标已改变或无效，请刷新后重新确认。' } }, 409);
+      }
       const message = err instanceof Error ? err.message : 'Failed to delete directory';
       return c.json({ error: { code: 'INTERNAL', message } }, 500);
     }

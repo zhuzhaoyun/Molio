@@ -6,6 +6,7 @@ import { useActiveVaultId } from '../stores/vaultStore';
 import { groupTools, isInteractive } from '../utils/toolGroups';
 import { splitMessageParts } from '../utils/messageText';
 import { extractSandboxSuggest } from '../utils/ruleSandbox';
+import { FileReview } from './FileReview';
 import { CodeBlock } from './CodeBlock';
 import { QuizCard } from './QuizCard';
 import { SandboxCard } from './SandboxCard';
@@ -165,6 +166,12 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         <MessageCheckbox id={message.id} />
       )}
 
+      {message.reconciling && (
+        <div className="repairing-status" role="status" data-testid="run-reconciling">
+          {message.reconciling}
+        </div>
+      )}
+
       {message.repairing && (
         <div className="repairing-status" data-testid="repairing-status">
           <span className="repairing-spinner" aria-hidden />
@@ -246,6 +253,9 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
                   streaming={message.streaming}
                 />
               );
+            }
+            if (seg.lang === 'molio-files' && !message.streaming && !message.error && !selectMode) {
+              return <FileReview key={message.id + i} raw={seg.code} conversationId={conversationId} />;
             }
             return <CodeBlock key={i} lang={seg.lang} code={seg.code} streaming={message.streaming} />;
           })}

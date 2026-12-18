@@ -9,14 +9,13 @@
 //      session/set_model). RunManager calls it when createRun passes a model.
 //   3. During a prompt, dsh issues a SERVER-INITIATED `session/request_permission`
 //      request that the client MUST answer or the agent blocks forever.
-//      AcpTransport.handleServerRequest auto-approves with the most permissive
-//      allow option.
+//      AcpTransport must explicitly cancel the request.
 //
 // Mode flags via env:
 //   - FAKE_DSH_REQUEST_PERMISSION=1: during session/prompt, send a
 //     session/request_permission server request (with allow_always + reject
 //     options) and wait for the answer before streaming the turn. Verifies the
-//     transport's auto-approve path picks the permissive option.
+//     transport rejects even if allow_always is available.
 //   - FAKE_DSH_PERMISSION_NO_OPTIONS=1: send a request_permission with NO
 //     selectable options → transport must answer `cancelled` (not hang).
 //   - FAKE_DSH_NO_INIT=1: black-hole initialize (idle-timeout test)
@@ -237,8 +236,8 @@ function handleResponseToServerRequest(msg) {
   const cont = pendingServerRequests.get(msg.id);
   if (!cont) return false;
   pendingServerRequests.delete(msg.id);
-  // The answer's shape doesn't matter to the fake — real dsh would branch on
-  // outcome.selected vs cancelled. We just resume to prove it was answered.
+  // A permissive response is a test failure, not a completed turn.
+  if (msg.result?.outcome?.outcome !== 'cancelled') process.exit(2);
   cont();
   return true;
 }

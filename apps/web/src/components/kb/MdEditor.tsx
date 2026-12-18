@@ -5,26 +5,20 @@
  * Pure textarea, no WYSIWYG — editing is about content, not presentation.
  * Formatted rendering is the responsibility of Read / Typeset modes.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 
 export interface MdEditorProps {
-  initialContent: string;
+  content: string;
   onContentChange?: (content: string) => void;
   selectedFile?: string | null;
 }
 
-export function MdEditor({ initialContent, onContentChange }: MdEditorProps) {
-  const [content, setContent] = useState(initialContent);
+export function MdEditor({ content, onContentChange }: MdEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    setContent(initialContent);
-  }, [initialContent]);
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       const newContent = e.target.value;
-      setContent(newContent);
       onContentChange?.(newContent);
     },
     [onContentChange],
@@ -38,7 +32,6 @@ export function MdEditor({ initialContent, onContentChange }: MdEditorProps) {
       const start = textarea.selectionStart;
       const end = textarea.selectionEnd;
       const newValue = textarea.value.slice(0, start) + '  ' + textarea.value.slice(end);
-      setContent(newValue);
       onContentChange?.(newValue);
       // Restore cursor after React re-render
       requestAnimationFrame(() => {

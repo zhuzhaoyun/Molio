@@ -48,7 +48,7 @@ describe('POST /agents/dsh/test — real-turn mode (acp.testWithPrompt)', () => 
           ? { binary: fakeDshPath, source: 'env-override' as const }
           : { binary: null, source: 'not-found' as const },
       probe: async () => ({ version: '0.2.0-rc.2-fake' }),
-    });
+    }, (id) => assert.equal(id, 'dsh'));
     app = new Hono();
     app.route('/agents', agentsRoutes(runManager));
     process.env['DSH_BIN'] = fakeDshPath;
