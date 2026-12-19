@@ -49,6 +49,10 @@ test('trusted window, persisted turn, native approval and restore are all requir
     dialog: {
       showMessageBox: async (_, opts) => {
         turns++;
+        if (opts.title !== 'Molio · 恢复文件') {
+          assert.equal(opts.title, 'Molio · AI 文件草稿');
+          assert.match(opts.detail, /仅适用于所选草稿，不改变运行时权限/);
+        }
         assert.equal(opts.defaultId, 0);
         return { response: approved ? 1 : 0 };
       },
@@ -64,8 +68,8 @@ test('trusted window, persisted turn, native approval and restore are all requir
   await assert.rejects(decide(event, p.id, [0]));
   const locked = await preview(event, 'c', raw);
   readOnly = true;
-  await assert.rejects(decide(event, locked.id, [0]), /只读/);
-  await assert.rejects(preview(event, 'c', raw), /只读/);
+  await assert.rejects(decide(event, locked.id, [0]), /禁止执行 AI 文件草稿.*不改变运行时权限/);
+  await assert.rejects(preview(event, 'c', raw), /禁止执行 AI 文件草稿.*不改变运行时权限/);
   readOnly = false;
   assert.deepEqual(notifications, []);
   const exact = message.content;

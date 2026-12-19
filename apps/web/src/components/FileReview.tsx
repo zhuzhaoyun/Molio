@@ -53,7 +53,7 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
     return (
       <section className="file-review">
         <strong>文件变更草稿 · 未执行</strong>
-        <p>请在桌面端原知识库会话中核对。当前仅展示草稿。</p>
+        <p>请在桌面端原知识库会话中核对。这里只展示草稿，不改变运行时权限。</p>
         <CodeBlock lang="json" code={raw} />
       </section>
     );
@@ -65,14 +65,17 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
       setAck(false);
       const batch = await bridge.decide(id, indexes);
       if (batch) setApplied(batch);
-      else setNotice('已保留原件，本次未执行。');
+      else setNotice('本次草稿未执行。');
     });
   return (
     <section className="file-review" data-testid="file-review" aria-busy={busy}>
-      <strong>文件保护 · {restored ? '已恢复' : applied ? '变更已保存' : '等待你核对'}</strong>
+      <strong>AI 文件草稿 · {restored ? '已恢复' : applied ? '变更已保存' : '等待你核对'}</strong>
+      {!applied && (
+        <p>确认仅适用于本次草稿，不改变运行时权限。完全权限下，AI 仍可直接修改或删除文件。</p>
+      )}
       {!plan && !applied && (
         <>
-          <p>AI 提出了文件变更。查看清单不会修改原件。</p>
+          <p>查看清单不会修改原件。</p>
           <button
             type="button"
             disabled={busy}

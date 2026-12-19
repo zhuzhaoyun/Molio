@@ -233,7 +233,7 @@ test('corrupt backup prevents a partial restore', async (t) => {
   assert.equal(await readFile(file('two.md'), 'utf8'), 'second');
 });
 
-test('enabling read-only midway rolls back completed steps and leaves the next file untouched', async (t) => {
+test('blocking drafts midway rolls back completed steps and leaves the next file untouched', async (t) => {
   const { file, preview, broker, context, storage } = await setup(t);
   await writeFile(file('first.md'), 'old');
   await writeFile(file('second.md'), 'still here');
@@ -246,7 +246,7 @@ test('enabling read-only midway rolls back completed steps and leaves the next f
   broker.isReadOnly = () => existsSync(journal);
   await assert.rejects(
     broker.decide(context, p.id, [0, 1], async () => true),
-    /只读/,
+    /禁止执行 AI 文件草稿.*不改变运行时权限/,
   );
   assert.equal((await broker.history())[0].state, 'rolled_back');
   assert.equal(await readFile(file('first.md'), 'utf8'), 'old');
