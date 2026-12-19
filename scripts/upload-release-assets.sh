@@ -48,6 +48,8 @@ set -euo pipefail
 ASSET_DIR="${1:?usage: upload-release-assets.sh <asset-dir>}"
 PARALLEL="${OSS_UPLOAD_PARALLEL:-4}"
 
+COPY_SCRIPT="$(dirname "$0")/oss-copy.sh"
+
 shopt -s nullglob
 assets=("${ASSET_DIR}"/*)
 if [ "${#assets[@]}" -eq 0 ]; then
@@ -59,12 +61,7 @@ upload_one() {
   local file="$1"
   local filename
   filename=$(basename "$file")
-  ossutil cp "$file" "oss://${OSS_BUCKET}/releases/${TAG}/${filename}" \
-    --endpoint="${OSS_ENDPOINT}" \
-    -i "${OSS_ACCESS_KEY_ID}" \
-    -k "${OSS_ACCESS_KEY_SECRET}" \
-    -t "${OSS_SECURITY_TOKEN}" \
-    --update
+  bash "$COPY_SCRIPT" "$file" "oss://${OSS_BUCKET}/releases/${TAG}/${filename}" --update
 }
 
 # In-flight transfers, one "pid|filename|bytes|started_at" entry per stream.

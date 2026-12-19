@@ -24,10 +24,10 @@
  * pattern-matching script text. Skipped where bash is unavailable (Windows).
  */
 
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -40,6 +40,14 @@ const bashAvailable = spawnSync('bash', ['-c', 'true']).status === 0;
 
 /** Stub ossutil: logs START/DONE/FAIL per transfer, sleeps so overlap is observable. */
 const STUB_OSSUTIL = `#!/usr/bin/env bash
+if [ -n "$STUB_EXPECT_BOUNDS" ]; then
+  for option in --read-timeout=120 --connect-timeout=15 --retry-times=3; do
+    case " $* " in
+      *" $option "*) ;;
+      *) echo "missing $option" >&2; exit 2 ;;
+    esac
+  done
+fi
 dest=""
 for arg in "$@"; do
   case "$arg" in
@@ -59,8 +67,14 @@ fi
 echo "DONE \${dest}" >> "\${STUB_LOG}"
 `;
 
+const roots = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
 function makeSandbox({ assets = 3 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'oss-upload-'));
+  roots.push(root);
   const assetDir = path.join(root, 'release-assets');
   const binDir = path.join(root, 'bin');
   mkdirSync(assetDir);
@@ -74,9 +88,11 @@ function makeSandbox({ assets = 3 } = {}) {
   return { root, assetDir, log: path.join(root, 'ossutil.log') };
 }
 
-function runScript(sandbox, env = {}) {
+function runScript(sandbox, env = {}, args = [scriptPath, sandbox.assetDir]) {
   const { TAG = 'v0.3.59', ...rest } = env;
-  return spawnSync('bash', [scriptPath, sandbox.assetDir], {
+  return spawnSync('bash', args, {
+    cwd: sandbox.root,
+    timeout: 15000,
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -188,5 +204,65 @@ describe('scripts/upload-release-assets.sh', { skip: !bashAvailable }, () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /TAG is required/);
     assert.equal(readLog(sandbox).length, 0);
+  });
+});
+
+// Run the exact workflow step with a local stub. No release tools or network.
+function runChannel(sandbox, version, env = {}) {
+  const workflow = readFileSync(path.resolve(path.dirname(scriptPath), '../.github/workflows/release.yml'), 'utf8').replaceAll('\r', '');
+  const step = workflow.split('- name: Upload release assets to OSS\n')[1].split('run: |\n')[1]
+    .replace(/^          /gm, '')
+    .replaceAll('${{ steps.version.outputs.version }}', version);
+  mkdirSync(path.join(sandbox.root, 'scripts'));
+  for (const script of ['upload-release-assets.sh', 'oss-copy.sh']) {
+    copyFileSync(path.join(path.dirname(scriptPath), script), path.join(sandbox.root, 'scripts', script));
+  }
+  for (const name of ['latest.yml', 'latest-mac.yml']) {
+    if (env.SKIP_MANIFEST === name) continue;
+    writeFileSync(path.join(sandbox.assetDir, name), 'version: ' + version + '\npath: asset-0.bin\n');
+  }
+  return runScript(sandbox, { STUB_SLEEP: '0.01', RUNNER_TEMP: sandbox.root, ...env }, ['-eo', 'pipefail', '-c', step]);
+}
+
+describe('release channel promotion', { skip: !bashAvailable }, () => {
+  it('passes explicit read/connect deadlines and retry counts for assets and pointers', () => {
+    const sandbox = makeSandbox();
+    const result = runChannel(sandbox, '1.0.0', { STUB_EXPECT_BOUNDS: '1' });
+    assert.equal(result.status, 0, result.stderr);
+    const done = readLog(sandbox).filter(line => line.startsWith('DONE'));
+    assert.ok(done.some(line => line.endsWith('/releases/latest-mac.yml')));
+    assert.ok(done.at(-1).endsWith('/releases/latest.json'));
+    assert.match(readFileSync(path.join(sandbox.root, 'latest.yml'), 'utf8'), /path: v1\.0\.0\/asset-0.bin/);
+  });
+
+  it('rejects missing macOS manifests before writing any channel', () => {
+    const sandbox = makeSandbox();
+    const result = runChannel(sandbox, '1.0.0', { SKIP_MANIFEST: 'latest-mac.yml' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Missing required manifest: latest-mac.yml/);
+    assert.ok(readLog(sandbox).every(line => line.includes('/releases/v1.0.0/')));
+  });
+
+  it('does not advance latest.json if a platform manifest fails', () => {
+    const sandbox = makeSandbox();
+    const result = runChannel(sandbox, '1.0.0', { STUB_FAIL_MATCH: '/releases/latest-mac.yml' });
+    assert.notEqual(result.status, 0);
+    assert.ok(readLog(sandbox).some(line => line.startsWith('FAIL') && line.endsWith('/releases/latest-mac.yml')));
+    assert.ok(!readLog(sandbox).some(line => line.endsWith('/releases/latest.json')));
+  });
+
+  it('keeps beta manifests separate and skips platforms without artifacts', () => {
+    const sandbox = makeSandbox();
+    const result = runChannel(sandbox, '1.0.0-beta.1');
+    assert.equal(result.status, 0, result.stderr);
+    const pointers = readLog(sandbox).filter(line => line.startsWith('DONE') && !line.includes('/releases/v'));
+    assert.deepEqual(pointers.map(line => path.basename(line)), ['beta.yml', 'beta-mac.yml']);
+  });
+
+  it('does not touch any channel after a failed asset transfer', () => {
+    const sandbox = makeSandbox();
+    const result = runChannel(sandbox, '1.0.0', { STUB_FAIL_MATCH: 'asset-0.bin' });
+    assert.notEqual(result.status, 0);
+    assert.ok(readLog(sandbox).every(line => line.includes('/releases/v1.0.0/')));
   });
 });

@@ -218,36 +218,35 @@ export async function reindexVault(
 
   // Hoist prepared statements once per reindex pass (especially critical when
   // running against node:sqlite shims without built-in statement caching).
+  // 分片期间 API 可删除、重建同一路径，SQLite 也可能把行号复用给其他库。
+  // 快照只用于跳过未变文件。写入取当前行号，清理须确认仍是快照中的记录。
   const upsertStateStmt = db.prepare(
     `INSERT INTO vault_files_state(vault_id, file_path, mtime, size, parser_rev) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size, parser_rev = excluded.parser_rev`,
-  );
-  const selectRidStmt = db.prepare(
-    'SELECT rowid AS rid FROM vault_files_state WHERE vault_id = ? AND file_path = ?',
-  );
+     ON CONFLICT(vault_id, file_path) DO UPDATE SET mtime = excluded.mtime, size = excluded.size, parser_rev = excluded.parser_rev
+     RETURNING rowid`,
+  ).pluck();
   const delFtsStmt = db.prepare('DELETE FROM vault_files_fts WHERE rowid = ?');
-  const delStateStmt = db.prepare('DELETE FROM vault_files_state WHERE rowid = ?');
+  const delStateStmt = db.prepare(
+    `DELETE FROM vault_files_state WHERE rowid = ? AND vault_id = ? AND file_path = ?
+       AND mtime = ? AND size = ? AND parser_rev = ?`,
+  );
   const insFtsStmt = db.prepare(
-    'INSERT INTO vault_files_fts(rowid, content, vault_id, file_path) VALUES (?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO vault_files_fts(rowid, content, vault_id, file_path) VALUES (?, ?, ?, ?)',
   );
 
-  const removeByKnown = db.transaction((normPath: string, rid: number) => {
-    delFtsStmt.run(rid);
-    delStateStmt.run(rid);
+  function removeIfUnchanged(normPath: string): number {
+    const prev = known.get(normPath);
+    if (!prev || !delStateStmt.run(prev.rid, vaultId, normPath, prev.mtime, prev.size, prev.parser_rev).changes) return 0;
+    delFtsStmt.run(prev.rid);
     known.delete(normPath);
-  });
+    return 1;
+  }
+  const removeByKnown = db.transaction(removeIfUnchanged);
 
   const upsertFileTx = db.transaction(
-    (normPath: string, mtime: number, size: number, content: string, prevRid?: number) => {
-      upsertStateStmt.run(vaultId, normPath, mtime, size, parserRevFor(normPath));
-      if (prevRid !== undefined) {
-        delFtsStmt.run(prevRid);
-      }
-      const rid = prevRid ?? (selectRidStmt.get(vaultId, normPath) as { rid: number } | undefined)?.rid;
-      if (rid !== undefined) {
-        insFtsStmt.run(rid, content, vaultId, normPath);
-        known.set(normPath, { rid, mtime, size, parser_rev: parserRevFor(normPath) });
-      }
+    (normPath: string, mtime: number, size: number, content: string) => {
+      const rid = upsertStateStmt.get(vaultId, normPath, mtime, size, parserRevFor(normPath)) as number;
+      insFtsStmt.run(rid, content, vaultId, normPath);
     },
   );
 
@@ -297,7 +296,7 @@ export async function reindexVault(
 
         // Fast skip for non-text files (images, PDFs, audio, video): zero statSync, zero SQLite queries!
         if (!isIndexableExt(norm)) {
-          if (prev) removeByKnown(norm, prev.rid);
+          if (prev) removeByKnown(norm);
           processed++;
           await maybeYield(yieldEvery > 0 && processed % (yieldEvery * 4) === 0);
           continue;
@@ -307,11 +306,11 @@ export async function reindexVault(
         try {
           stat = fs.statSync(abs);
         } catch {
-          if (prev) removeByKnown(norm, prev.rid);
+          if (prev) removeByKnown(norm);
           continue;
         }
         if (!stat.isFile() || stat.size > sizeCapFor(norm)) {
-          if (prev) removeByKnown(norm, prev.rid);
+          if (prev) removeByKnown(norm);
           processed++;
           await maybeYield(yieldEvery > 0 && processed % (yieldEvery * 4) === 0);
           continue;
@@ -329,10 +328,10 @@ export async function reindexVault(
         assertWithinVault(vaultPath, resolved);
         const content = readIndexableContent(resolved);
         if (content === undefined) {
-          if (prev) removeByKnown(norm, prev.rid);
+          if (prev) removeByKnown(norm);
           continue;
         }
-        upsertFileTx(norm, mtime, stat.size, content, prev?.rid);
+        upsertFileTx(norm, mtime, stat.size, content);
         indexed++;
         processed++;
         // 分片让位点：让 HTTP/SSE/定时器在整库索引期间照常跑（见文件头注释）。
@@ -350,22 +349,18 @@ export async function reindexVault(
   for (const [p] of known) {
     if (!seen.has(p)) stale.push(p);
   }
-  const removed = stale.length;
-  if (removed > 0) {
+  let removed = 0;
+  if (stale.length > 0) {
     const batch = db.transaction((paths: string[]) => {
-      for (const p of paths) {
-        const entry = known.get(p);
-        if (entry) {
-          delFtsStmt.run(entry.rid);
-          delStateStmt.run(entry.rid);
-          known.delete(p);
-        }
-      }
+      let count = 0;
+      for (const p of paths) count += removeIfUnchanged(p);
+      return count;
     });
-    const chunk = yieldEvery > 0 ? yieldEvery : removed;
-    for (let i = 0; i < removed; i += chunk) {
+    const chunk = yieldEvery > 0 ? yieldEvery : stale.length;
+    for (let i = 0; i < stale.length; i += chunk) {
       if (i > 0) await yieldToEventLoop();
-      batch(stale.slice(i, i + chunk));
+      if (shouldStop()) break;
+      removed += batch(stale.slice(i, i + chunk));
     }
   }
   return { indexed, removed };
@@ -589,7 +584,9 @@ export async function searchVaultFiles(
   // sweep 与 ≥3 首搜负责）——s50k 档 117ms 丑数从主路径消失。不可用/抛错落回
   // 下方字面路径（LIKE 兜底，行为与合并前一致）。2 字专名的字面损失是拍板时
   // 明接受的取舍。
-  if (opts.vec && trimmed.length < 3) {
+  // FTS5 trigram 按 Unicode 码点分词，JS length 会把扩展汉字算成两个字符。
+  const shortQuery = Array.from(trimmed).length < 3;
+  if (opts.vec && shortQuery) {
     const early = await askVec();
     if (early.available) {
       const results = early.results
@@ -623,14 +620,16 @@ export async function searchVaultFiles(
   }
 
   const runQuery = () => lexicalPage(db, vaultId, trimmed, deepN, () => {
-    if (trimmed.length < 3) {
+    if (shortQuery) {
       // snippet 取匹配处 ±30（与旧 searchFiles 一致）——SearchPanel 靠 snippet 内
       // indexOf 高亮关键词，若取文件开头则 2 字中文查询（旗舰场景）的高亮全失效。
       const like = `%${trimmed.replace(/[\\%_]/g, '\\$&')}%`;
       // 先按复合主键查前三页的路径。热门短词命中足够时，后面的文件不可能
       // 排进本页。稀有短词保留原顺序扫描，避免对整库逐行随机读取 FTS。
+      // LIKE 对 ASCII 忽略大小写。只在需要时折叠大小写，避免中文短词复制整篇正文。
+      const position = /[A-Za-z]/.test(trimmed) ? 'instr(lower(f.content), lower(?))' : 'instr(f.content, ?)';
       const first = db.prepare(
-        `SELECT s.file_path, substr(f.content, max(1, instr(f.content, ?) - 30), length(?) + 60) AS snip
+        `SELECT s.file_path, substr(f.content, max(1, ${position} - 30), length(?) + 60) AS snip
          FROM (SELECT rowid AS rid, file_path FROM vault_files_state
                WHERE vault_id = ? ORDER BY file_path LIMIT ?) s
          CROSS JOIN vault_files_fts f
@@ -641,8 +640,8 @@ export async function searchVaultFiles(
       if (first.length === deepN) return first;
       return db.prepare(
         `SELECT file_path,
-                substr(content, max(1, instr(content, ?) - 30), length(?) + 60) AS snip
-         FROM vault_files_fts
+                substr(content, max(1, ${position} - 30), length(?) + 60) AS snip
+         FROM vault_files_fts f
          WHERE vault_id = ? AND content LIKE ? ESCAPE '\\'
          ORDER BY file_path LIMIT ?`,
       ).all(trimmed, trimmed, vaultId, like, deepN) as LexicalRow[];
@@ -682,17 +681,20 @@ export async function searchVaultFiles(
       } catch {
         removeVaultFile(db, vaultId, rel); // 外部删除：出结果 + 出索引
         rows.splice(i, 1);
+        if (matched === deepN) needsRequery = true; // 本页打满，后面可能还有命中
         continue;
       }
       const shadow = lookup.get(vaultId, rel) as { mtime: number; size: number } | undefined;
-      if (shadow && (shadow.mtime !== Math.floor(stat.mtimeMs) || shadow.size !== stat.size)) {
+      if (!stat.isFile() || !shadow || shadow.mtime !== Math.floor(stat.mtimeMs) || shadow.size !== stat.size) {
         indexVaultFile(db, vaultId, vaultPath, rel); // 外部修改：重索引这一份
+        // 第二轮也可能遇到刚进入窗口的脏行。不能把更新前的摘要交给调用方。
+        rows.splice(i, 1);
         needsRequery = true; // 内容可能变了，整榜重查一次
       }
     }
     if (!needsRequery || attempt === 1) break;
     rows = runQuery();
-    matched = rows.length;
+    matched = Math.max(matched, rows.length);
   }
 
   const toResult = (r: { file_path: string; snip: string }, source?: 'fts') => ({
@@ -709,7 +711,7 @@ export async function searchVaultFiles(
 
   // <3 字走到这里必然向量不可用（可用的在上方短路返回）——纯字面兜底。
   // ≥3 字才需要向量榜参与融合。
-  const vecRes: VecSearchResult = trimmed.length >= 3
+  const vecRes: VecSearchResult = !shortQuery
     ? await askVec()
     : { available: false, results: [] };
 

@@ -90,6 +90,35 @@ describe('AcpPool', () => {
     await sleep(150);
   });
 
+  it('drain 后忽略 SIGTERM 的旧进程须被强制回收，不能影响新会话', { skip: IS_WIN }, async () => {
+    const pool = makePool();
+    // A real Node process acknowledges initialize but ignores graceful shutdown.
+    const old = await pool.acquire(makeSpec({
+      binary: process.execPath,
+      args: ['-e', `
+        process.on('SIGTERM', () => {});
+        process.stdin.once('data', data => {
+          console.log(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(data).id, result: {} }));
+        });
+        setInterval(() => {}, 1000);
+      `],
+    }));
+    try {
+      pool.drain('hermes');
+      pool.drain('hermes');
+      assert.equal(old.child.killed, true, 'SIGTERM was delivered');
+      const next = await pool.acquire(makeSpec());
+      const session = await createAndAttach(pool, next);
+      await waitFor(() => old.child.signalCode !== null, 'SIGKILL after the five-second grace period', 7500);
+      assert.equal(old.child.signalCode, 'SIGKILL');
+      assert.ok(pool.isEntryAlive(next.id));
+      assert.deepEqual(session.exits, []);
+      pool.detachSession(next.id, session.sessionId);
+    } finally {
+      if (old.child.signalCode === null && old.child.exitCode === null) old.child.kill('SIGKILL');
+    }
+  });
+
   describe('acquire / reuse', () => {
     it('reuses the warm process for the same fingerprint (no respawn, no re-initialize)', async () => {
       const pool = makePool();
