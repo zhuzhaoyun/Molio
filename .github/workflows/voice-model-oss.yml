@@ -2,7 +2,7 @@ name: Publish verified SenseVoice model to Molio OSS
 on:
   push:
     branches: [codex/voice-model-oss]
-    paths: [.github/workflows/voice-model-oss.yml]
+    paths: [.github/workflows/voice-model-oss.yml, scripts/voice_multipart.py]
 
 permissions:
   contents: read
@@ -19,6 +19,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: 0ce9ff9d870a83f82b6f6662a292ace352ed837a
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          path: helpers
+          sparse-checkout: scripts/voice_multipart.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Download fixed revision and verify before publishing
@@ -58,10 +65,11 @@ jobs:
             --session-name "voice-model-$GITHUB_RUN_ID" | .venv/bin/python -c '
           import hashlib, json, os, pathlib, sys, urllib.request, urllib.error
           import oss2
+          from helpers.scripts.voice_multipart import upload_model
 
           token = json.load(sys.stdin)
           auth = oss2.StsAuth(token["AccessKeyId"], token["AccessKeySecret"], token["SecurityToken"])
-          bucket = oss2.Bucket(auth, "https://" + os.environ["ENDPOINT"], os.environ["BUCKET"], connect_timeout=1800)
+          bucket = oss2.Bucket(auth, "https://" + os.environ["ENDPOINT"], os.environ["BUCKET"], connect_timeout=210)
           prefix = "models/voice/sensevoice-20240717-v1/"
           for name in ("NOTICE.txt", "funasr-license.txt", "sherpa-license.txt", "silero-license.txt", "SHA256SUMS", "model.int8.onnx"):
               path = pathlib.Path("payload") / name
@@ -78,6 +86,9 @@ jobs:
                   if e.code != 404:
                       raise
                   print("Uploading", key, flush=True)
+                  if name == "model.int8.onnx":
+                      upload_model(bucket, key, path, oss2.models.PartInfo)
+                      continue
                   with path.open("rb") as src:
                       bucket.put_object(key, src, headers={"x-oss-forbid-overwrite": "true"})
           '
