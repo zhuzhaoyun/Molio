@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 点击发送键左侧的麦克风。首次确认后下载约 242 MB 的模型文件。可以暂停、继续或转入后台。下载完毕仍需再次点击麦克风。
+1. 点击发送键左侧的麦克风。首次确认后，应用从安装包中读取词表和语音检测模型，再下载约 239 MB 的识别模型。三份文件合计约 242 MB。可以暂停、继续或转入后台。下载完毕仍需再次点击麦克风。
 2. 允许访问麦克风，看到计时后开始说话。再次点击麦克风或「完成」即可转写。每段最长 30 秒，最后 5 秒有提醒。按 Esc 或右侧的「×」丢弃本段。
 3. 校对文字后手动发送，也可以继续口述下一段。听写期间若编辑了草稿或移动了选区，转写结果会单独显示，点击「插入」才写入。切换会话或关闭面板会中止当前听写。
 4. 右键点击麦克风或打开「设置 → 通用 → 离线语音模型」可管理模型。下载时须先暂停，再点「删除」并二次确认。清理会移除本机的模型和续传文件，所有共用该目录的版本都要重新下载。
@@ -42,7 +42,8 @@
 - 桌面首版使用 [Electron IPC](../apps/desktop/src/voice/ipc.js)。仅受信任的应用主框架可调用，单窗口占用，一次授权任务只能提交一次。没有新增 daemon HTTP 路由，也不会静默切换至云端。
 - [独立子进程](../apps/desktop/src/voice/engine.js)用 Silero VAD 判断是否有人声，在明显停顿处将原始录音分段，交给 SenseVoiceSmall int8 按顺序识别。首次检出人声较晚时，会检查前面是否还有轻声和停顿。单段返回空结果时会重试整段录音。超时 15 秒，闲置 60 秒后退出。启动失败不应影响键盘输入或向量检索。
 - [打包脚本](../apps/desktop/scripts/prepare-resources.mjs)把 worker、sherpa-onnx-node 1.13.8 和当前平台原生包放在 `Resources/voice/`（Windows 为 `resources/voice/`），与向量检索的动态库分开。第三方声明在 [voice-licenses](../apps/desktop/voice-licenses/NOTICE.txt)。
-- [模型清单及 SHA-256](../apps/desktop/src/voice/models.js)固定三份文件。SenseVoiceSmall 依次使用 HF Mirror 和 Hugging Face，Silero VAD 使用 jsDelivr 和 GitHub 原始文件。阿里云 OSS 尚未部署。内网可把校验一致的 `tokens.txt`、`silero_vad.onnx` 和 `model.int8.onnx` 放到用户主目录的 `.molio/models/voice/sensevoice-20240717-v1/`，无需调整知识库位置。
+- [模型清单及 SHA-256](../apps/desktop/src/voice/models.js)固定三份文件。主模型优先从 [Molio 阿里云 OSS](https://molio-releases.oss-cn-guangzhou.aliyuncs.com/models/voice/sensevoice-20240717-v1/model.int8.onnx) 下载，失败后依次尝试 HF Mirror 和 Hugging Face。词表和 Silero VAD 优先使用安装包内的文件，缺失或校验失败才尝试原下载源。下载使用 Electron 的系统代理设置。旧版下载失败的用户升级后可直接点「重试」，无需先删除。
+- 内网可把校验一致的 `tokens.txt`、`silero_vad.onnx` 和 `model.int8.onnx` 放到用户主目录的 `.molio/models/voice/sensevoice-20240717-v1/`，无需调整知识库位置。
 
 ## 自动验证
 
