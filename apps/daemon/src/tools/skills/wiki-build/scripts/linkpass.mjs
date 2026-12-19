@@ -403,20 +403,25 @@ function main() {
       //   covered or untouchable — and unchanged by this pass, so idempotent.
       if (!boundaryOK(first.start, first.end)) continue; // embedded in a larger word —
       //   leave it alone (and unchanged by this pass, so idempotent).
+      // Checked BEFORE the candidate report: 宝玉 inside 贾宝玉 is covered by
+      // the longer name's own link ([[贾宝玉]]), so reporting it would hand the
+      // reviewer a phantom missed link on every page that names the longer
+      // entity. Only a name that genuinely goes unlinked is a candidate.
+      if (inLongerName(first)) continue;           // part of a longer name (e.g. 元妃 in
+      //   元妃省亲, 宝玉 in 贾宝玉) — the longer name's own handling governs.
       if (opts.cjkGuard && cjkEmbedded(first.start, first.end, surface)) {
         // A guarded first occurrence = "this page will not link this name".
         // Whether it SHOULD is a semantic question this pass cannot answer —
         // report it for the wiki-lint missed-link review instead of hiding it.
         // Not an error: a re-run reports the same candidate until the name is
-        // linked by hand or dismissed by the review.
+        // linked by hand or dismissed by the review. Context never reaches back
+        // into frontmatter (it is not prose and only adds noise).
         guardedCandidates.push({
           file: `wiki/${p.rel}`, surface, target,
-          context: content.slice(Math.max(0, first.start - 30), first.end + 30).replace(/\n/g, ' '),
+          context: content.slice(Math.max(fmEnd, first.start - 30), first.end + 30).replace(/\n/g, ' '),
         });
         continue; // left unchanged by this pass, so idempotent.
       }
-      if (inLongerName(first)) continue;           // part of a longer name (e.g. 元妃 in
-      //   元妃省亲, 宝玉 in 贾宝玉) — the longer name's own handling governs.
       const spanKey = `${first.start}:${first.end}`;
       if (takenSpans.has(spanKey)) continue;
       takenSpans.add(spanKey);

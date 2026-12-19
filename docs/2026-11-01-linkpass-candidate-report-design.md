@@ -25,7 +25,8 @@
 }
 ```
 
-- 每条候选 = 某页某名字的首次出现被跳过（即"此页不会为此名建链"），`context` 为出现点前后各 30 字（换行折叠为空格），供复核时不必逐个打开文件。
+- 每条候选 = 某页某名字的首次出现被跳过（即"此页不会为此名建链"），`context` 为出现点前后各 30 字（换行折叠为空格，**不越过 frontmatter 边界**——那几行不是正文，只会给复核者添噪音），供复核时不必逐个打开文件。
+- **长名覆盖的不上报**：名字是更长名字的一部分、而更长名字会在同一位置建链时（宝玉 在 贾宝玉 里，页面上最终是 `[[贾宝玉]]`），短名不算漏链。候选判定排在「属于更长名字」判定之后，否则每个提及长实体的页面都会给复核者报一条幽灵候选。
 - **候选不是错误**：重跑会稳定报出同一批候选（跳过处不被改动，幂等性不变）。清单不需要清零，以复核结论为准。
 - 只上报 CJK 词中保护跳过。英文单词内部、保护区（已有链接/引文/代码块等）内的出现不属于"待复核的潜在好链接"，不上报。
 
@@ -45,8 +46,11 @@ wiki-build 步骤 7 同步注明：候选交主 agent 在构建内复核，不�
 
 ## 测试
 
-`apps/daemon/test/tools/wiki-build-link-reconcile.test.ts` 新增「CJK-guard candidate reporting」三条：
+`apps/daemon/test/tools/wiki-build-link-reconcile.test.ts` 新增「CJK-guard candidate reporting」六条：
 
 1. `--dry-run --candidates`：元数据计数正确、导出文件内容（file/surface/target/context）正确、页面逐字节未动；
 2. 不带 `--candidates`：计数仍在、stdout 有提示、不落导出文件；
-3. `--no-cjk-guard`：恢复包裹、候选计数为 0。
+3. `--no-cjk-guard`：恢复包裹、候选计数为 0；
+4. 短名被更长名字覆盖并建链（宝玉 / 贾宝玉）时不再上报幽灵候选；
+5. vault 自报 `.linkpass-compounds.json` 命中的前缀误切（心理学）计入候选；
+6. 候选 `context` 从正文起，不含 frontmatter。

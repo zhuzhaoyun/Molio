@@ -720,4 +720,73 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       fs.rmSync(v, { recursive: true, force: true });
     }
   });
+
+  it('does not report a short name covered by a longer name that gets linked', () => {
+    // 宝玉 inside 贾宝玉 is not a missed link: the pass wraps [[贾宝玉]] at that
+    // span. Reporting it would hand the reviewer a phantom candidate on every
+    // page that names the longer entity.
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-test-'));
+    const w = (rel: string, content: string) => {
+      const abs = path.join(v, 'wiki', rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf8');
+    };
+    try {
+      w('entities/贾宝玉.md', FRONTMATTER('贾宝玉') + '# 贾宝玉\n\n贾宝玉生来衔玉。\n');
+      w('entities/宝玉.md', FRONTMATTER('宝玉') + '# 宝玉\n\n本页是别名页。\n');
+      w('concepts/试读.md', FRONTMATTER('试读') + '# 试读\n\n贾宝玉说了一番话。\n');
+
+      const out = path.join(v, 'candidates.json');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.cjkGuardSkipped, 0, `no candidate inside a linked longer name: ${r.stderr}`);
+      assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')).candidates, []);
+      assert.ok(fs.readFileSync(path.join(v, 'wiki', 'concepts', '试读.md'), 'utf8').includes('[[贾宝玉]]说'),
+        'the longer name governs the span and carries the link');
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a vault compound-list hit as a candidate (prefix mis-split guard)', () => {
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-test-'));
+    const w = (rel: string, content: string) => {
+      const abs = path.join(v, 'wiki', rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf8');
+    };
+    try {
+      w('concepts/心理.md', FRONTMATTER('心理') + '# 心理\n\n本页讨论心理。\n');
+      w('concepts/笔记.md', FRONTMATTER('笔记') + '# 笔记\n\n第一节 心理学发展简述。\n');
+      fs.writeFileSync(path.join(v, 'wiki', '.linkpass-compounds.json'), JSON.stringify({ 心理: ['学'] }), 'utf8');
+
+      const out = path.join(v, 'candidates.json');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.cjkGuardSkipped, 1, r.stderr);
+      const exported = JSON.parse(fs.readFileSync(out, 'utf8'));
+      assert.equal(exported.candidates.length, 1);
+      assert.equal(exported.candidates[0].surface, '心理');
+      assert.ok(exported.candidates[0].context.includes('心理学'), exported.candidates[0].context);
+      assert.ok(!fs.readFileSync(path.join(v, 'wiki', 'concepts', '笔记.md'), 'utf8').includes('[['),
+        'a guarded mention is left as plain text');
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps frontmatter out of the review context', () => {
+    const v = makeVault();
+    try {
+      const out = path.join(v, 'candidates.json');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
+      assert.equal(r.status, 0, r.stdout);
+      const c = JSON.parse(fs.readFileSync(out, 'utf8')).candidates[0];
+      assert.ok(c.context.startsWith('# 读书笔记'), `context starts at the body, got: ${c.context}`);
+      assert.ok(!c.context.includes('title:') && !c.context.includes('---'),
+        `frontmatter is not review context, got: ${c.context}`);
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
 });
