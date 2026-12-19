@@ -1,0 +1,90 @@
+name: Publish verified SenseVoice model to Molio OSS
+on:
+  push:
+    branches: [codex/voice-model-oss]
+    paths: [.github/workflows/voice-model-oss.yml]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: molio-sensevoice-20240717-v1
+jobs:
+  publish:
+    if: github.repository == 'zhuzhaoyun/Molio' && github.actor == 'Albert0516'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      # Pin the reviewed release helper and the upstream notices to the Beta.
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ce9ff9d870a83f82b6f6662a292ace352ed837a
+          persist-credentials: false
+
+      - name: Download fixed revision and verify before publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir payload
+          cp apps/desktop/voice-licenses/{NOTICE,funasr-license,sherpa-license,silero-license}.txt payload/
+          cd payload
+          curl -fsSL --proto '=https' --retry 2 --connect-timeout 20 --max-time 300 --max-filesize 239233841 \
+            'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx' -o model.int8.onnx
+          test "$(stat -c%s model.int8.onnx)" = 239233841
+          echo 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51  model.int8.onnx' > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Prepare OSS client
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check oss2==2.19.1 alibabacloud_credentials
+
+      - name: Publish only missing files under the versioned model prefix
+        env:
+          ROLE: ${{ vars.ALIYUN_ROLE_ARN }}
+          PROVIDER: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
+          BUCKET: ${{ vars.OSS_BUCKET }}
+          ENDPOINT: ${{ vars.OSS_ENDPOINT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BUCKET" = molio-releases
+          test "$ENDPOINT" = oss-cn-guangzhou.aliyuncs.com
+          export TMPDIR="$(mktemp -d)"
+          trap 'rm -f "$TMPDIR/github_oidc_token"' EXIT
+          ID_TOKEN=$(curl -fsS --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.aliyuncs.com" | jq -er .value)
+          ID_TOKEN="$ID_TOKEN" .venv/bin/python scripts/sts_oidc.py \
+            --role-arn "$ROLE" --oidc-provider-arn "$PROVIDER" \
+            --session-name "voice-model-$GITHUB_RUN_ID" | .venv/bin/python -c '
+          import hashlib, json, os, pathlib, sys, urllib.request, urllib.error
+          import oss2
+
+          token = json.load(sys.stdin)
+          auth = oss2.StsAuth(token["AccessKeyId"], token["AccessKeySecret"], token["SecurityToken"])
+          bucket = oss2.Bucket(auth, "https://" + os.environ["ENDPOINT"], os.environ["BUCKET"], connect_timeout=1800)
+          prefix = "models/voice/sensevoice-20240717-v1/"
+          for name in ("NOTICE.txt", "funasr-license.txt", "sherpa-license.txt", "silero-license.txt", "SHA256SUMS", "model.int8.onnx"):
+              path = pathlib.Path("payload") / name
+              key = prefix + name
+              url = "https://molio-releases.oss-cn-guangzhou.aliyuncs.com/" + key
+              try:
+                  with urllib.request.urlopen(url, timeout=90) as existing:
+                      remote = hashlib.file_digest(existing, "sha256").digest()
+                  with path.open("rb") as src:
+                      if remote != hashlib.file_digest(src, "sha256").digest():
+                          sys.exit("Existing object differs: " + key)
+                  print("Already verified", key, flush=True)
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      raise
+                  print("Uploading", key, flush=True)
+                  with path.open("rb") as src:
+                      bucket.put_object(key, src, headers={"x-oss-forbid-overwrite": "true"})
+          '
+
+      - name: Confirm anonymous byte ranges
+        run: |
+          curl -fsS --retry 2 --max-time 30 -r 239229745- --max-filesize 4096 -D headers -o tail.bin \
+            'https://molio-releases.oss-cn-guangzhou.aliyuncs.com/models/voice/sensevoice-20240717-v1/model.int8.onnx'
+          grep -i '^content-range: bytes 239229745-239233840/239233841' headers
+          tail -c 4096 payload/model.int8.onnx | cmp - tail.bin
