@@ -765,7 +765,7 @@
       "file": "kb-doc-context-menu.spec.ts"
     },
     "multi-window": {
-      "priority": "P2",
+      "priority": "P1",
       "file": "multi-window.spec.ts"
     },
     "activity-tree": {
