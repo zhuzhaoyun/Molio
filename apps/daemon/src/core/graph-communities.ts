@@ -414,10 +414,10 @@ function defaultHubThreshold(degrees: number[]): number {
  * 唯一众数（剔除集版）：出现最多的值唯一且不在剔除集 → 该值；并列/空 → null。
  * 「并列即无」沿用现行口径——簇确实横跨两类时不硬选。
  */
-function uniqueMajorityEx(values: readonly string[], excluded: ReadonlySet<string>): string | null {
+function uniqueMajorityEx(values: readonly string[], excluded?: ReadonlySet<string>): string | null {
   const tally = new Map<string, number>();
   for (const v of values) {
-    if (!v || excluded.has(v)) continue;
+    if (!v || excluded?.has(v)) continue;
     tally.set(v, (tally.get(v) ?? 0) + 1);
   }
   let best: string | null = null;
@@ -456,6 +456,31 @@ const STRUCTURAL_DIRS: ReadonlySet<string> = new Set([
   'wiki/meta',
 ]);
 
+/** 页面类型仅作兜底。总览必须有其他成员的标签佐证，避免 README、巡检报告等抢名。 */
+const PAGE_KINDS = new Set(['人物', '事件', '地点', '政权', '实体', '概念', '概述', '总览']);
+
+function clusterTopic(members: GraphNode[], genericTags: ReadonlySet<string>): string | null {
+  const tags = members.flatMap(n => [...new Set(n.tags)]);
+  const category = uniqueMajorityEx(tags, genericTags);
+  // 即使「人物」等在全库过半而被过滤，也要能识别类型占主导的簇。
+  const dominant = uniqueMajorityEx(tags);
+  if (category && !PAGE_KINDS.has(category) && !PAGE_KINDS.has(dominant ?? '')) return category;
+
+  const overviews = new Set(members.filter(n => n.nodeType === 'overview')
+    .map(n => n.label.replace(/(?:概述|总览|概览)$/, '').trim()).filter(Boolean));
+  if (overviews.size === 1) {
+    const [topic] = overviews;
+    if (topic && !genericTags.has(topic) && !PAGE_KINDS.has(topic)) {
+      const supporting = members.filter(n => n.nodeType !== 'overview' && n.tags?.includes(topic)).length;
+      // 至少两篇独立佐证，连同总览覆盖至少一成成员。
+      if (supporting >= 2 && (supporting + 1) * 10 >= members.length) return topic;
+    }
+  }
+  // 多篇不同总览不强选其一。具体标签至少要在两篇笔记中出现。
+  const topic = uniqueMajorityEx(tags.filter(t => !PAGE_KINDS.has(t)), genericTags);
+  return topic && tags.indexOf(topic) !== tags.lastIndexOf(topic) ? topic : category;
+}
+
 interface LabelDraft {
   c: GraphCluster;
   dirC: string | null;
@@ -468,7 +493,7 @@ interface LabelDraft {
 }
 
 /** 给同一级的真簇定标签（targets 原地写 label）。设计 §4.1：
- *  目录众数在同级唯一 → 目录名（与旧规则逐字同）；否则标签众数（剔除通用标签）→
+ *  目录众数在同级唯一 → 目录名；否则按总览和标签判断主题（剔除通用标签）→
  *  类别唯一仅类别、重名「类别 · 代表篇」；无类别 → 代表篇；都没有 → fallbackOf。
  *  残余重名（同名组）：代表篇改「目录/文件名」——从各代表篇路径的共同上级目录往下，
  *  取到刚好能把这组区分开的那一级（V1.4/four-gate-system）；仍重名交由 ·成员数 兜底。
@@ -547,8 +572,8 @@ function labelClusters(
   const categoryCounts = new Map<string, number>();
   for (const d of drafts) {
     d.keepDir = d.dirC !== null && dirCounts.get(d.dirC) === 1;
-    d.category = d.keepDir ? d.dirC : uniqueMajorityEx(
-      d.c.memberIds.flatMap((k) => nodeByKey.get(k)?.tags ?? []),
+    d.category = d.keepDir ? d.dirC : clusterTopic(
+      d.c.memberIds.map(k => nodeByKey.get(k)).filter((n): n is GraphNode => !!n),
       genericTags,
     ) ?? d.dirC;
     if (d.category) categoryCounts.set(d.category, (categoryCounts.get(d.category) ?? 0) + 1);

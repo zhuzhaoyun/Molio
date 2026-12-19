@@ -674,6 +674,25 @@ describe('detectCommunities 命名「类别 · 代表篇」', () => {
     assert.deepEqual(c.clusters.map((x) => x.label), ['力学', '电化学']);
   });
 
+  it('人物簇用成员共同支持的总览主题，跨时期或无关总览回退到具体标签', () => {
+    const people = (name: string, era: string, topic: string) => Array.from({ length: 7 }, (_, i) =>
+      md(`${name}${i}.md`, { folder: 'wiki', tags: ['人物', ...(i < 5 ? [era] : []), ...(i < 3 ? [topic] : [])] }));
+    const overview = (title: string, tag: string) =>
+      md(title + '.md', { folder: 'wiki', type: 'overview', tags: ['概述', tag] });
+    const groups = [
+      [...people('曹操', '东汉', '三国'), overview('三国概述', '三国')],
+      [...people('贾宝玉', '荣府', '红楼梦'), overview('红楼梦', '红楼梦')],
+      [...people('刘邦', '西汉', '秦汉之际'), overview('秦汉之际概述', '秦汉之际'), overview('西汉概述', '西汉')],
+      [...people('李白', '唐', '诗人'), overview('巡检报告', '巡检报告')],
+      ...['物理', '化学', '生物', '数学'].map(subject => Array.from({ length: 9 }, (_, i) =>
+        md(`${subject}${i}.md`, { folder: 'wiki', tags: [subject] }))),
+    ];
+    const data = graph(groups.flat(), groups.flatMap(g => cliqueEdges(g.map(n => n.key))));
+    const { clusters } = detectCommunities(data, { minNodes: 0 });
+    assert.deepEqual(groups.slice(0, 4).map(g => clusters.find(c => c.memberIds.includes(g[0]!.key))?.label),
+      ['三国', '红楼梦', '西汉', '唐']);
+  });
+
   it('N3. 类别重名 → 「类别 · 代表篇」；代表篇取簇内度数最高，平票取最小 key', () => {
     const keysA = ['a1.md', 'a2.md', 'a3.md', 'a4.md', 'a5.md'];
     const keysB = ['b1.md', 'b2.md', 'b3.md', 'b4.md', 'b5.md'];
