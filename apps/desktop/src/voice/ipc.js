@@ -19,7 +19,10 @@ export function registerVoice({
   dir,
   windows = [],
   entry,
-  models = createVoiceModels(dir),
+  // Use Chromium's system proxy settings without sending the user's cookies.
+  models = createVoiceModels(dir, undefined, (url, options) =>
+    session.fetch(url, { ...options, credentials: 'omit', cache: 'no-store' }),
+  ),
   engine = createVoiceEngine({ dir, entry }),
 }) {
   let owner;

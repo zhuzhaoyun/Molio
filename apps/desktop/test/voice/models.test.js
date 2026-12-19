@@ -223,3 +223,38 @@ test('a malformed partial response cannot corrupt a resumable partial', async t 
   assert.equal(await readFile(join(dir, 'model.part'), 'utf8'), 'he');
   assert.equal((await models.status()).bytes, 2);
 });
+
+test('offline install gets both small files from the package and resumes only the large model', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'voice-offline-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const calls = [];
+  const models = createVoiceModels(dir, undefined, async (url, { headers }) => {
+    calls.push([new URL(url).pathname.split('/').pop(), headers.Range]);
+    throw new TypeError('offline');
+  });
+  await writeFile(join(dir, 'model.int8.onnx.part'), 'abc');
+  await models.download();
+  await wait(models, 'failed');
+  assert.deepEqual(calls, Array(3).fill(['model.int8.onnx', 'bytes=3-']));
+  assert.equal((await models.status()).bytes, 315894 + 2327524 + 3);
+  assert.equal((await models.status()).error, 'network');
+  await models.remove();
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('corrupt bundled data never replaces a valid partial or bypasses verification', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'voice-fallback-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundled = join(dir, 'bad');
+  await writeFile(bundled, 'wrong');
+  await writeFile(join(dir, 'model.part'), 'he');
+  const calls = [];
+  const models = createVoiceModels(dir, [{ ...files[0], bundled }], async (url, { headers }) => {
+    calls.push([url, headers.Range]);
+    return new Response('llo', { status: 206, headers: { 'Content-Range': 'bytes 2-4/5' } });
+  });
+  await models.download();
+  await wait(models, 'ready');
+  assert.deepEqual(calls, [['first', 'bytes=2-']]);
+  assert.equal(await readFile(join(dir, 'model'), 'utf8'), 'hello');
+});

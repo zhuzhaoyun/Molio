@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { registerVoice } from '../../src/voice/ipc.js';
 
-function bridge(t) {
+function bridge(t, dir) {
   const origin = 'http://localhost:3100';
   const handlers = new Map();
   const session = {
@@ -37,7 +40,8 @@ function bridge(t) {
     origin,
     windows: [a, b].map(webContents => ({ webContents, isDestroyed: () => false })),
     engine,
-    models,
+    models: dir ? undefined : models,
+    dir,
     session,
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     isApp: (wc) => wc === a || wc === b,
@@ -128,4 +132,32 @@ test('model updates follow app windows across chat closure and stop at applicati
   api.close();
   assert.equal(models.emit, undefined);
   assert.equal(models.shutdown.mock.callCount(), 1);
+});
+
+test('retry at 0.3 MB skips inaccessible VAD hosts and uses the Electron session for model downloads', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'voice-retry-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await copyFile(new URL('../../src/voice/assets/tokens.txt', import.meta.url), join(dir, 'tokens.txt'));
+  await writeFile(join(dir, 'download.json'), JSON.stringify({ intent: 'failed', error: 'network' }));
+  const direct = t.mock.method(globalThis, 'fetch', async () => { throw Error('no direct connection'); });
+  const { a, invoke, session } = bridge(t, dir);
+  const calls = [];
+  session.fetch = async (url, options) => {
+    calls.push([new URL(url).hostname, options.credentials]);
+    throw Error('offline');
+  };
+  assert.equal((await invoke(a, 'status')).bytes, 315894);
+  const done = Promise.withResolvers();
+  a.send.mock.mockImplementation((_, status) => {
+    if (status.state === 'failed') done.resolve(status);
+  });
+  await invoke(a, 'download');
+  const status = await done.promise;
+  assert.equal(status.bytes, 315894 + 2327524);
+  assert.equal(direct.mock.callCount(), 0);
+  assert.deepEqual(calls, [
+    ['molio-releases.oss-cn-guangzhou.aliyuncs.com', 'omit'],
+    ['hf-mirror.com', 'omit'],
+    ['huggingface.co', 'omit'],
+  ]);
 });
