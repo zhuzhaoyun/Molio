@@ -4,6 +4,7 @@ import { AcpTransport } from './acp-transport.js';
 import { killAgentProcessTree } from '../runtimes/kill-tree.js';
 import { createStderrDecoder } from '../runtimes/env.js';
 import { quoteForCmd } from '../runtimes/launch.js';
+import { getAiPermissionMode } from '../config.js';
 
 /**
  * AcpPool — shared warm-process pool for ACP agents (hermes, dsh).
@@ -369,6 +370,8 @@ export class AcpPool {
           ));
           killAgentProcessTree(child);
         },
+        // 回答权限请求时实时读档位：常驻进程可能活过一次配置切换。
+        permissionMode: getAiPermissionMode,
       },
     );
     entry.transport = transport;

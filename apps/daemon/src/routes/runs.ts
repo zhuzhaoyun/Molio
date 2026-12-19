@@ -1,4 +1,5 @@
-import { requireProtectedRuntime } from '../core/runtimes/file-policy.js';
+import { assertPermissionSupported } from '../core/runtimes/permission.js';
+import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
 import type { CreateRunRequest } from '@molio/contracts';
 import type Database from 'better-sqlite3';
@@ -27,9 +28,18 @@ export function runsRoutes(
     }
 
     try {
-      requireProtectedRuntime(body.agentId);
+      assertPermissionSupported(body.agentId);
     } catch (err) {
-      return c.json({ error: { code: 'FILE_PROTECTION', message: (err as Error).message } }, 409);
+      const e = err as Error & PermissionUnsupported;
+      return c.json({
+        error: {
+          code: 'PERMISSION_MODE_UNSUPPORTED',
+          message: e.message,
+          agentId: e.agentId,
+          requestedMode: e.requestedMode,
+          supportedModes: e.supportedModes,
+        },
+      }, 409);
     }
 
     try {

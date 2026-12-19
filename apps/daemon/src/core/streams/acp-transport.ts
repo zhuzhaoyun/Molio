@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@molio/contracts';
+import type { AgentEvent, AiPermissionMode } from '@molio/contracts';
 
 /**
  * AcpTransport — JSON-RPC 2.0 client over newline-delimited JSON frames,
@@ -78,6 +78,12 @@ export interface AcpTransportHooks {
    * this. Default no-op keeps tests/mocks simple.
    */
   killChild?: () => void;
+  /**
+   * 回答 `session/request_permission` 时读取生效的 AI 权限档位：full → 自动
+   * 选最宽松的允许项（#478 之前的姿态）；否则 → cancelled。每次请求实时读，
+   * 覆盖「进程存活期间配置被切换」的情形。测试注入用；缺省读全局配置。
+   */
+  permissionMode?: () => AiPermissionMode;
 }
 
 interface PendingEntry {
@@ -405,11 +411,61 @@ export class AcpTransport {
     }
   }
 
-  // A protocol request is not a user decision. Never select an allow option
-  // (or even the first option) on behalf of a missing or disconnected user.
+  /**
+   * Answer a server-initiated JSON-RPC request.
+   *
+   * `session/request_permission` follows the effective aiPermissionMode:
+   * - `full`: Molio runs agents in an auto-approve posture (claude
+   *   --dangerously-skip-permissions, codex workspace-write), and the UI has
+   *   no permission dialog — pick the most permissive allow option
+   *   (allow_always → allow_once → any allow-ish option → first option). With
+   *   no selectable options, answer `cancelled` so the agent proceeds down
+   *   its rejection path instead of hanging until the idle timeout.
+   * - otherwise (`readonly` today; `ask` until stage 2 wires the confirm
+   *   card): a protocol request is not a user decision. Never select an
+   *   allow option on behalf of a missing or disconnected user — answer
+   *   `cancelled`.
+   *
+   * Unknown server requests get a spec-compliant -32601 so a well-behaved
+   * agent can degrade instead of waiting forever.
+   */
   private handleServerRequest(msg: any): void {
     const sessionId: string | undefined = msg.params?.sessionId;
     if (msg.method === 'session/request_permission') {
+      const mode = this.hooks.permissionMode?.() ?? 'full';
+      if (mode === 'full') {
+        const options: any[] = Array.isArray(msg.params?.options) ? msg.params.options : [];
+        const byKind = (kind: string) => options.find((o) => o?.kind === kind);
+        const chosen =
+          byKind('allow_always')
+          ?? byKind('allow_once')
+          ?? options.find((o) => typeof o?.kind === 'string' && o.kind.startsWith('allow'))
+          ?? options.find((o) => typeof o?.optionId === 'string' && o.optionId.startsWith('allow'))
+          ?? options[0];
+        const toolTitle = msg.params?.toolCall?.title ?? msg.params?.toolCall?.kind ?? '';
+        if (chosen && typeof chosen.optionId === 'string') {
+          this.emitForSessionOrTransport(sessionId, {
+            type: 'raw',
+            line: `[acp] auto-approved permission request${toolTitle ? ` (${toolTitle})` : ''}: ${chosen.optionId}`,
+          });
+          this.send(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { outcome: { outcome: 'selected', optionId: chosen.optionId } },
+          }) + '\n');
+        } else {
+          this.emitForSessionOrTransport(sessionId, {
+            type: 'raw',
+            line: `[acp] permission request has no selectable options — answering cancelled${toolTitle ? ` (${toolTitle})` : ''}`,
+          });
+          this.send(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { outcome: { outcome: 'cancelled' } },
+          }) + '\n');
+        }
+        return;
+      }
       const hasOptions = Array.isArray(msg.params?.options) && msg.params.options.length > 0;
       this.emitForSessionOrTransport(sessionId, {
         type: 'raw',

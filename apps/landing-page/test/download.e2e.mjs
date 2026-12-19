@@ -157,14 +157,20 @@ for (const [width, height] of [
       else await toggle.click();
       const targets = await assertDownloadTargets(page);
       if (i === 0) await screenshot(page, 'nav-' + width + 'x' + height);
-      const { x, y, href } = targets[i];
-      if (touch) await page.touchscreen.tap(x, y);
-      else await page.mouse.click(x, y);
+      const { href } = targets[i];
+      // 元素级 tap/click（自动滚动 + 可操作性等待），不要用记录的坐标裸点：
+      // 极端长宽比视口（320 宽 / 320 高）下，坐标 tap 会在布局尚未稳定时打空，
+      // hash 留存上一轮的值，在 ubuntu runner 的字体度量下稳定复现（PR #483）。
+      const item = page.locator('.top-nav [data-split-items] a').nth(i);
+      if (touch) await item.tap();
+      else await item.click();
+      const expectedHash = i === 2 ? '#download-intel' : i === 3 ? '#download-docker' : null;
+      if (expectedHash) await page.waitForURL(url => new URL(url).hash === expectedHash);
       if (i < 2) {
         assert.ok(href.endsWith(i === 0 ? '-windows.exe' : '-mac-arm64.dmg'));
         assert.equal(await page.locator('body').getAttribute('data-installer'), href);
       } else {
-        assert.equal(new URL(page.url()).hash, i === 2 ? '#download-intel' : '#download-docker');
+        assert.equal(new URL(page.url()).hash, expectedHash);
       }
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       if (width <= 720) assert.equal(await nav.locator('.nav-toggle').getAttribute('aria-expanded'), 'false');

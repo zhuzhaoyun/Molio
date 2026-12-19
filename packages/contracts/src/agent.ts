@@ -11,11 +11,23 @@ export interface RuntimeBuildOptions {
   model?: string | null;
 }
 
+/**
+ * AI 权限模式（docs/2026-12-18-ai-permission-modes-design.md）：
+ * - `full`     完全权限——v0.4.11 行为，AI 直接读写、运行命令，从不询问；
+ * - `ask`      询问——改动前把确认卡发给用户（阶段 2 实现）；
+ * - `readonly` 只读（改动需确认）——AI 只能读，改动以草稿给出，用户确认后由 Molio 执行（#478 现状）。
+ */
+export type AiPermissionMode = 'full' | 'ask' | 'readonly';
+
+export const AI_PERMISSION_MODES: readonly AiPermissionMode[] = ['full', 'ask', 'readonly'];
+
 export interface RuntimeContext {
   cwd?: string;
   codexHome?: string;
   /** Explicit Molio selection. Omitted when inheriting the CLI provider. */
   codexProvider?: 'openai' | 'molio';
+  /** 本 run 生效的权限档位。缺省按 full（由 RunManager 经 resolvePermission 解析后传入）。 */
+  permissionMode?: AiPermissionMode;
 }
 
 // ─── Install source configuration ───
@@ -252,6 +264,12 @@ export interface RuntimeAgentDef {
   versionArgs: string[];
   versionProbeTimeoutMs?: number;
 
+  /**
+   * 该助手支持的权限档位。缺省视为 `['full']`。解析规则见 daemon 的
+   * resolvePermission（只向更安全的一档回退，绝不落到完全权限）。
+   */
+  permissionModes?: AiPermissionMode[];
+
   buildArgs: (
     prompt: string,
     options?: RuntimeBuildOptions,
@@ -375,6 +393,8 @@ export interface AgentInfo {
   installUrl?: string;
   /** True when `def.install` is present (auto-install supported). */
   installable: boolean;
+  /** 该助手支持的 AI 权限档位（设置界面据此提示/禁选，阶段 2 消费）。 */
+  permissionModes: AiPermissionMode[];
 }
 
 // ─── Agent install events (SSE) ───

@@ -135,7 +135,10 @@ else {
 `, { mode: 0o755 });
   if (process.platform === 'win32') fs.writeFileSync(cli, '@node "%~dp0stub.mjs" %*\r\n');
   const env = { CODEX_BIN: cli, OPENAI_API_KEY: 'do-not-forward', OPENAI_BASE_URL: 'https://elsewhere.example' };
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agents: { codex: { env } } }));
+  // 本用例断言的是只读档的受保护参数（--sandbox read-only / --ignore-user-config /
+  // 白名单供应商字段），前置设为 readonly；full 档参数由
+  // claude-permission-mode.test.ts 断言。
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agents: { codex: { env } }, aiPermissionMode: 'readonly' }));
   const rm = new RunManager();
   t.after(() => rm.cancelAll());
   const run = async (model: string) => {
@@ -210,7 +213,7 @@ test('draft test never falls through to the saved provider for a missing model o
   const rm = new RunManager({ resolveCandidates: async () => [] });
   const app = agentsRoutes(rm);
   let launches = 0;
-  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true, permissionModes: ['full', 'readonly'] }];
   rm.createRun = async () => { launches++; throw new Error('must not launch'); };
   for (const body of ['{', '{}', '{"presetId":"ollama","model":""}', '{"presetId":"deepseek","model":"deepseek-flash"}']) {
     const res = await app.request('/codex/test', { method: 'POST', body });
@@ -300,7 +303,7 @@ test('local discovery verifies authentication, never forwards a stored key acros
 
 test('Codex test accepts a completed response before slow CLI shutdown and cancels the remaining process', async () => {
   const rm = new RunManager({ resolveCandidates: async () => [] });
-  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true }];
+  rm.detectAgentsAsync = async () => [{ id: 'codex', name: 'Codex', available: true, models: [], installable: true, permissionModes: ['full', 'readonly'] }];
   let stopped = false;
   rm.createRun = async opts => {
     opts.onTurnComplete?.('pong', [], 'probe');

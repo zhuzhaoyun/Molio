@@ -37,6 +37,7 @@ const CLAUDE_AGENT: AgentInfo = {
   version: '2.1.0',
   models: [],
   installable: false,
+  permissionModes: ['full', 'readonly'],
 };
 
 /**

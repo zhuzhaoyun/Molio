@@ -2,17 +2,9 @@ import type { RuntimeBuildOptions, RuntimeContext } from '@molio/contracts';
 import { readConfigTable } from './codex-config.js';
 import { runtimeHome } from '../data-dir.js';
 
-/**
- * Only adapters with a read-only launch profile may process prompts.
- * An unknown CLI flag must cause a launch error, never a permissive retry.
- */
-export function requireProtectedRuntime(id: string): void {
-  if (id !== 'claude' && id !== 'codex') {
-    throw new Error(
-      `文件保护：${id} 尚未接入受限执行，已暂停运行。请选择支持受限模式的 Claude Code 或 Codex。原设置已保留。`,
-    );
-  }
-}
+// 权限档位的解析（resolvePermission / assertPermissionSupported）在
+// ./permission.ts——不放本文件是因为那需要反向 import registry，
+// 会与 claude/codex → file-policy 成环（TDZ 实测崩 launch-detection.test）。
 
 // --restricted (Claude Code >=2.1.248) also ignores project settings/hooks.
 // Limit built-ins separately: restricted alone still exposes Write and Edit.

@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -165,14 +165,26 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     assert.equal(last.agentId, 'codex');
   });
 
-  it('retains history when the requested adapter cannot enforce protection', async () => {
-    const conv = createDesktopConversation(db, 't');
-    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
-    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'qwen' });
-    const { status } = await postRewind(conv.id, { newContent: 'replacement' });
-    assert.equal(status, 409);
-    assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['q1', 'a1']);
-    assert.equal(runManager.calls.length, 0);
+  it('retains history when the requested adapter cannot enforce protection (readonly)', async () => {
+    // 权限档位化后，qwen 只在 readonly 档被拒（默认 full 放行）。
+    const cfgDir = mkdtempSync(join(tmpdir(), 'molio-rr-cfg-'));
+    const prevDataDir = process.env['MOLIO_DATA_DIR'];
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
+    try {
+      writeFileSync(join(cfgDir, 'config.json'), JSON.stringify({ agents: {}, aiPermissionMode: 'readonly' }), 'utf8');
+      const conv = createDesktopConversation(db, 't');
+      upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+      upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'qwen' });
+      const { status, body } = await postRewind(conv.id, { newContent: 'replacement' });
+      assert.equal(status, 409);
+      assert.equal(body.error?.code, 'PERMISSION_MODE_UNSUPPORTED');
+      assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['q1', 'a1']);
+      assert.equal(runManager.calls.length, 0);
+    } finally {
+      if (prevDataDir === undefined) delete process.env['MOLIO_DATA_DIR'];
+      else process.env['MOLIO_DATA_DIR'] = prevDataDir;
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
   });
 
   it('returns 400 when newContent is empty', async () => {
