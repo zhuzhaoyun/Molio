@@ -1,6 +1,8 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import { Hono } from 'hono';
 import { RunManager } from '../../src/core/RunManager.js';
 import { agentsRoutes } from '../../src/routes/agents.js';
@@ -28,6 +30,7 @@ const fakeDshPath = join(
 describe('POST /agents/dsh/test — real-turn mode (acp.testWithPrompt)', () => {
   let runManager: RunManager;
   let app: Hono;
+  let cfgDir = '';
   const origEnv = { ...process.env };
 
   beforeEach(() => {
@@ -56,11 +59,16 @@ describe('POST /agents/dsh/test — real-turn mode (acp.testWithPrompt)', () => 
     // sitting in the route's 120s outer budget.
     process.env['MOLIO_ACP_IDLE_TIMEOUT_MS'] = '2000';
     process.env['MOLIO_ACP_ABSOLUTE_TIMEOUT_MS'] = '8000';
+    // createRun 现在过 aiPermissionMode 闸门（读 config.json）——隔离真实
+    // ~/.molio，否则开发者本机切到 readonly 后本套件全红（缺文件 = full）。
+    cfgDir = fs.mkdtempSync(join(os.tmpdir(), 'molio-agent-test-dsh-cfg-'));
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
   });
 
   afterEach(() => {
     runManager.cancelAll();
     process.env = { ...origEnv };
+    fs.rmSync(cfgDir, { recursive: true, force: true });
   });
 
   it('green path: a full turn completes → ok:true', async () => {

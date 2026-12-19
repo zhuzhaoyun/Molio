@@ -12,7 +12,7 @@ import type { AgentInfo } from '@molio/contracts';
  * and to honor ?refresh=1 (settings「重新扫描」) by dropping it first.
  */
 const AGENTS: AgentInfo[] = [
-  { id: 'codex', name: 'Codex', available: true, models: [], installable: true },
+  { id: 'codex', name: 'Codex', available: true, models: [], installable: true, permissionModes: ['full', 'readonly'] },
 ];
 
 function fakeManager(calls: string[]): RunManager {

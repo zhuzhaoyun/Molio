@@ -51,9 +51,11 @@ describe('Gemini CLI runtime stream-json configuration', () => {
     assert.ok(args.includes('-p'), 'should have -p flag for non-interactive (headless) mode');
   });
 
-  it('must not skip trust or approve tools automatically', () => {
+  it('full 档含 --yolo --skip-trust（无头环境自动放行，与 #478 之前一致）', () => {
+    // readonly/ask 档 gemini 不支持，在 resolvePermission 闸门被拒，
+    // 到不了 buildArgs（见 permission-policy.test.ts）——参数无条件按 full。
     const args = geminiAgentDef.buildArgs('test prompt', {}, {});
-    assert.ok(!args.includes('--yolo') && !args.includes('--skip-trust'));
+    assert.ok(args.includes('--yolo') && args.includes('--skip-trust'));
   });
 
   it('should add --model flag when model is specified', () => {

@@ -2,6 +2,8 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import type { AgentEvent } from '@molio/contracts';
 import { RunManager } from '../../src/core/RunManager.js';
 import { getAgentDef } from '../../src/core/runtimes/registry.js';
@@ -27,10 +29,15 @@ describe('RunManager ACP integration (Hermes)', () => {
   let runManager: RunManager;
   const origEnv = { ...process.env };
 
+  let cfgDir = '';
   beforeEach(() => {
     runManager = new RunManager({}, (id) => assert.equal(id, 'hermes'));
     // launch.ts computes envKey as `${def.id.toUpperCase()}_BIN` = 'HERMES_BIN'
     process.env['HERMES_BIN'] = fakeHermesPath;
+    // createRun 过 aiPermissionMode 闸门（读 config.json）——隔离真实
+    // ~/.molio，否则开发者本机切到 readonly 后本套件全红（缺文件 = full）。
+    cfgDir = fs.mkdtempSync(join(os.tmpdir(), 'molio-hermes-cfg-'));
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
     // Fast-but-load-tolerant ACP timeouts for tests (overrides RunManager
     // defaults). Idle=3000ms means "if fake-hermes goes silent for 3s, time
     // out"; absolute=10000ms is the safety net. NOT 500/2000: under full-suite
@@ -46,6 +53,7 @@ describe('RunManager ACP integration (Hermes)', () => {
 
   afterEach(() => {
     runManager.cancelAll();
+    fs.rmSync(cfgDir, { recursive: true, force: true });
     process.env = { ...origEnv };
   });
 

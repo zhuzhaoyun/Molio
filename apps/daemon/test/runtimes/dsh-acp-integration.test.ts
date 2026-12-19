@@ -1,6 +1,8 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import type { AgentEvent } from '@molio/contracts';
 import { RunManager } from '../../src/core/RunManager.js';
 import { getAgentDef } from '../../src/core/runtimes/registry.js';
@@ -29,12 +31,17 @@ const fakeDshPath = join(
  */
 describe('RunManager ACP integration (dsh)', () => {
   let runManager: RunManager;
+  let cfgDir = '';
   const origEnv = { ...process.env };
 
   beforeEach(() => {
     runManager = new RunManager({}, (id) => assert.equal(id, 'dsh'));
     // launch.ts computes envKey as `${def.id.toUpperCase()}_BIN` = 'DSH_BIN'
     process.env['DSH_BIN'] = fakeDshPath;
+    // createRun 过 aiPermissionMode 闸门（读 config.json）——隔离真实
+    // ~/.molio，否则开发者本机切到 readonly 后本套件全红（缺文件 = full）。
+    cfgDir = fs.mkdtempSync(join(os.tmpdir(), 'molio-dsh-cfg-'));
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
     // Fast ACP timeouts so a blocked/hung fake fails the test quickly.
     // Idle must tolerate slow spawns under full-suite parallel load (cmd wrapper
     // → node → .mjs can exceed 500ms before initialize replies on a busy box);
@@ -45,6 +52,7 @@ describe('RunManager ACP integration (dsh)', () => {
 
   afterEach(() => {
     runManager.cancelAll();
+    fs.rmSync(cfgDir, { recursive: true, force: true });
     process.env = { ...origEnv };
   });
 
@@ -206,7 +214,10 @@ describe('RunManager ACP integration (dsh)', () => {
     delete process.env['FAKE_DSH_NO_API_KEY'];
   });
 
-  it('session/request_permission is rejected and the turn completes', async () => {
+  it('session/request_permission is auto-approved and the turn completes (full)', async () => {
+    // 默认 full 档（= #478 之前、v0.4.11 的行为）：dsh 的权限请求自动选最宽松
+    // 的允许项。readonly 档下 dsh 在 createRun 闸门被拒（permissionModes=
+    // ['full']），cancelled 应答的单元覆盖在 acp-transport.test.ts。
     process.env['FAKE_DSH_REQUEST_PERMISSION'] = '1';
     const runId = await runManager.createRun({ agentId: 'dsh', message: 'hi' });
     // The fake ONLY streams the turn after the permission answer arrives —
@@ -217,10 +228,10 @@ describe('RunManager ACP integration (dsh)', () => {
       .filter((e): e is Extract<AgentEvent, { type: 'raw' }> => e.type === 'raw')
       .map((e) => e.line);
     assert.ok(
-      raws.some((l) => l.includes('permission denied')),
-      `expected denial log, got: ${JSON.stringify(raws)}`,
+      raws.some((l) => l.includes('auto-approved permission request') && l.includes('allow')),
+      `expected auto-approve decision log, got: ${JSON.stringify(raws)}`,
     );
-    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should resume after denial');
+    assert.ok(events.some((e) => e.type === 'text_delta'), 'turn should stream after auto-approve');
     delete process.env['FAKE_DSH_REQUEST_PERMISSION'];
   });
 

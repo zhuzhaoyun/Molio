@@ -30,6 +30,8 @@ export const hermesAgentDef: RuntimeAgentDef = {
   bin: 'hermes-acp',
   versionArgs: ['--version'],
 
+  permissionModes: ['full'],
+
   buildArgs: () => [],
 
   transport: 'acp-jsonrpc',

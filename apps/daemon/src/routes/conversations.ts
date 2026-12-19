@@ -1,4 +1,5 @@
-import { requireProtectedRuntime } from '../core/runtimes/file-policy.js';
+import { assertPermissionSupported } from '../core/runtimes/permission.js';
+import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import type { RewindResendRequest, DeleteMessagesRequest, UpdateConversationRequest, BatchDeleteConversationsRequest } from '@molio/contracts';
@@ -134,9 +135,18 @@ export function conversationRoutes(
     }
 
     try {
-      requireProtectedRuntime(agentId);
+      assertPermissionSupported(agentId);
     } catch (err) {
-      return c.json({ error: { code: 'FILE_PROTECTION', message: (err as Error).message } }, 409);
+      const e = err as Error & PermissionUnsupported;
+      return c.json({
+        error: {
+          code: 'PERMISSION_MODE_UNSUPPORTED',
+          message: e.message,
+          agentId: e.agentId,
+          requestedMode: e.requestedMode,
+          supportedModes: e.supportedModes,
+        },
+      }, 409);
     }
 
     // Cancel the active run if it is still alive (streaming). The active run is

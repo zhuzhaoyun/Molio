@@ -21,7 +21,13 @@ import { buildSpawnEnv, createStderrDecoder } from './runtimes/env.js';
 import { codexLaunch, codexSettings } from './runtimes/codex-settings.js';
 import { classifyStderrChunk } from './runtimes/stderr.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
-import { checkShimArgs, FILE_PROPOSAL_HINT, requireProtectedRuntime } from './runtimes/file-policy.js';
+import { checkShimArgs, FILE_PROPOSAL_HINT } from './runtimes/file-policy.js';
+import {
+  assertPermissionSupported,
+  resolvePermission,
+  permissionUnsupportedError,
+} from './runtimes/permission.js';
+import { getAiPermissionMode } from './config.js';
 import { killAgentProcessTree } from './runtimes/kill-tree.js';
 import { resolveClaudeModels } from './runtimes/claude-models.js';
 import { createClaudeStreamHandler } from './streams/claude-stream.js';
@@ -251,7 +257,7 @@ export class RunManager {
 
   constructor(
     detectDeps: AgentDetectDeps = {},
-    private readonly checkRuntime: (id: string) => void = requireProtectedRuntime,
+    private readonly checkRuntime: (id: string) => void = assertPermissionSupported,
   ) {
     this.runsLogDir = path.join(molioDataDir(), 'runs');
     this.detectDeps = detectDeps;
@@ -464,6 +470,7 @@ export class RunManager {
       defaultModel,
       installUrl: def.installUrl,
       installable: !!def.install,
+      permissionModes: def.permissionModes ?? ['full'],
     };
   }
 
@@ -562,6 +569,16 @@ export class RunManager {
     if (!def) throw new Error(`Unknown agent: ${opts.agentId}`);
 
     this.checkRuntime(def.id);
+    // 权限档位在启动入口解析一次（设计稿 §2.4：所有入口都过 createRun）。
+    // 不支持时抛结构化错误（agentId/requestedMode/supportedModes），
+    // kbBound 为阶段 2 预留（只读档下普通会话改走询问）。
+    const permission = resolvePermission(
+      getAiPermissionMode(),
+      def.id,
+      Boolean(opts.cwd && opts.conversationId),
+    );
+    if ('error' in permission) throw permissionUnsupportedError(permission.error);
+    const permissionMode = permission.effective;
     const agentConfig = getAgentConfig(opts.agentId);
     const configuredEnv = agentConfig.env || {};
     // 与探测一致的候选选择：探测认定的可用二进制必须也是运行时启动的那个。
@@ -592,11 +609,19 @@ export class RunManager {
         cwd: opts.cwd,
         codexHome: env['CODEX_HOME'],
         codexProvider: codex?.managed ? (codex.nativeLogin ? 'openai' : 'molio') : undefined,
+        permissionMode,
       },
     );
     if (codex) {
       args.push(...codex.args);
-      if (codexProbe) args.push('--ephemeral');
+      if (codexProbe) {
+        // 连接测试把沙箱一律压到 read-only（#478 之前的做法）：探测只要能
+        // 起进程回话，不需要写权限；full 档在 Windows/WSL 会是
+        // danger-full-access，这里同样收紧。
+        const sandbox = args.indexOf('--sandbox');
+        if (sandbox >= 0) args[sandbox + 1] = 'read-only';
+        args.push('--ephemeral');
+      }
     }
     const isCmd = needsShellOnWindows(result.binary);
     if (isCmd) checkShimArgs([result.binary, ...args]);
@@ -769,8 +794,9 @@ export class RunManager {
 
     // Runtime identity hint — prepended to the first message so the agent
     // CLI knows which runtime it is running as inside Molio.
+    // FILE_PROPOSAL_HINT 只在「只读 + 挂库会话」注入（设计稿 §5.3）。
     const runtimeHint = buildRuntimeHint(def)
-      + (opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
+      + (permissionMode === 'readonly' && opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
 
     if (def.promptViaStdin && child.stdin) {
       const prompt = this.composePrompt(runtimeHint + opts.message, opts.history, opts.agentId);

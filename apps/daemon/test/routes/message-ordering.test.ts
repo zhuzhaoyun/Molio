@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -291,5 +291,89 @@ describe('Multi-turn message ordering', () => {
     assert.equal(persistedMessages.length, 1);
     assert.equal(persistedMessages[0]!.role, 'user');
     assert.equal(persistedMessages[0]!.content, 'Only user message');
+  });
+});
+
+describe('POST /api/runs permission gate (aiPermissionMode)', () => {
+  let db: Database.Database;
+  let tempDir: string;
+  let conversations: ConversationService;
+  let createdRuns: Array<{ agentId: string; message: string }>;
+  let app: Hono;
+  let cfgDir: string;
+  const savedDataDir = process.env['MOLIO_DATA_DIR'];
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'molio-run-gate-'));
+    db = openDatabase(tempDir);
+    conversations = new ConversationService(db);
+    createdRuns = [];
+    const mockRunManager = {
+      createRun: async (opts: { agentId: string; message: string }) => {
+        createdRuns.push({ agentId: opts.agentId, message: opts.message });
+        return 'run-1';
+      },
+    };
+    const root = new Hono();
+    root.route('/api/runs', runsRoutes(db, mockRunManager as any, conversations));
+    app = root;
+    // 档位读取走临时 config.json，绝不读写真实 ~/.molio。
+    cfgDir = mkdtempSync(join(tmpdir(), 'molio-run-gate-cfg-'));
+    process.env['MOLIO_DATA_DIR'] = cfgDir;
+  });
+
+  afterEach(() => {
+    closeDatabase();
+    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(cfgDir, { recursive: true, force: true });
+    if (savedDataDir === undefined) delete process.env['MOLIO_DATA_DIR'];
+    else process.env['MOLIO_DATA_DIR'] = savedDataDir;
+  });
+
+  function writeMode(mode?: string): void {
+    writeFileSync(
+      join(cfgDir, 'config.json'),
+      JSON.stringify(mode === undefined ? { agents: {} } : { agents: {}, aiPermissionMode: mode }),
+      'utf8',
+    );
+  }
+
+  it('默认（无配置）：gemini 放行，进入 createRun（不再被无条件拒绝）', async () => {
+    writeMode(undefined);
+    const res = await app.request('/api/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: 'gemini', message: 'hi' }),
+    });
+    assert.equal(res.status, 201);
+    assert.deepEqual(createdRuns, [{ agentId: 'gemini', message: 'hi' }]);
+  });
+
+  it('readonly：gemini 返回 409 PERMISSION_MODE_UNSUPPORTED，且未写入用户消息', async () => {
+    writeMode('readonly');
+    const res = await app.request('/api/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: 'gemini', message: 'hi' }),
+    });
+    assert.equal(res.status, 409);
+    const body = await res.json() as any;
+    assert.equal(body.error.code, 'PERMISSION_MODE_UNSUPPORTED');
+    assert.equal(body.error.agentId, 'gemini');
+    assert.equal(body.error.requestedMode, 'readonly');
+    assert.deepEqual(body.error.supportedModes, ['full']);
+    assert.ok(body.error.message.includes('完全权限'));
+    assert.deepEqual(createdRuns, []);
+    // 用户消息不能落库（在闸门之后才写）。
+    const convCount = (db as Database.Database).prepare('SELECT COUNT(*) AS n FROM conversations').get() as { n: number };
+    assert.equal(convCount.n, 0, 'no conversation/user message should be created');
+  });
+
+  it('readonly：claude 放行（支持只读档）', async () => {
+    writeMode('readonly');
+    const res = await app.request('/api/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: 'claude', message: 'hi' }),
+    });
+    assert.equal(res.status, 201);
+    assert.deepEqual(createdRuns, [{ agentId: 'claude', message: 'hi' }]);
   });
 });

@@ -535,13 +535,17 @@ describe('AcpTransport', () => {
       assert.deepEqual(transport.sessionIds(), ['s']);
     });
 
-    it('routes server-initiated request_permission diagnostics to the owning session sink', () => {
+    it('routes server-initiated request_permission diagnostics to the owning session sink (readonly)', () => {
       const sent: string[] = [];
       const s1Events: AgentEvent[] = [];
       const transportEvents: AgentEvent[] = [];
       const transport = new AcpTransport(
         (json) => sent.push(json),
-        { onTransportEvent: (ev) => transportEvents.push(ev) },
+        {
+          onTransportEvent: (ev) => transportEvents.push(ev),
+          // #478 的只读语义：权限请求一律 cancelled。
+          permissionMode: () => 'readonly',
+        },
       );
       transport.registerSession('s1', (ev) => s1Events.push(ev));
 
@@ -561,6 +565,53 @@ describe('AcpTransport', () => {
       assert.ok(s1Events.some(e => e.type === 'raw' && (e as any).line.includes('permission denied')),
         'permission decision log should route to the owning session');
       assert.equal(transportEvents.length, 0);
+    });
+
+    it('full：自动选最宽松的允许项（allow_always 优先），决策日志进会话 sink', () => {
+      const sent: string[] = [];
+      const s1Events: AgentEvent[] = [];
+      const transport = new AcpTransport(
+        (json) => sent.push(json),
+        { permissionMode: () => 'full' },
+      );
+      transport.registerSession('s1', (ev) => s1Events.push(ev));
+
+      feedLine(transport, {
+        jsonrpc: '2.0', id: 100, method: 'session/request_permission',
+        params: {
+          sessionId: 's1',
+          toolCall: { title: 'Bash', kind: 'execute' },
+          options: [
+            { optionId: 'reject_once', kind: 'reject_once', name: 'Reject' },
+            { optionId: 'allow_session', kind: 'allow_once', name: 'Allow for session' },
+            { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
+          ],
+        },
+      });
+      const answer = JSON.parse(sent[0]!);
+      assert.equal(answer.id, 100);
+      assert.deepEqual(answer.result.outcome, { outcome: 'selected', optionId: 'always' });
+      assert.ok(s1Events.some(e => e.type === 'raw' && (e as any).line.includes('auto-approved')),
+        'auto-approve decision should be logged to the owning session');
+    });
+
+    it('full：无 allow 选项时按 allow-ish → 首项回退；无可选项才 cancelled', () => {
+      const sent: string[] = [];
+      const transport = new AcpTransport((json) => sent.push(json), { permissionMode: () => 'full' });
+
+      // 无 allow_* kind，但 optionId 以 allow 开头 → 选中它。
+      feedLine(transport, {
+        jsonrpc: '2.0', id: 101, method: 'session/request_permission',
+        params: { options: [{ optionId: 'allow-write', kind: 'other', name: 'Write' }] },
+      });
+      assert.deepEqual(JSON.parse(sent[0]!).result.outcome, { outcome: 'selected', optionId: 'allow-write' });
+
+      // 完全无可选项 → cancelled（别挂到空闲超时）。
+      feedLine(transport, {
+        jsonrpc: '2.0', id: 102, method: 'session/request_permission',
+        params: { options: [] },
+      });
+      assert.deepEqual(JSON.parse(sent[1]!).result.outcome, { outcome: 'cancelled' });
     });
 
     it('routes unsupported server requests without sessionId to transport-level', () => {
