@@ -652,3 +652,72 @@ describe('attachment resolution — path-form references across sources', () => 
     }
   });
 });
+
+// A first occurrence skipped by the CJK guard means "this page will not link
+// this name". Whether it SHOULD is a semantic question the mechanical pass
+// cannot answer, so guarded mentions must be REPORTED for the wiki-lint
+// missed-link review — never silently dropped.
+describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () => {
+  const makeVault = () => {
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-test-'));
+    const w = (rel: string, content: string) => {
+      const abs = path.join(v, 'wiki', rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf8');
+    };
+    w('concepts/心理.md', FRONTMATTER('心理') + '# 心理\n\n本页讨论心理。\n');
+    w('concepts/读书笔记.md', FRONTMATTER('读书笔记') + '# 读书笔记\n\n核心理念先行，这是原则。\n');
+    return v;
+  };
+
+  it('reports guarded mentions in meta and exports the review list with --candidates, without touching pages under --dry-run', () => {
+    const v = makeVault();
+    try {
+      const out = path.join(v, 'meta-out', 'candidates.json');
+      const before = fs.readFileSync(path.join(v, 'wiki', 'concepts', '读书笔记.md'), 'utf8');
+      const r = run(LINKPASS, ['--vault', v, '--dry-run', '--candidates', out]);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.cjkGuardSkipped, 1, `stderr: ${r.stderr}`);
+
+      const exported = JSON.parse(fs.readFileSync(out, 'utf8'));
+      assert.equal(exported.cjkGuardSkipped, 1);
+      assert.equal(exported.candidates.length, 1);
+      const c = exported.candidates[0];
+      assert.equal(c.surface, '心理');
+      assert.equal(c.target, '心理');
+      assert.equal(c.file, 'wiki/concepts/读书笔记.md');
+      assert.ok(c.context.includes('核心理念'), `context must help the reviewer: ${c.context}`);
+
+      assert.equal(fs.readFileSync(path.join(v, 'wiki', 'concepts', '读书笔记.md'), 'utf8'), before,
+        'dry-run exports the review list but must not rewrite pages');
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('still counts guarded mentions without --candidates, and writes no export file', () => {
+    const v = makeVault();
+    try {
+      const r = run(LINKPASS, ['--vault', v]);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.cjkGuardSkipped, 1);
+      assert.match(r.stdout, /skipped by CJK guard/);
+      assert.ok(!fs.existsSync(path.join(v, 'candidates.json')));
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('--no-cjk-guard links the mention instead of reporting a candidate', () => {
+    const v = makeVault();
+    try {
+      const r = run(LINKPASS, ['--vault', v, '--no-cjk-guard']);
+      assert.equal(r.status, 0, r.stdout);
+      assert.equal(r.meta!.cjkGuardSkipped, 0);
+      assert.equal(r.meta!.addedLinks, 1);
+      assert.ok(fs.readFileSync(path.join(v, 'wiki', 'concepts', '读书笔记.md'), 'utf8').includes('核[[心理]]念'));
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+});

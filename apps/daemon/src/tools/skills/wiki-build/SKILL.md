@@ -85,7 +85,8 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    - **超长源文件（>1.5MB）**：严格按 `references/large-source.md` 执行（`build-lock acquire` → `prep.mjs` → L1 `digests` → 分块审 `curation-<x>.tsv` → `curate.mjs split` → 分批建页 → `verify-drafts.mjs` → `place.mjs` → 主 agent 写 `comparisons/`）。
 5. **确定性对账门禁（全部必须 exit 0）**：
    ```bash
-   # 超长管线先跑 linkpass 自动补链与 sweep 引文核验（详见 references/large-source.md）
+   # 自动补链并导出词中保护跳过的漏链候选（复核本次构建页条目后重跑 deadcheck）
+   node "<skill_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --candidates "<vault_path>/wiki-build/linkpass-candidates.json"
    node "<skill_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
    node "<skill_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
    # 含图库必加：
@@ -100,4 +101,4 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
      ```
    - 在 `wiki/log.md` 顶部追加 `build` 记录，**全量重写** `wiki/hot.md`（~500 字）；
    - 按上方工作区规范完成托管任务并释放锁。
-7. **汇报**：真实统计页面数（按目录汇报，严禁凭记忆估算）、核心论点摘要、剩余知识缺口，并明确确认 `deadcheck` 与 `index-audit check`（含图库外加 `media.mjs check`）全部通过。
+7. **汇报**：真实统计页面数（按目录汇报，严禁凭记忆估算）、核心论点摘要、剩余知识缺口、漏链候选复核/补链数，并明确确认 `deadcheck` 与 `index-audit check`（含图库外加 `media.mjs check`）全部通过。
