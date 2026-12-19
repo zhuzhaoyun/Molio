@@ -281,6 +281,44 @@ test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中�
   await expect(page.locator('[data-testid="graph-view-mode-toggle"]')).toHaveClass(/is-active/);
 });
 
+test('枝干图可搜索长簇名的末尾，纯标签变更后自动更新候选', async ({ page }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-trunk-tags-'));
+  let id: string | undefined;
+  try {
+    const wiki = path.join(dir, 'wiki');
+    mkdirSync(wiki);
+    // 20 个独立的 25 节点团，只有每团首篇带主题标签，改一篇即可重命名。
+    const initial = '电化学超长测试前缀一二三四五六七八九终点';
+    const setTag = (group: number, tag: string) =>
+      writeFileSync(path.join(wiki, `n${group}-0.md`), `---\r\ntags: [化学, ${tag}]\r\n---\r\n`);
+    for (let group = 0; group < 20; group++) {
+      setTag(group, group === 0 ? initial : `主题${group}`);
+      for (let i = 1; i < 25; i++) {
+        const links = Array.from({ length: i }, (_, j) => `[[n${group}-${j}]]`);
+        writeFileSync(path.join(wiki, `n${group}-${i}.md`), links.join(' '));
+      }
+    }
+    id = await createVault('e2e-graph-trunk-tags', dir);
+    await gotoGraph(page, id);
+    await waitForTrunkNodes(page);
+    await page.getByTestId('graph-search-open').click();
+    const input = page.getByTestId('graph-search-input');
+    const cluster = page.locator('[data-testid="graph-search-option"][data-kind="cluster"]');
+    await input.fill('终点');
+    await expect(cluster).toHaveCount(1);
+    await expect(cluster).toContainText(initial);
+    const key = await cluster.getAttribute('data-key');
+    setTag(0, '氧化还原');
+    await expect(cluster).toHaveCount(0, { timeout: 15_000 });
+    await input.fill('氧化还原');
+    await expect(cluster).toContainText('氧化还原');
+    await expect(cluster).toHaveAttribute('data-key', key!);
+  } finally {
+    if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('切换持久化：trunk→full 后 reload 仍是全量；再点回枝干', async ({ page }) => {
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });

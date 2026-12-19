@@ -61,6 +61,7 @@ import {
   segmentRingAngles,
   trunkRingWidth,
   RING_GAP,
+  truncateTrunkLabel,
   type TrunkScene,
 } from '../trunkScene';
 import {
@@ -878,7 +879,9 @@ export class PixiGraphEngine {
       const seeded = seed?.get(n.key);
       simNodes.push({
         id: n.key,
-        text: n.label,
+        // 画布显示文本：簇 blob 截到 32 显示列（防长名挤掉邻居标签——英文库簇名
+        // 能到 57 列）；普通节点/数据里的 label 恒为全名（面包屑/浮卡/搜索用全名）
+        text: n.trunkCluster ? truncateTrunkLabel(n.label) : n.label,
         path: n.path,
         linkCount: n.linkCount,
         nodeType: n.nodeType ?? null,
