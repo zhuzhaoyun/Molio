@@ -491,10 +491,55 @@ test('枝干视图滚轮逐级进退，小幅滚动只调整镜头', async ({ pa
   await expect.poll(() => crumbsCount(page)).toBe(2);
   await expect.poll(() => page.evaluate(() => window.__graphEngine?.getTrunkMode())).toBe(false);
   await page.waitForFunction(() => window.__graphEngine?.getLayoutState().transitioning === false);
+  // 从全景缩小三格（d3 比例约 0.607），停下仍应能查看全图。
+  const fit = await page.evaluate(() => window.__graphEngine!.getViewport().k);
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => window.__graphEngine!.getViewport().k)).toBeLessThan(fit * 0.65);
+  await page.waitForTimeout(350);
+  expect(await crumbsCount(page)).toBe(2);
+  // 已经缩得比较小的时候，单独再滚一格仍然只是缩放。
+  await page.mouse.wheel(0, 120);
+  await page.waitForTimeout(350);
+  expect(await crumbsCount(page)).toBe(2);
+  // 已在全景外，另一次明确的缩小手势才返回。
   await page.mouse.wheel(0, 620);
   await expect.poll(() => crumbsCount(page)).toBe(0);
   await waitForTrunkNodes(page);
 });
+
+for (const cached of [false, true]) {
+  test(`成员层进入后完整容纳所有节点（${cached ? '恢复布局' : '首次布局'}）`, async ({ page }) => {
+    await gotoGraph(page);
+    const leaf = await findLeafBlobScreen(page);
+    expect(leaf).toBeTruthy();
+    await page.route('**/layout/*', async route => {
+      if (!cached || route.request().method() !== 'GET') return route.fulfill({ status: 204 });
+      const count = await page.evaluate(() => {
+        const e = window.__graphEngine;
+        return e && !e.getTrunkMode() ? e.getSnapshot()?.nodes.length : 0;
+      });
+      if (!count) return route.continue();
+      // 模拟拖动保存过的布局，整体偏移，不能沿用默认布局取景。
+      const coords = new Float32Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        coords[i * 2] = 3000 + (i % 10) * 100;
+        coords[i * 2 + 1] = Math.floor(i / 10) * 100;
+      }
+      await route.fulfill({ body: Buffer.from(coords.buffer), contentType: 'application/octet-stream' });
+    });
+    await page.mouse.click(leaf!.sx, leaf!.sy);
+    await page.waitForFunction((cached) => {
+      const e = window.__graphEngine;
+      return e && !e.getTrunkMode() && !e.getLayoutState().transitioning &&
+        e.getSimState().alpha <= 0.001 && (!cached || e.getSnapshot()?.nodes[0]?.x === 3000);
+    }, cached, { timeout: 15000 });
+    const outside = await page.evaluate(() => {
+      const { nodes, view } = window.__graphEngine!.getSnapshot()!;
+      return nodes.filter(n => n.x < view.x || n.x > view.x + view.w || n.y < view.y || n.y > view.y + view.h).length;
+    });
+    expect(outside).toBe(0);
+  });
+}
 
 test('点叶子簇进入成员层：真节点在场 + 面包屑 + Esc 返回 root', async ({ page }) => {
   await gotoGraph(page);
