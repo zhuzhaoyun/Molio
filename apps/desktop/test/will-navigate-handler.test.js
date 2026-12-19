@@ -35,8 +35,10 @@ describe('decideNavigation（导航放行策略）', () => {
     assert.equal(decideNavigation('http://localhost:3101/knowledge', APP_ORIGINS), 'external');
   });
 
-  it('本地文件（错误页）原地导航', () => {
-    assert.equal(decideNavigation('file:///C:/molio/error.html', APP_ORIGINS), 'allow');
+  it('file: 协议只拦截，不放行也不交给 OS', () => {
+    // loadFile() 加载错误页不会触发 will-navigate；放行 file: 反而会让
+    // 页面/拖拽发起的本地文件导航绕过兜底。
+    assert.equal(decideNavigation('file:///C:/molio/error.html', APP_ORIGINS), 'block');
   });
 
   it('mailto / tel 交给系统邮件客户端与电话应用', () => {
@@ -57,7 +59,7 @@ describe('decideNavigation（导航放行策略）', () => {
 });
 
 describe('shouldClearReadiness（取消的导航不清 readiness）', () => {
-  it('会被放行的主框架跨文档导航才清（应用 origin / file:）', () => {
+  it('会被放行的主框架跨文档导航才清（仅应用 origin）', () => {
     assert.equal(
       shouldClearReadiness(
         { url: 'http://localhost:3100/knowledge', isMainFrame: true, isSameDocument: false },
@@ -70,7 +72,7 @@ describe('shouldClearReadiness（取消的导航不清 readiness）', () => {
         { url: 'file:///C:/molio/error.html', isMainFrame: true, isSameDocument: false },
         APP_ORIGINS,
       ),
-      true,
+      false,
     );
   });
 
@@ -122,16 +124,18 @@ describe('main.js will-navigate 接线', () => {
     );
   });
 
-  it('非 allow 的导航先 preventDefault，再按 external 交给系统', () => {
+  it('非 allow 的导航先 preventDefault，优先读取 event.url，再按 external 交给系统并捕获失败', () => {
     const body = mainSource.match(
-      /will-navigate',\s*\(event,\s*targetUrl\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/,
+      /will-navigate',\s*\(event,\s*legacyUrl\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/,
     )?.[1];
     assert.ok(body, 'will-navigate 处理器体必须可提取');
+    assert.match(body, /event\?\.url\s*\?\?\s*legacyUrl/, '应优先读取 event.url（兼容 Electron 40+ 弃用第二参数）');
     const preventAt = body.indexOf('event.preventDefault()');
     const openAt = body.indexOf('shell.openExternal(targetUrl)');
     assert.ok(preventAt >= 0, '必须调用 event.preventDefault() 阻止原地导航');
     assert.ok(openAt >= 0, 'external 分支必须调用 shell.openExternal');
     assert.ok(preventAt < openAt, '必须先阻止导航，再交给系统浏览器');
+    assert.match(body, /openExternal\(targetUrl\)\.catch\(/, 'shell.openExternal 必须捕获 rejection 并记录日志');
   });
 
   it('did-start-navigation 清 readiness 前先过 shouldClearReadiness', () => {

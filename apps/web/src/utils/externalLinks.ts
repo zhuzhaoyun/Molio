@@ -56,7 +56,8 @@ export function installExternalLinkHandler(
     // anchor.href is the resolved absolute URL (unlike getAttribute('href')).
     if (!isExternalHttpUrl(anchor.href, currentOrigin)) return;
     event.preventDefault();
-    window.open(anchor.href, '_blank', 'noopener');
+    const opened = window.open(anchor.href, '_blank');
+    if (opened) opened.opener = null;
   };
   document.addEventListener('click', onClick);
   return () => document.removeEventListener('click', onClick);

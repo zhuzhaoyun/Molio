@@ -629,15 +629,21 @@ function createWindow({ url = '' } = {}) {
   // routes external link clicks through window.open(), but anything it misses
   // (a plain <a href> without target=_blank, a programmatic location.assign)
   // would otherwise replace the app window with the external page and leave
-  // the user stranded outside Molio. Only the app origins (APP_ORIGINS) and
-  // local files (error page) may navigate in place; http(s) and mailto/tel go
-  // to the system (browser / mail client); other schemes are blocked without
-  // being handed to the OS (see navigation-policy.js).
-  win.webContents.on('will-navigate', (event, targetUrl) => {
+  // the user stranded outside Molio. Only the app origins (APP_ORIGINS) may
+  // navigate in place; http(s) and mailto/tel go to the system (browser / mail
+  // client); other schemes (including file:) are blocked without being handed
+  // to the OS (see navigation-policy.js). loadFile() for the error page does
+  // not emit will-navigate, so blocking file: does not affect it.
+  win.webContents.on('will-navigate', (event, legacyUrl) => {
+    const targetUrl = event?.url ?? legacyUrl;
     const decision = decideNavigation(targetUrl, APP_ORIGINS);
     if (decision === 'allow') return;
     event.preventDefault();
-    if (decision === 'external') shell.openExternal(targetUrl);
+    if (decision === 'external') {
+      shell.openExternal(targetUrl).catch((err) => {
+        log('warn', 'main', `openExternal failed for ${targetUrl}: ${errMsg(err)}`);
+      });
+    }
   });
 
   // Record the vault in the URL on ANY navigation: full loads (did-navigate —

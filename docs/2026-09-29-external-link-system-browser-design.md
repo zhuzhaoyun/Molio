@@ -1,6 +1,6 @@
 # 外部链接改为系统浏览器打开 — 设计说明
 
-日期：2026-09-29（最后修订：2026-11-22）
+日期：2026-09-29（最后修订：2026-12-20）
 
 ## 问题
 
@@ -30,8 +30,8 @@
   http/https、且 origin 与当前页面不同才判为外部链接（同源、相对、锚点与
   mailto/tel/molio:// 等协议不走这个处理器，浏览器按默认行为处理）。
 - `installExternalLinkHandler()`：在 document 上挂委托 click 监听，命中
-  外部 `<a href>` 时 `preventDefault()` + `window.open(url, '_blank',
-  'noopener')`。
+  外部 `<a href>` 时 `preventDefault()` + `window.open(url, '_blank')`
+  并在拿到句柄后置 `opened.opener = null`。
 
 `App.tsx` 根部 useEffect 挂载一次。效果：
 
@@ -42,12 +42,12 @@
 ### Desktop 层（兜底）
 
 `apps/desktop/src/main.js` 在 `setWindowOpenHandler` 旁新增
-`will-navigate` 监听，判定逻辑抽在 `apps/desktop/src/navigation-policy.js`
-（纯函数，便于单测）：拦截一切 web 层没拦到的原地导航（如程序化的
-`location.assign`）。应用 origin（生产 = daemon origin，dev = vite :5173）
-与 file:（错误页）原地导航；http(s) 交给系统浏览器，mailto/tel 交给系统
-邮件客户端 / 电话应用；`javascript:`、`data:`、`molio://` 等其余协议只
-`preventDefault()`，不交给 OS。
+`will-navigate` 监听（优先读取 `event.url`，兼容第二位置参数兜底），判定逻辑抽在
+`apps/desktop/src/navigation-policy.js`（纯函数，便于单测）：拦截一切 web 层没拦到的
+原地导航（如程序化的 `location.assign`）。仅应用 origin（生产 = daemon origin，dev = vite :5173）
+原地导航；http(s) 交给系统浏览器，mailto/tel 交给系统邮件客户端 / 电话应用（`shell.openExternal`
+失败时捕获并记日志）；`file:`、`javascript:`、`data:`、`molio://` 等其余协议只
+`preventDefault()`，不交给 OS（`loadFile` 加载错误页不会触发 `will-navigate`，阻断 `file:` 不影响它）。
 
 ## 修改后怎么验证
 
@@ -94,7 +94,7 @@ Molio 标签页不动。
   并无回滚。若在 `did-start-navigation` 里就清掉就绪标志，取消后的窗口既
   没有 `did-navigate` 也没有路由变化，标志永远恢复不了——之后每次
   `molio://` 剪藏都会退化成整页重载、打断流式输出。所以只有会被放行的
-  主框架跨文档导航（应用 origin / file:）才清（`shouldClearReadiness`）。
+  主框架跨文档导航（仅应用 origin）才清（`shouldClearReadiness`）。
 - 带 Ctrl/Cmd/Shift 的点击、中键点击保持浏览器原生语义（后台新标签 / 新
   窗口），不强制改成前台新标签。
 - KB 内链（wikilink）渲染为无 href 的 `<a class="kb-wiki-link">`，不经过该

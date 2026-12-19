@@ -7,9 +7,9 @@
  * 不必加载 Electron。
  *
  * 返回值：
- *   allow    — 应用自身页面（daemon / vite dev origin）与 file:（错误页），原地导航
+ *   allow    — 应用自身页面（daemon / vite dev origin），原地导航
  *   external — http(s) 与 mailto/tel：拦下原地导航，交给系统浏览器 / 邮件客户端
- *   block    — 其余协议（javascript:、data:、molio:// 等）与无法解析的 URL：
+ *   block    — 其余协议（file:、javascript:、data:、molio:// 等）与无法解析的 URL：
  *              拦下且不外发（shell.openExternal 会把这些交给 OS，不做）
  */
 const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:']);
@@ -22,7 +22,7 @@ export function decideNavigation(targetUrl, appOrigins) {
     // 无法解析的 URL 一律不外发，也不允许替换应用窗口。
     return 'block';
   }
-  if (appOrigins.has(parsed.origin) || parsed.protocol === 'file:') return 'allow';
+  if (appOrigins.has(parsed.origin)) return 'allow';
   if (EXTERNAL_PROTOCOLS.has(parsed.protocol)) return 'external';
   return 'block';
 }
@@ -36,7 +36,7 @@ export function decideNavigation(targetUrl, appOrigins) {
  * 没有任何事件能恢复它——之后每次 molio:// 剪藏都会退化成整页重载、打断
  * 流式输出（见 renderer-readiness.js 的清空规则）。
  *
- * 只有会被放行的主框架跨文档导航（应用 origin / file:）才真的销毁旧树。
+ * 只有会被放行的主框架跨文档导航（应用 origin）才真的销毁旧树。
  */
 export function shouldClearReadiness(details, appOrigins) {
   if (!details || !details.isMainFrame || details.isSameDocument) return false;
