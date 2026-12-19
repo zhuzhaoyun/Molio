@@ -5,3 +5,6 @@ Dockerfile           text eol=lf
 docker-entrypoint.sh text eol=lf
 install.sh           text eol=lf
 .env.example         text eol=lf
+
+# Voice file checksums must match upstream bytes on Windows too.
+apps/desktop/src/voice/assets/* binary

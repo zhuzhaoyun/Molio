@@ -12,12 +12,14 @@ const sense = (name) =>
 const manifest = [
   {
     name: 'tokens.txt',
+    bundled: new URL('./assets/tokens.txt', import.meta.url),
     size: 315894,
     sha: 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc',
     urls: sense('tokens.txt'),
   },
   {
     name: 'silero_vad.onnx',
+    bundled: new URL('./assets/silero_vad.onnx', import.meta.url),
     size: 2327524,
     sha: '2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f',
     urls: [
@@ -29,7 +31,10 @@ const manifest = [
     name: 'model.int8.onnx',
     size: 239233841,
     sha: 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51',
-    urls: sense('model.int8.onnx'),
+    urls: [
+      'https://molio-releases.oss-cn-guangzhou.aliyuncs.com/models/voice/sensevoice-20240717-v1/model.int8.onnx',
+      ...sense('model.int8.onnx'),
+    ],
   },
 ];
 
@@ -48,6 +53,18 @@ async function downloadFile(path, file, request, signal, update) {
     signal.throwIfAborted();
     await rename(part, path);
     return;
+  }
+  // Small assets live inside app.asar. Verify before touching a resumable
+  // partial, and keep the original mirrors for older/incomplete packages.
+  if (file.bundled) {
+    const data = await readFile(file.bundled).catch(() => null);
+    signal.throwIfAborted();
+    if (data?.length === file.size && createHash('sha256').update(data).digest('hex') === file.sha) {
+      await writeFile(part, data, { signal });
+      signal.throwIfAborted();
+      await rename(part, path);
+      return;
+    }
   }
   for (const url of file.urls) {
     signal.throwIfAborted();
