@@ -261,8 +261,11 @@ export class PixiGraphEngine {
   private layoutRestored = false;
   private layoutMissing = false;
   private layoutRevision = 0;
+  /** 只记录手动移动镜头，入场动画不能让在途的成员布局失效。 */
+  private cameraGestureRevision = 0;
   private zoomTimer: ReturnType<typeof setTimeout> | null = null;
   private wheelDelta = 0;
+  private wheelStartedBeyondFit = false;
   private wheelAnchor: string | null = null;
   private fitScale = 1;
   /** P0-2：全部边共用这一个 Graphics（替代 per-link Graphics，23k 边 23k→1 显示对象） */
@@ -935,7 +938,7 @@ export class PixiGraphEngine {
     }
 
     this.rebuildRendering();
-    this.bindLayout(preserveViewport);
+    this.bindLayout(preserveViewport, fitNow);
 
     if (trunk) {
       // trunk：几十对象同步 settle（毫秒级）+ 立即 fit——设计 §4.2「秒级收敛 + 单次取景」，
@@ -954,13 +957,22 @@ export class PixiGraphEngine {
       return;
     }
 
-    if (this.large) {
+    if (fitNow && this.sim && !this.large) {
+      // 成员层的入场动画用最终布局取景。d3 的初始螺旋远小于散开后的范围。
+      // 大簇限制同步迭代量；拖动时仍用原来的冷却速度。
+      const ticks = Math.min(200, Math.max(40, Math.floor(24000 / nodes.length)));
+      const decay = this.sim.alphaDecay();
+      this.sim.alphaDecay(1 - Math.pow(this.sim.alphaMin(), 1 / ticks));
+      this.preSettle(ticks);
+      this.sim.alphaDecay(decay);
+    }
+    if (fitNow || this.large) {
       if (fitNow || !this.hasFitFirstLayout) this.fitView();
       this.hasFitFirstLayout = true;
       if (this.refitTimer) clearTimeout(this.refitTimer);
       return;
     }
-    if (fitNow || !this.hasFitFirstLayout) {
+    if (!this.hasFitFirstLayout) {
       this.fitView();
       this.hasFitFirstLayout = true;
       if (this.refitTimer) clearTimeout(this.refitTimer);
@@ -982,8 +994,9 @@ export class PixiGraphEngine {
 
   /** 布局只属于当前知识库、节点顺序、连接和参数组合。异步回读期间可能
    *  已经换图、调参、搜索或开始拖动，旧请求不能覆盖后来的交互。 */
-  private bindLayout(preserveViewport: boolean): void {
+  private bindLayout(preserveViewport: boolean, fitNow = false): void {
     const revision = ++this.layoutRevision;
+    const gesture = this.cameraGestureRevision;
     this.layout = null;
     this.layoutRestored = this.layoutMissing = false;
     if (!this.vaultId || !this.nodes.length || this.nodes.length > 131072) return;
@@ -999,6 +1012,7 @@ export class PixiGraphEngine {
         if (trunk || this.large || (this.sim && this.sim.alpha() <= this.sim.alphaMin())) layout.save(this.nodes);
         return;
       }
+      if (fitNow && gesture !== this.cameraGestureRevision) return;
       this.sim?.stop().alpha(0);
       this.layoutRestored = true;
       this.nodes.forEach((node, i) => {
@@ -1010,7 +1024,17 @@ export class PixiGraphEngine {
       if (this.refitTimer) clearTimeout(this.refitTimer);
       const reframe = this.pendingReframe;
       this.pendingReframe = null;
-      if (preserveViewport || this.transitionActive || this.hasUserInteracted) return;
+      if (fitNow && this.transitionActive && this.viewportAnim) {
+        // 更新第二段的终点，保留 onDone，避免直接 setTransform 中断过渡。
+        const target = this.fitTransform();
+        if (target) {
+          this.fitScale = this.viewportAnim.toK = target.k;
+          this.viewportAnim.toTx = target.tx;
+          this.viewportAnim.toTy = target.ty;
+        }
+        return;
+      }
+      if (preserveViewport || this.transitionActive || (!fitNow && this.hasUserInteracted)) return;
       if (reframe) reframe();
       else this.fitView();
     });
@@ -1116,7 +1140,7 @@ export class PixiGraphEngine {
     this.redrawAllNodes();
   }
 
-  fitView(opts?: { animate?: boolean; durationMs?: number }): void {
+  private fitTransform() {
     if (this.nodes.length === 0) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const n of this.nodes) {
@@ -1130,7 +1154,7 @@ export class PixiGraphEngine {
     // 节点 stage-local 坐标 = sim + 画布中心偏移
     const cx = this.width / 2;
     const cy = this.height / 2;
-    const { tx, ty, k } = computeFitTransform(
+    return computeFitTransform(
       { minX: minX + cx, maxX: maxX + cx, minY: minY + cy, maxY: maxY + cy },
       this.width,
       this.height,
@@ -1138,6 +1162,12 @@ export class PixiGraphEngine {
       this.large ? 0.01 : K_MIN,
       K_MAX,
     );
+  }
+
+  fitView(opts?: { animate?: boolean; durationMs?: number }): void {
+    const target = this.fitTransform();
+    if (!target) return;
+    const { tx, ty, k } = target;
     this.fitScale = k;
     if (opts?.animate) {
       this.animateToViewport(tx, ty, k, opts.durationMs ?? 500);
@@ -1150,6 +1180,7 @@ export class PixiGraphEngine {
    *  过渡窗口（T3 守卫）：非 zoom 相机操作不得孤儿化在途场景过渡——no-op。 */
   centerOnGraphPoint(x: number, y: number, opts?: { animate?: boolean; durationMs?: number }): void {
     if (this.transitionActive) return;
+    this.cameraGestureRevision++;
     this.hasUserInteracted = true;
     const k = this.currentTransform.k;
     const tx = this.width / 2 - (x + this.width / 2) * k;
@@ -2013,6 +2044,7 @@ export class PixiGraphEngine {
         if (this.suppressZoom) return;
         // 用户手势清过渡（进入式导航 T2）：不让进行中的场景过渡卡死滚轮/双指导航
         this.cancelTransition();
+        this.cameraGestureRevision++;
         this.hasUserInteracted = true;
         this.applyTransform(event.transform);
       });
@@ -2129,6 +2161,7 @@ export class PixiGraphEngine {
     if (this.zoomTimer) clearTimeout(this.zoomTimer);
     this.zoomTimer = null;
     this.wheelDelta = 0;
+    this.wheelStartedBeyondFit = false;
     this.wheelAnchor = null;
   }
 
@@ -2136,8 +2169,23 @@ export class PixiGraphEngine {
   // gesture enters at most one cluster. Ordinary pan, fit and search never drill.
   private onLevelWheel = (event: WheelEvent): void => {
     if (this.dragging || this.transitionActive || this.paused || !event.deltaY) return;
+    if (event.ctrlKey) {
+      this.clearWheelGesture(); // 触控板双指捏合只缩放
+      return;
+    }
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
     if (delta * this.wheelDelta < 0) this.clearWheelGesture();
+    if (delta > 0 && this.wheelDelta === 0) {
+      // 一次手势不能既缩到全景又退层。偏离中心导致节点仍在画外时也只缩放。
+      const { x, y, k } = this.currentTransform;
+      const min = this.large ? 0.01 : K_MIN;
+      this.wheelStartedBeyondFit = k <= Math.max(min, this.fitScale * 0.65) && this.nodes.every(n => {
+        const sx = x + ((n.x ?? 0) + this.width / 2) * k;
+        const sy = y + ((n.y ?? 0) + this.height / 2) * k;
+        const r = n.radius * k;
+        return sx >= r && sx <= this.width - r && sy >= r && sy <= this.height - r;
+      });
+    }
     if (delta < 0) {
       if (!this.trunkMode) return;
       const target = this.hitTest(event);
@@ -2152,12 +2200,13 @@ export class PixiGraphEngine {
     if (this.zoomTimer) clearTimeout(this.zoomTimer);
     this.zoomTimer = setTimeout(() => {
       const amount = this.wheelDelta, anchor = this.wheelAnchor;
+      const exit = this.wheelStartedBeyondFit && amount >= 420;
       this.clearWheelGesture();
       if (this.destroyed || this.dragging || this.transitionActive || this.paused) return;
       const ratio = this.currentTransform.k / this.fitScale;
       if (anchor && this.trunkMode && (ratio >= 1.8 || (amount <= -420 && this.currentTransform.k >= K_MAX))) {
         this.callbacks.onTrunkClusterClick?.(anchor);
-      } else if (amount > 0 && (ratio < 0.62 || (amount >= 420 && this.currentTransform.k <= (this.large ? 0.01 : K_MIN)))) {
+      } else if (exit) {
         this.callbacks.onZoomOutLayer?.();
       }
     }, 180);
@@ -2174,6 +2223,7 @@ export class PixiGraphEngine {
 
   private onDoubleClick = (e: MouseEvent): void => {
     const node = this.hitTest(e);
+    this.cameraGestureRevision++;
     this.hasUserInteracted = true;
     if (node) {
       if (node.trunkCluster) {
