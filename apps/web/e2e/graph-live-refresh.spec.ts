@@ -211,6 +211,32 @@ test.describe('Graph live refresh', () => {
     expect((await readSnap(page))!.nodes).toEqual(before!.nodes);
   });
 
+  test('局部图只改标签不重置用户缩放', async ({ page }) => {
+    fs.mkdirSync(path.join(vault.path, 'notes'), { recursive: true });
+    const edit = (tag: string) => writeNote('notes/a.md', `---\ntags: [${tag}]\n---\n[[b]]`);
+    edit('力学');
+    writeNote('notes/b.md', '[[c]]');
+    writeNote('notes/c.md', '[[a]]');
+    await page.goto(`/knowledge?vault=${vault.id}`);
+    await page.locator('.kb-tree-group-label').filter({ hasText: 'notes' }).first().click({ button: 'right' });
+    await page.getByTestId('kb-ctx-local-graph').click();
+    await expect(page.getByTestId('graph-scope-back')).toBeVisible();
+    await expect.poll(() => readNodeCount(page)).toBe(3);
+    await waitForSettle(page);
+    const fit = await readVp(page);
+    await page.getByTestId('graph-canvas').locator('canvas').hover();
+    await page.mouse.wheel(0, 650);
+    await expect.poll(async () => (await readVp(page))!.k).toBeLessThan(fit!.k * 0.9);
+    const zoomed = await readVp(page);
+
+    // 确认 watcher 已触发回读且取到新标签，避免因没有发生刷新而误通过。
+    const response = page.waitForResponse(r => r.url().includes(`/graph/${vault.id}/local?`));
+    edit('运动');
+    const data = await (await response).json();
+    expect(data.nodes.find((n: { key: string }) => n.key === 'notes/a.md')?.tags).toEqual(['运动']);
+    await waitForSettle(page);
+    expect(await readVp(page)).toEqual(zoomed);
+  });
 });
 
 /** 节点包围盒对角线 —— 与坐标缩放无关的「图有多大」标尺。 */

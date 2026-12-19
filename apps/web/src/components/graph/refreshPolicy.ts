@@ -9,7 +9,7 @@
  *   2. 多等一会儿能把多波信号合并掉吗？（refreshDebounceMs —— 按规模分档）
  */
 
-import type { GraphData } from '@molio/contracts';
+import type { GraphData, GraphNode } from '@molio/contracts';
 
 /** 尾随防抖的基础延迟（小图）。 */
 export const REFRESH_DEBOUNCE_BASE_MS = 400;
@@ -21,6 +21,13 @@ export const REFRESH_DEBOUNCE_LARGE_MS = 1500;
 const MEDIUM_NODE_THRESHOLD = 300;
 const LARGE_NODE_THRESHOLD = 800;
 
+// 只有全量图用标签生成簇名。局部图（含对照副格）必带 focusNodes，
+// 忽略纯标签变化，避免触发 setData 后重新取景。快比和重排指纹共用此规则。
+const NO_TAGS: readonly string[] = [];
+function graphTags(graph: GraphData, node: GraphNode): readonly string[] {
+  return graph.focusNodes === undefined ? node.tags ?? NO_TAGS : NO_TAGS;
+}
+
 /** 同序快照逐字段比较，无须在主线程分配、排序两份全图字符串。
  * 仅在顺序可能发生变化时才回退到原有多重集比较，字段口径与 graphFingerprint 一致。 */
 export function sameGraph(a: GraphData, b: GraphData): boolean {
@@ -31,8 +38,10 @@ export function sameGraph(a: GraphData, b: GraphData): boolean {
   for (let i = 0; i < a.nodes.length; i++) {
     const n = a.nodes[i], m = b.nodes[i];
     if (n.key !== m.key) return graphFingerprint(a) === graphFingerprint(b);
+    const tags = graphTags(a, n), nextTags = graphTags(b, m);
     if (n.label !== m.label || n.path !== m.path || n.linkCount !== m.linkCount ||
-        (n.nodeType ?? '') !== (m.nodeType ?? '') || !!n.deadLink !== !!m.deadLink) return false;
+        (n.nodeType ?? '') !== (m.nodeType ?? '') || !!n.deadLink !== !!m.deadLink ||
+        tags.length !== nextTags.length || tags.some((tag, j) => tag !== nextTags[j])) return false;
   }
   for (let i = 0; i < a.edges.length; i++) {
     const e = a.edges[i], f = b.edges[i];
@@ -77,10 +86,12 @@ export function graphFingerprint(data: GraphData): string {
   /** 逐字段 netstring 拼接——排序与写出都以整个实体为单位，字段间不会串味。 */
   const join = (fields: string[]) => fields.map((f) => `${f.length}:${f}`).join('');
 
-  put('v1');
+  // v2：全量图纳入 tags（簇名「类别 · 代表篇」由标签参与生成——只改标签的新图必须
+  // 重推，否则画布持旧簇名直到下次结构变化；设计 docs/2026-12-11 §4.3.3）
+  put('v2');
 
   const nodes = data.nodes
-    .map((n) => join([n.key, n.label, n.path, String(n.linkCount), n.nodeType ?? '', n.deadLink ? '1' : '0']))
+    .map((n) => join([n.key, n.label, n.path, String(n.linkCount), n.nodeType ?? '', n.deadLink ? '1' : '0', ...graphTags(data, n)]))
     .sort();
   put(String(nodes.length));
   for (const n of nodes) put(n);

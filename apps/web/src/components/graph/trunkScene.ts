@@ -152,7 +152,8 @@ export function topIdOf(clusterId: string): string {
 }
 
 /** 搜索候选拍平（换核设计 §五·搜索联动 + 验收反馈：命名简洁）：顶层 + 子域。
- * 子域主标签 = 子域名（不带父前缀）；**跨父簇重名**才带「父·子」消歧（同簇命名 ·size 消歧哲学）。 */
+ * 子域主标签 = 子域名（不带父前缀）；**跨父簇重名**才带「父 › 子」消歧——
+ * 簇名改「类别 · 代表篇」后自带「 · 」，旧的「父·子」会连成一串（面包屑同款 ›）。 */
 export function flattenSearchableClusters(
   clusters: readonly TrunkCluster[],
 ): Array<{ id: string; label: string; size: number }> {
@@ -172,12 +173,44 @@ export function flattenSearchableClusters(
       const r = raw[ci++]!;
       out.push({
         id: r.id,
-        label: (nameCounts.get(r.base) ?? 0) > 1 ? `${r.parent}·${r.base}` : r.base,
+        label: (nameCounts.get(r.base) ?? 0) > 1 ? `${r.parent} › ${r.base}` : r.base,
         size: r.size,
       });
     }
   }
   return out;
+}
+
+// ─── 画布簇标签截断（簇命名「类别 · 代表篇」防挤占；设计 §4.3.1）───
+
+/** 画布簇名显示上限（显示列：CJK 全角区 2 列、其余 1 列）。#471 合并后六个验证库
+ *  最长 32 列无一超限——此上限是防其他库出现长名挤掉邻居标签的保险。数据里的
+ *  label 恒为全名（面包屑/浮卡/搜索用全名），只截画布显示。 */
+export const TRUNK_LABEL_MAX_COLS = 32;
+/** 省略号（单字形，占 1-2 列由实现内的宽度口径统一处理） */
+const TRUNCATE_ELLIPSIS = '…';
+
+/** 显示宽度：CJK 统一表意区及之后（>0x2E7F，含扩展 A/B、兼容表意）算 2 列，其余 1 列 */
+export function trunkLabelCols(s: string): number {
+  let cols = 0;
+  for (const ch of s) cols += ch.charCodeAt(0) > 0x2e7f ? 2 : 1;
+  return cols;
+}
+
+/** 超 max 列截断加省略号（截断体 + 「…」总宽 ≤ max）；未超限原样返回 */
+export function truncateTrunkLabel(s: string, max: number = TRUNK_LABEL_MAX_COLS): string {
+  if (trunkLabelCols(s) <= max) return s;
+  const ellipsisCols = trunkLabelCols(TRUNCATE_ELLIPSIS);
+  let cols = 0;
+  let cut = 0;
+  const chars = [...s];
+  for (let i = 0; i < chars.length; i++) {
+    const w = chars[i]!.charCodeAt(0) > 0x2e7f ? 2 : 1;
+    if (cols + w > max - ellipsisCols) break;
+    cols += w;
+    cut = i + 1;
+  }
+  return chars.slice(0, cut).join('') + TRUNCATE_ELLIPSIS;
 }
 
 // ─── 聚合边 LOD（验收反馈：40+ 簇形态下 883 条全画 → 凌乱遮挡）───

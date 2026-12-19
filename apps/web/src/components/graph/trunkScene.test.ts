@@ -21,6 +21,9 @@ import {
   revalidateNavStack,
   degenerateBannerKind,
   FULL_VIEW_READABLE_MAX,
+  truncateTrunkLabel,
+  trunkLabelCols,
+  TRUNK_LABEL_MAX_COLS,
   type TrunkCluster,
   type TrunkNavEntry,
   type TrunkScene,
@@ -289,7 +292,7 @@ describe('嵌套子域（budgetChildLabels / children 透传）', () => {
     assert.equal(findClusterDeep(scene.clusters, 'c9'), null);
   });
 
-  it('⑭ 搜索拍平：子域主标签=子域名（简洁），跨父簇重名才带「父·子」消歧', () => {
+  it('⑭ 搜索拍平：子域主标签=子域名（简洁），跨父簇重名才带「父 › 子」消歧（簇名自带「 · 」后无空格点号会连串）', () => {
     const clusters: TrunkCluster[] = [
       { id: 'c1', label: '工厂', size: 100, memberIds: [], children: [
         { id: 'c1.1', label: 'V1.6', size: 60, memberIds: [] },
@@ -305,9 +308,9 @@ describe('嵌套子域（budgetChildLabels / children 透传）', () => {
       [
         ['c1', '工厂'],
         ['c1.1', 'V1.6'], // 无重名 → 纯子域名
-        ['c1.2', '工厂·wiki'], // 跨父簇重名 → 带父缀消歧
+        ['c1.2', '工厂 › wiki'], // 跨父簇重名 → 带父缀消歧（面包屑同款视觉语言）
         ['c2', '培训'],
-        ['c2.1', '培训·wiki'],
+        ['c2.1', '培训 › wiki'],
       ],
     );
   });
@@ -568,5 +571,28 @@ describe('revalidateNavStack', () => {
     const out = revalidateNavStack(stack, nextRoot);
     assert.deepEqual(out, stack, '三层导航条目全保留（无深度上限），root 恒在首位');
     assert.equal(out[0]!.kind, 'root');
+  });
+});
+
+describe('画布簇标签截断（簇命名「类别 · 代表篇」防挤占）', () => {
+  it('trunkLabelCols：CJK 算 2 列其余 1 列', () => {
+    assert.equal(trunkLabelCols('电化学'), 6);
+    assert.equal(trunkLabelCols('ABC'), 3);
+    assert.equal(trunkLabelCols('力学 · a4'), 9, '力2+学2+空1+·1+空1+a1+41 = 9');
+  });
+
+  it('truncateTrunkLabel：超限截断加省略号，短名原样返回（同一字符串对象语义）', () => {
+    const full = '人物 · creative-builder-vs-deep-expert';
+    assert.equal(truncateTrunkLabel('电化学'), '电化学');
+    const cut = truncateTrunkLabel(full);
+    assert.ok(trunkLabelCols(cut) <= TRUNK_LABEL_MAX_COLS, `截断后须 ≤ ${TRUNK_LABEL_MAX_COLS} 列，实得 ${cut}`);
+    assert.ok(cut.endsWith('…'), '截断以省略号收尾');
+    assert.ok(full.startsWith(cut.slice(0, -1)), '截断保留前缀');
+    // 边界：恰好 32 列不截
+    const exact = '一'.repeat(16);
+    assert.equal(trunkLabelCols(exact), 32);
+    assert.equal(truncateTrunkLabel(exact), exact);
+    const over = '一'.repeat(17);
+    assert.ok(trunkLabelCols(truncateTrunkLabel(over)) <= TRUNK_LABEL_MAX_COLS, '截断体+省略号 ≤ 上限（CJK 尾部留余量）');
   });
 });
