@@ -20,6 +20,7 @@
     "test": "pnpm --filter @molio/cloud test && pnpm --filter @molio/daemon test && pnpm --filter @molio/cli test && pnpm --filter dsh-plugin-molio test && pnpm --filter @molio/desktop test && pnpm --filter @molio/web test && node --test \"apps/landing-page/test/*.test.mjs\" && pnpm test:npm-publish",
     "test:npm-publish": "node --test \"scripts/npm-publish/*.test.mjs\"",
     "test:e2e": "pnpm --filter @molio/web test:e2e",
+    "clean:e2e": "node scripts/clean-e2e-temp.mjs",
     "typecheck": "pnpm -r typecheck"
   },
   "engines": {
