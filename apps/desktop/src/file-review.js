@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { DRAFT_BLOCK_LABEL } from './file-review-setting.js';
 import { buildManifest, checkRoot, digest, identity, inspect, key } from './file-manifest.js';
 
 const day = 86_400_000;
@@ -149,7 +150,9 @@ export class FileReview {
   }
 
   #requireWritable() {
-    if (this.isReadOnly()) throw new Error('AI 文件写回已设为只读。请在「文件」菜单中检查设置。');
+    if (this.isReadOnly()) {
+      throw new Error('已禁止执行 AI 文件草稿。要核对并执行草稿，请在「文件」菜单中取消勾选「' + DRAFT_BLOCK_LABEL + '」。');
+    }
   }
 
   discard(owner) {
@@ -295,6 +298,8 @@ export class FileReview {
       const count = steps.filter((s) => !s.directory).length;
       const { root, vaultId, runId, messageId } = context;
       if (!(await confirm({ root, count, groups: structuredClone(groups) }))) return null;
+      // The user can block drafts in another window during native confirmation.
+      this.#requireWritable();
       const current = await buildManifest(
         root,
         indexes.map((i) => plan.operations[i]),

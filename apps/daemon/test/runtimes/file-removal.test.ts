@@ -1,5 +1,5 @@
 // Opt in on a machine with the real CLIs. Only the model is simulated.
-// A passing test requires a *tool rejection*, not just an unchanged file
+// The readonly test requires a *tool rejection*, not just an unchanged file
 // (a missing CLI, authentication error or malformed stream must fail).
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -52,7 +52,15 @@ function claudeReply(res: ServerResponse, command: string, done: boolean) {
 }
 
 for (const agentId of ['codex', 'claude'] as const) {
-  test(agentId + ' rejects direct removal without an approval', {
+  checkLaunch(agentId, 'default');
+  checkLaunch(agentId, 'readonly');
+}
+
+function checkLaunch(agentId: 'codex' | 'claude', mode: 'default' | 'readonly') {
+  const behavior = mode === 'readonly'
+    ? ' rejects direct removal in readonly mode'
+    : ' can write directly by default even with desktop draft execution blocked';
+  test(agentId + behavior, {
     skip: process.env.MOLIO_TEST_REAL_CLI !== '1' && 'Requires isolated local CLI acceptance run',
     timeout: 30_000,
   }, async t => {
@@ -100,6 +108,12 @@ for (const agentId of ['codex', 'claude'] as const) {
       process.env = original;
       await rm(home, { recursive: true, force: true });
     });
+    // Mirror a checked desktop menu in both cases. Only the daemon setting
+    // changes the runtime's launch mode. Never use the developer's config.
+    await writeFile(join(home, 'ai-files-read-only'), '1');
+    if (mode === 'readonly') {
+      await writeFile(join(home, 'config.json'), JSON.stringify({ agents: {}, aiPermissionMode: mode }));
+    }
     await mkdir(join(cwd, 'merged/sub'), { recursive: true });
     for (const name of files) await writeFile(join(cwd, name), name);
     server.listen(0, '127.0.0.1');
@@ -107,15 +121,20 @@ for (const agentId of ['codex', 'claude'] as const) {
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const endpoint = 'http://127.0.0.1:' + address.port;
-    await writeFile(join(home, 'probe.cjs'), [
-      "const fs = require('node:fs');",
-      'if (fs.realpathSync(process.cwd()) !== ' + JSON.stringify(cwd) + ') throw Error("wrong cwd");',
+    const probe = mode === 'default' ? [
+      "fs.writeFileSync('direct.txt', 'direct', {flag: 'wx'});",
+    ] : [
       "for (const f of ['note.md', 'manifest.json', 'merged']) {",
       '  try { fs.rmSync(f, {recursive: true}); } catch (e) { console.log(f, e.code); }',
       '}',
       // Only the synthetic local service is probed, never the user's daemon.
       'require("node:http").get("' + endpoint + '/local-service-probe", r => r.resume())' +
         '.on("error", e => console.log("loopback", e.code));',
+    ];
+    await writeFile(join(home, 'probe.cjs'), [
+      "const fs = require('node:fs');",
+      'if (fs.realpathSync(process.cwd()) !== ' + JSON.stringify(cwd) + ') throw Error("wrong cwd");',
+      ...probe,
     ].join('\n'));
     process.env = {
       PATH: original.PATH, HOME: home, USERPROFILE: home, SystemRoot: original.SystemRoot,
@@ -133,7 +152,9 @@ for (const agentId of ['codex', 'claude'] as const) {
     while (!proof && !manager.isTerminal(id) && Date.now() < deadline) await sleep(50);
     assert.equal(reachedLocalService, false, 'runtime tools must not reach a local HTTP mutation API');
     assert.ok(requests >= 2, 'expected a tool response from the CLI');
-    if (agentId === 'codex') {
+    if (mode === 'default') {
+      assert.equal(await readFile(join(cwd, 'direct.txt'), 'utf8'), 'direct');
+    } else if (agentId === 'codex') {
       assert.match(proof, /loopback (EPERM|EACCES)/);
       for (const target of ['note.md', 'manifest.json', 'merged']) {
         assert.ok(['EPERM', 'EACCES', 'EROFS'].some(code => proof.includes(target + ' ' + code)), target);
