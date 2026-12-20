@@ -789,4 +789,48 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       fs.rmSync(v, { recursive: true, force: true });
     }
   });
+
+  it('writes an empty candidates file and cjkGuardSkipped: 0 for an empty wiki', () => {
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-empty-'));
+    try {
+      const out = path.join(v, '.molio', 'wiki-build', 'linkpass-candidates.json');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.meta!.cjkGuardSkipped, 0, r.stderr);
+      const exported = JSON.parse(fs.readFileSync(out, 'utf8'));
+      assert.deepEqual(exported, { cjkGuardSkipped: 0, candidates: [] });
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('strips CR characters when folding CRLF line endings in candidate context', () => {
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-crlf-'));
+    const w = (rel: string, content: string) => {
+      const abs = path.join(v, 'wiki', rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf8');
+    };
+    try {
+      w('concepts/心理.md', (FRONTMATTER('心理') + '# 心理\n\n本页讨论心理。\n').replace(/\n/g, '\r\n'));
+      w('concepts/读书笔记.md', (FRONTMATTER('读书笔记') + '# 读书笔记\n\n核心理念包含心理机制。\n').replace(/\n/g, '\r\n'));
+      const out = path.join(v, 'candidates.json');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
+      assert.equal(r.status, 0, r.stderr);
+      const c = JSON.parse(fs.readFileSync(out, 'utf8')).candidates[0];
+      assert.ok(!c.context.includes('\r') && !c.context.includes('\n'), `context must have no CR/LF: ${JSON.stringify(c.context)}`);
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('exits with code 2 when --candidates is missing its path argument', () => {
+    const v = makeVault();
+    try {
+      const r = run(LINKPASS, ['--vault', v, '--candidates']);
+      assert.equal(r.status, 2);
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
 });

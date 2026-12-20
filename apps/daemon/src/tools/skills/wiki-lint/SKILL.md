@@ -38,7 +38,7 @@ version: 2.8.1
    node "<wiki_build_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
 
    # 5) 漏链候选辅助巡检（只报告不改正文）
-   node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --dry-run --candidates "<vault_path>/wiki-build/linkpass-candidates.json"
+   node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --dry-run --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"
 
    # 6) 若存在 wiki/images/，附加图版悬空与歧义检查
    node "<wiki_build_dir>/scripts/media.mjs" check --vault "<vault_path>"

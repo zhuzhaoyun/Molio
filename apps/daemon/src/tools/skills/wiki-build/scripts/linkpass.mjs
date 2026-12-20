@@ -118,7 +118,11 @@ function parseArgs(argv) {
     else if (a === '--batches') opts.batches = argv[++i];
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--no-cjk-guard') opts.cjkGuard = false;
-    else if (a === '--candidates') opts.candidates = argv[++i];
+    else if (a === '--candidates') {
+      const val = argv[++i];
+      if (!val) { usage(); process.exit(2); }
+      opts.candidates = val;
+    }
     else if (a === '--help' || a === '-h') { usage(); process.exit(0); }
     else { usage(); process.exit(2); }
   }
@@ -135,7 +139,12 @@ function main() {
 
   const pages = collectPageEntries(vault);
   if (pages.length === 0) {
-    process.stderr.write(JSON.stringify({ ok: true, editedFiles: 0, addedLinks: 0 }) + '\n');
+    process.stderr.write(JSON.stringify({ ok: true, editedFiles: 0, addedLinks: 0, cjkGuardSkipped: 0 }) + '\n');
+    if (opts.candidates) {
+      const out = path.resolve(opts.candidates);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, JSON.stringify({ cjkGuardSkipped: 0, candidates: [] }, null, 2), 'utf-8');
+    }
     process.stdout.write('linkpass: no wiki pages found.\n');
     process.exit(0);
   }
@@ -418,7 +427,7 @@ function main() {
         // into frontmatter (it is not prose and only adds noise).
         guardedCandidates.push({
           file: `wiki/${p.rel}`, surface, target,
-          context: content.slice(Math.max(fmEnd, first.start - 30), first.end + 30).replace(/\n/g, ' '),
+          context: content.slice(Math.max(fmEnd, first.start - 30), first.end + 30).replace(/\r?\n/g, ' '),
         });
         continue; // left unchanged by this pass, so idempotent.
       }

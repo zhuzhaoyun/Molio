@@ -60,6 +60,7 @@
 
 [desktop-windows-taskbar.md](desktop-windows-taskbar.md)（#261 任务栏身份）·
 [2026-09-16-linkpass-cjk-guard-design.md](2026-09-16-linkpass-cjk-guard-design.md)（#258 链接对账）·
+[2026-11-01-linkpass-candidate-report-design.md](2026-11-01-linkpass-candidate-report-design.md)（漏链候选上报与构建内复核）·
 [2026-09-26-wiki-cjk-emphasis-design.md](2026-09-26-wiki-cjk-emphasis-design.md)（#271 CJK 加粗防护）·
 [2026-09-27-daemon-flaky-tests-design.md](2026-09-27-daemon-flaky-tests-design.md)（#273 flaky 修复）·
 [2026-09-27-kb-scroll-reset-design.md](2026-09-27-kb-scroll-reset-design.md)（#283 滚动重置）·

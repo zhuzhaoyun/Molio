@@ -86,7 +86,7 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
 5. **确定性对账门禁（全部必须 exit 0）**：
    ```bash
    # 自动补链并导出词中保护跳过的漏链候选（复核本次构建页条目后重跑 deadcheck）
-   node "<skill_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --candidates "<vault_path>/wiki-build/linkpass-candidates.json"
+   node "<skill_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"
    node "<skill_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
    node "<skill_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
    # 含图库必加：
