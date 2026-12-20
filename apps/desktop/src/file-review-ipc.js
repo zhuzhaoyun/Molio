@@ -183,7 +183,7 @@ export function registerFileReview({
       );
       const result = await dialog.showMessageBox(win, {
         type: 'warning',
-        title: 'Molio · 文件保护',
+        title: 'Molio · AI 文件草稿',
         message: '确认变更 ' + scope(count, directories) + '？',
         ...(needsAck ? {
           checkboxLabel: '我确认将 ' + scope(files, directories) + ' 移入恢复区',
@@ -195,7 +195,7 @@ export function registerFileReview({
           ...details.slice(0, 10),
           ...(details.length > 10 ? [`另有 ${details.length - 10} 项，请核对完整清单。`] : []),
           '',
-          '恢复副本保留 30 天。仅本次有效。',
+          '本次确认仅适用于所选草稿，不改变运行时权限。恢复副本保留 30 天。',
         ].join('\n'),
         buttons: ['保留原件', '确认本次变更'],
         defaultId: 0,
