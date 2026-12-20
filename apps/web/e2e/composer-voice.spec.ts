@@ -161,6 +161,28 @@ test('voice suggestions disappear on a draft edit or Escape without changing the
   await expect(input).toHaveValue('手动更改');
 });
 
+test('selecting the draft immediately after dictation keeps the selection for typing', async ({ page }) => {
+  await open(page, 'terms');
+  const input = page.getByTestId('composer-input');
+  // Select after React commits the transcript but before the browser paints it.
+  await input.evaluate((el: HTMLTextAreaElement) => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="voice-suggestion"]')) return;
+      observer.disconnect();
+      el.focus();
+      el.select();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await finish(page);
+  await expect(page.getByTestId('voice-suggestion')).toHaveCount(2);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  // Unlike fill(), insertText uses the current selection without reselecting.
+  await page.keyboard.insertText('手动更改');
+  await expect(input).toHaveValue('手动更改');
+  await expect(page.getByTestId('voice-suggestion')).toHaveCount(0);
+});
+
 test('model download requires consent and never starts the microphone', async ({ page }) => {
   await open(page, 'missing');
   await expect(page.getByTestId('voice-model')).toContainText('Beta');
