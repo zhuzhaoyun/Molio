@@ -47,6 +47,9 @@ test('a file proposal never applies on render, requires selection and supports r
   });
   await gotoHome(page);
   await sendMessage(page, '整理');
+  const card = page.getByTestId('file-review');
+  await expect(card).toContainText('AI 文件草稿');
+  await expect(card).toContainText('完全权限下，AI 仍可直接修改或删除文件');
   await page.getByTestId('file-preview').click();
   const apply = page.getByTestId('file-apply');
   await expect(apply).toBeDisabled();
