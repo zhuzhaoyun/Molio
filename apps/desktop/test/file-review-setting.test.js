@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FileReview } from '../src/file-review.js';
 import { createDraftSetting } from '../src/file-review-setting.js';
 
 function fixture(t) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'molio-draft-setting-')));
+  const dir = mkdtempSync(path.join(tmpdir(), 'molio-draft-setting-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const flag = path.join(dir, 'ai-files-read-only');
   const notices = [], errors = [];
@@ -75,7 +76,8 @@ test('a failed flag change restores the checkbox to the persisted state', async 
 test('turning the menu on during confirmation blocks a real delete, but history remains recoverable', async t => {
   const { dir, open } = fixture(t);
   const setting = open();
-  const root = path.join(dir, 'vault');
+  // Match checkRoot's native resolution of Windows TEMP aliases before creating the vault.
+  const root = path.join(await realpath(dir), 'vault');
   mkdirSync(root);
   const note = path.join(root, 'note.md');
   writeFileSync(note, 'synthetic');
@@ -96,6 +98,21 @@ test('turning the menu on during confirmation blocks a real delete, but history 
   await review.restore(context, batch.id, async () => true);
   assert.equal(readFileSync(note, 'utf8'), 'synthetic');
   assert.equal(setting.isBlocked(), true);
+});
+
+test('preview still rejects a linked vault root even when drafts are enabled', async t => {
+  const { dir, open } = fixture(t);
+  const parent = await realpath(dir);
+  const vault = path.join(parent, 'vault');
+  const root = path.join(parent, 'linked-vault');
+  mkdirSync(vault);
+  const note = path.join(vault, 'note.md');
+  writeFileSync(note, 'synthetic');
+  symlinkSync(vault, root, 'junction');
+  const review = new FileReview(path.join(dir, 'history'), { isReadOnly: open().isBlocked });
+  const context = { root, owner: 1, vaultId: 'v', runId: 'r', messageId: 'm' };
+  await assert.rejects(review.preview(context, [{ op: 'remove', path: 'note.md' }]), /知识库根目录不能是链接/);
+  assert.equal(readFileSync(note, 'utf8'), 'synthetic');
 });
 
 test('the application menu and the review broker share the same draft setting', () => {
