@@ -7,11 +7,11 @@ import { defineConfig } from '@playwright/test';
  * bundles its own daemon + static web server.
  *
  * Prerequisites:
- *   pnpm build && npx electron-builder --win --dir
+ *   pnpm build && pnpm exec electron-builder --win --dir
  *
  * Run:
- *   npx playwright test --config e2e/playwright.config.ts
- *   npx playwright test --config e2e/playwright.config.ts --headed
+ *   pnpm test:e2e
+ *   pnpm test:e2e:headed
  */
 export default defineConfig({
   testDir: './specs',
