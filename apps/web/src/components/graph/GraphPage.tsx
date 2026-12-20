@@ -838,8 +838,8 @@ export function GraphPage({
   }, [engine, themeColors]);
 
   useEffect(() => {
-    engine?.setStyle({ nodeScale: settings.nodeScale, edgeWidth: settings.edgeWidth });
-  }, [engine, settings.nodeScale, settings.edgeWidth]);
+    engine?.setStyle({ nodeScale: settings.nodeScale, edgeWidth: settings.edgeWidth, colorBy: settings.colorBy });
+  }, [engine, settings.nodeScale, settings.edgeWidth, settings.colorBy]);
 
   useEffect(() => {
     engine?.setForces(settings.forces);
@@ -1445,6 +1445,7 @@ export function GraphPage({
             }}
             onReset={resetSettings}
             onClose={() => setShowSettings(false)}
+            trunkActive={trunkView.active}
             availableTypes={graphData.nodes
               .map(n => n.nodeType)
               .filter((t): t is string => !!t)}

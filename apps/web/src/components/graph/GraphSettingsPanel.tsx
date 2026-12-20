@@ -1,6 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
-import type { GraphSettings, ForceParams, ThemeMode } from './types';
-import { NODE_TYPE_LABELS, NODE_TYPE_COLORS } from './types';
+import type { GraphSettings, ForceParams, ThemeMode, ColorByMode } from './types';
+import {
+  NODE_TYPE_GROUP_COLORS,
+  NODE_TYPE_GROUP_LABEL,
+  NODE_TYPE_GROUP_ORDER,
+  nodeTypeGroup,
+  type NodeTypeGroup,
+} from './types';
 
 type Tab = 'filter' | 'appearance' | 'forces' | 'legend';
 
@@ -11,6 +17,8 @@ interface Props {
   /** 恢复默认设置（一键回出厂：筛选 / 外观 / 力度） */
   onReset: () => void;
   onClose: () => void;
+  /** 当前是否处于 trunk 枝干视图（影响图例语义与着色切换提示） */
+  trunkActive?: boolean;
   // Node types present in the current graph data (for checkboxes)
   availableTypes: string[];
 }
@@ -22,14 +30,32 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'legend', label: '图例' },
 ];
 
-// Deduplicate and map type keys to labels
-function getTypeOptions(availableTypes: string[]): { key: string; label: string }[] {
-  const seen = new Set<string>();
-  const result: { key: string; label: string }[] = [];
+interface TypeGroupOption {
+  group: NodeTypeGroup;
+  label: string;
+  color: string;
+  keys: string[];
+}
+
+// 按语义大类聚合 availableTypes，勾选一个大类联动该类下所有原始 type key。
+function getTypeGroupOptions(availableTypes: string[]): TypeGroupOption[] {
+  const buckets = new Map<NodeTypeGroup, Set<string>>();
   for (const t of availableTypes) {
-    if (seen.has(t)) continue;
-    seen.add(t);
-    result.push({ key: t, label: NODE_TYPE_LABELS[t] ?? t });
+    const g = nodeTypeGroup(t);
+    const set = buckets.get(g) ?? new Set<string>();
+    set.add(t);
+    buckets.set(g, set);
+  }
+  const result: TypeGroupOption[] = [];
+  for (const g of NODE_TYPE_GROUP_ORDER) {
+    const set = buckets.get(g);
+    if (!set || set.size === 0) continue;
+    result.push({
+      group: g,
+      label: NODE_TYPE_GROUP_LABEL[g],
+      color: NODE_TYPE_GROUP_COLORS[g],
+      keys: [...set],
+    });
   }
   return result;
 }
@@ -40,6 +66,7 @@ export function GraphSettingsPanel({
   onUpdateForce,
   onReset,
   onClose,
+  trunkActive = false,
   availableTypes,
 }: Props) {
   const [tab, setTab] = useState<Tab>('filter');
@@ -65,27 +92,20 @@ export function GraphSettingsPanel({
     };
   }, [onClose]);
 
-  const typeOptions = getTypeOptions(availableTypes);
+  const typeGroups = getTypeGroupOptions(availableTypes);
+  const allTypeKeys = typeGroups.flatMap((g) => g.keys);
 
-  const isTypeVisible = (type: string) =>
-    settings.visibleTypes.length === 0 || settings.visibleTypes.includes(type);
+  const isGroupVisible = (opt: TypeGroupOption) =>
+    settings.visibleTypes.length === 0 || opt.keys.some((k) => settings.visibleTypes.includes(k));
 
-  const toggleType = (type: string) => {
-    if (isTypeVisible(type)) {
-      // Hide this type
-      if (settings.visibleTypes.length === 0) {
-        // Currently showing all — build explicit list excluding this one
-        onUpdateSettings({ visibleTypes: typeOptions.map(t => t.key).filter(k => k !== type) });
-      } else {
-        const next = settings.visibleTypes.filter(t => t !== type);
-        onUpdateSettings({ visibleTypes: next });
-      }
+  const toggleGroup = (opt: TypeGroupOption) => {
+    const keySet = new Set(opt.keys);
+    if (isGroupVisible(opt)) {
+      const base = settings.visibleTypes.length === 0 ? allTypeKeys : settings.visibleTypes;
+      onUpdateSettings({ visibleTypes: base.filter((k) => !keySet.has(k)) });
     } else {
-      // Show this type
-      const next = [...settings.visibleTypes, type];
-      // If we now have all types, reset to empty (empty = show all)
-      const allTypes = typeOptions.map(t => t.key);
-      const hasAll = allTypes.every(t => next.includes(t));
+      const next = [...new Set([...settings.visibleTypes, ...opt.keys])];
+      const hasAll = allTypeKeys.every((k) => next.includes(k));
       onUpdateSettings({ visibleTypes: hasAll ? [] : next });
     }
   };
@@ -110,18 +130,18 @@ export function GraphSettingsPanel({
         {/* ── Filter Tab ── */}
         {tab === 'filter' && (
           <div className="graph-settings__section">
-            {typeOptions.length > 0 && (
+            {typeGroups.length > 0 && (
               <div className="graph-settings__group">
                 <div className="graph-settings__group-title">按类型筛选</div>
-                {typeOptions.map(({ key, label }) => (
-                  <label key={key} className="graph-settings__checkbox">
+                {typeGroups.map((opt) => (
+                  <label key={opt.group} className="graph-settings__checkbox">
                     <input
                       type="checkbox"
-                      checked={isTypeVisible(key)}
-                      onChange={() => toggleType(key)}
+                      checked={isGroupVisible(opt)}
+                      onChange={() => toggleGroup(opt)}
                     />
-                    <span className="graph-settings__checkbox-dot" style={{ background: NODE_TYPE_COLORS[key] ?? '#8899AA' }} />
-                    <span>{label}</span>
+                    <span className="graph-settings__checkbox-dot" style={{ background: opt.color }} />
+                    <span>{opt.label}</span>
                   </label>
                 ))}
               </div>
@@ -162,6 +182,22 @@ export function GraphSettingsPanel({
                 <option value="light">浅色</option>
                 <option value="dark">深色</option>
                 <option value="system">跟随系统</option>
+              </select>
+            </div>
+
+            <div className="graph-settings__group">
+              <label className="graph-settings__label">
+                节点着色{trunkActive ? '（枝干视图按社区簇上色）' : ''}
+              </label>
+              <select
+                className="graph-settings__select"
+                data-testid="graph-color-by-select"
+                value={settings.colorBy}
+                disabled={trunkActive}
+                onChange={(e) => onUpdateSettings({ colorBy: e.target.value as ColorByMode })}
+              >
+                <option value="community">按社区</option>
+                <option value="type">按类型</option>
               </select>
             </div>
 
@@ -237,20 +273,30 @@ export function GraphSettingsPanel({
           <div className="graph-settings__section">
             <div className="graph-settings__group">
               <div className="graph-settings__group-title">节点颜色</div>
-              <div className="graph-legend">
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.document }} />
-                  <span className="graph-legend__label">文档 / 源文件</span>
+              {trunkActive ? (
+                <div className="graph-info__hints">
+                  <div className="graph-hint">颜色表示主题社区簇（相邻簇自动错色，圆环颜色与盘面一致）。</div>
                 </div>
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.concept }} />
-                  <span className="graph-legend__label">概念 / 实体</span>
+              ) : settings.colorBy === 'community' ? (
+                <div className="graph-info__hints">
+                  <div className="graph-hint">颜色表示社区聚类（相邻社区自动错色；小社区回落到类型色）。</div>
                 </div>
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.comparison }} />
-                  <span className="graph-legend__label">对比 / 问答</span>
+              ) : (
+                <div className="graph-legend">
+                  <div className="graph-legend__item">
+                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.document }} />
+                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.document}</span>
+                  </div>
+                  <div className="graph-legend__item">
+                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.knowledge }} />
+                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.knowledge}</span>
+                  </div>
+                  <div className="graph-legend__item">
+                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.opinion }} />
+                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.opinion}</span>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             <div className="graph-settings__group">
               <div className="graph-settings__group-title">操作</div>
