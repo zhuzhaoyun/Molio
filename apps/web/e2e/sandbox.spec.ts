@@ -385,13 +385,17 @@ test.describe('Rule sandbox interaction block', () => {
     await card.getByTestId('sandbox-compare').click();
     await expect(card.getByTestId('sandbox-baseline')).toHaveAttribute('d', initial!);
     await expect(card.getByTestId('sandbox-ask')).toBeEnabled();
-    const chartBox = (await card.getByRole('img').boundingBox())!;
-    const sliderBox = (await slider.boundingBox())!;
-    expect(sliderBox.x).toBeGreaterThan(chartBox.x + chartBox.width);
+    // ResizeObserver and chat scroll anchoring can move the card between two
+    // Playwright calls. Compare both rectangles in the same layout frame.
+    const layout = () => card.evaluate(el => {
+      const chart = el.querySelector('[role="img"]')!.getBoundingClientRect();
+      const handles = el.querySelectorAll('[data-testid="sandbox-handle"]');
+      const handle = handles[handles.length - 1].getBoundingClientRect();
+      return { beside: handle.left > chart.right, below: handle.top > chart.bottom, fits: el.scrollWidth <= el.clientWidth };
+    });
+    await expect.poll(layout).toMatchObject({ beside: true, fits: true });
     await card.evaluate(el => el.style.width = '326px');
-    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    const narrowChart = (await card.getByRole('img').boundingBox())!;
-    expect((await slider.boundingBox())!.y).toBeGreaterThan(narrowChart.y + narrowChart.height);
+    await expect.poll(layout).toMatchObject({ below: true, fits: true });
     await slider.press('ArrowRight');
     await expect(card.getByTestId('sandbox-root')).toHaveCount(0);
     await card.getByTestId('sandbox-jump').first().click();
