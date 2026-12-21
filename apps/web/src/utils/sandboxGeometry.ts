@@ -1,6 +1,33 @@
-import type { GeometrySandbox, GraphRange } from './ruleSandbox.ts';
+import type { GeometrySandbox, GraphRange, SandboxParam } from './ruleSandbox.ts';
 
 export type Polynomial = [number, number, number];
+
+const keys = ['a', 'b', 'c'] as const;
+type Coefficient = typeof keys[number];
+type GraphControl = SandboxParam & { id: Coefficient; targets: Coefficient[] };
+
+// Use coefficient slots for local state. Model ids may be aliases, even the
+// name of a different coefficient. Never mutate the model's saved answer.
+export function coefficientControls({ vars, params }: Pick<GeometrySandbox, 'vars' | 'params'>) {
+  const all = keys.map((id): GraphControl => {
+    const binding = vars[id];
+    if (typeof binding === 'string') {
+      // parseGeometry validated every reference. Retain the supplied range and precision.
+      const param = params.find(p => p.id === binding)!;
+      return { ...param, id, targets: [id] };
+    }
+    // Symmetric rails make zero reachable, including for a negative or large fixed term.
+    const radius = Math.min(10_000, Math.max({ a: 3, b: 10, c: 15 }[id], Math.ceil(1.5 * Math.abs(binding))));
+    const step = 10 ** Math.max(-1, Math.ceil(Math.log10(radius / 150)));
+    return { id, label: id, value: binding, min: -radius, max: radius, step, targets: [id] };
+  });
+  const focused = params.map(p => {
+    const targets = keys.filter(key => vars[key] === p.id);
+    return { ...p, id: targets[0], targets };
+  });
+  const extra = all.filter(p => !focused.some(f => f.id === p.id));
+  return { all, focused, extra };
+}
 
 function realRoots(a: number, b: number, c: number): number[] {
   if (a === 0) return b === 0 ? [] : [-c / b];

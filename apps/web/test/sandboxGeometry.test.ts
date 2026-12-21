@@ -2,7 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseRuleSandbox, snapSandboxValue } from '../src/utils/ruleSandbox.ts';
-import { analyzeCurve, curvePath, landmark } from '../src/utils/sandboxGeometry.ts';
+import { analyzeCurve, coefficientControls, curvePath, landmark } from '../src/utils/sandboxGeometry.ts';
 
 const sample = {
   version: 1, kind: 'rule-sandbox', title: '交点', template: 'geometry-2d',
@@ -64,4 +64,23 @@ it('offers only valid shortcuts as coefficients change', () => {
   assert.equal(landmark({ a: 'a', b: -6, c: 'c' }, [2, -6, 8], 'c')?.value, 4.5);
   assert.equal(landmark({ a: 'a', b: -6, c: 'c' }, [0, -6, 8], 'c'), null);
   assert.equal(landmark({ a: 1, b: 'c', c: 'c' }, [1, 1, 1], 'c'), null);
+});
+
+it('builds independent coefficient controls without confusing parameter ids with coefficient names', () => {
+  const { all, focused } = coefficientControls({ ...sample, vars: { a: 1, b: 'c', c: 0 } });
+  assert.deepEqual(all.map(p => [p.id, p.value]), [['a', 1], ['b', 8], ['c', 0]]);
+  assert.deepEqual(focused.map(p => p.id), ['b']);
+  assert.equal(all[1].min, 5);
+  assert.equal(all[1].step, 1);
+  assert.equal(all[2].min < 0 && all[2].max > 0, true);
+  assert.equal(sample.params[0].id, 'c');
+});
+
+it('keeps shared bindings together in focus mode and bounds generated sliders', () => {
+  const { all, focused } = coefficientControls({ ...sample, vars: { a: 'c', b: -10000, c: 'c' } });
+  assert.deepEqual(focused.map(p => p.targets), [['a', 'c']]);
+  assert.deepEqual(all.map(p => p.targets), [['a'], ['b'], ['c']]);
+  assert.equal(all[1].min, -10000);
+  assert.equal(all[1].max, 10000);
+  assert.equal(snapSandboxValue(0, all[1]), 0);
 });

@@ -51,6 +51,9 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
   let change = '';
   if (a !== 0 && a0 !== 0 && a !== a0) {
     change = t(widthChange > 0 ? 'sandbox.narrower' : widthChange < 0 ? 'sandbox.wider' : 'sandbox.sameWidth');
+  } else if (vertex && a === a0 && b !== b0) {
+    const from = fmt(-b0 / (2 * a0)), to = fmt(vertex[0]);
+    if (from !== to) change = t('sandbox.symmetryShift', { from, to });
   } else if (a === a0 && b === b0 && c !== c0) {
     change = t(c > c0 ? 'sandbox.shiftUp' : 'sandbox.shiftDown', { amount: fmt(Math.abs(c - c0)) });
   }

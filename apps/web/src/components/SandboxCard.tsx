@@ -1,11 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { plainAlgebra } from '../utils/markdown';
 import { disambiguateLabels } from '../utils/workSteps';
 import type { ChatMessage } from '../hooks/useChatCore';
 import { SandboxGraph } from './SandboxGraph';
-import { equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
+import { coefficientControls, equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
 import { CodeBlock } from './CodeBlock';
 import {
   clampSandboxValue,
@@ -22,7 +22,7 @@ import {
 
 // Both chat views share the same immutable message. Keep only local UI state
 // for its lifetime, distinguishing identical fences by their position.
-type Adjustment = { values: Record<string, number>; compare: boolean };
+type Adjustment = { values: Record<string, number>; compare: boolean; expanded: boolean };
 const adjustments = new WeakMap<ChatMessage, Map<string, Adjustment>>();
 
 interface Props {
@@ -209,9 +209,8 @@ function ParameterControl({ param, value, fixed = [], onChange }: {
   );
 }
 
-function coefficients(graph: GeometrySandbox, values: Record<string, number>): Polynomial {
-  const get = (n: string | number) => typeof n === 'number' ? n : values[n];
-  return [get(graph.vars.a), get(graph.vars.b), get(graph.vars.c)];
+function coefficients(values: Record<string, number>): Polynomial {
+  return [values.a, values.b, values.c];
 }
 
 function groupSources(sources: SandboxSource[]) {
@@ -236,27 +235,40 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
 }) {
   const { t } = useI18n();
   const handleProseClick = useWikiLinkClick();
-  const initial = useMemo(() => Object.fromEntries(sandbox.params.map(p => [p.id, p.value])), [sandbox]);
+  const controlsId = useId();
+  const graph = sandbox.template === 'geometry-2d' ? sandbox : null;
+  const controls = useMemo(() => graph && coefficientControls(graph), [graph]);
+  const all = controls?.all ?? sandbox.params;
+  const initial = useMemo(() => Object.fromEntries(all.map(p => [p.id, p.value])), [all]);
   const { message, slot } = memory;
   const saved = adjustments.get(message)?.get(slot);
   const [values, setValues] = useState(saved?.values ?? initial);
   const [compare, setCompare] = useState(saved?.compare ?? false);
+  const [expanded, setExpanded] = useState(saved?.expanded ?? false);
   useLayoutEffect(() => {
     const blocks = adjustments.get(message) ?? new Map<string, Adjustment>();
-    blocks.set(slot, { values, compare });
+    blocks.set(slot, { values, compare, expanded });
     adjustments.set(message, blocks);
-  }, [message, slot, values, compare]);
-  const changed = sandbox.params.some(p => values[p.id] !== p.value);
-  const graph = sandbox.template === 'geometry-2d' ? sandbox : null;
+  }, [message, slot, values, compare, expanded]);
+  const changed = all.some(p => values[p.id] !== p.value);
+  const extra = controls?.extra ?? [];
+  const exploring = expanded || extra.some(p => {
+    const linked = controls?.focused.find(f => f.targets.includes(p.id));
+    return values[p.id] !== (linked ? values[linked.id] : p.value);
+  });
+  const graphControls = expanded ? controls?.all : controls?.focused;
+  const visible = graphControls ?? sandbox.params;
   const verdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, values) : null;
   const sources = graph?.sources ?? verdict?.sources ?? [];
   const rows = useMemo(() => groupSources(sources), [sources]);
   const param = sandbox.params[0];
-  const current = graph && coefficients(graph, values);
-  const original = graph && coefficients(graph, initial);
-  const markersFor = (p: SandboxParam): SandboxFixed[] => {
+  const current = graph && coefficients(values);
+  const original = graph && coefficients(initial);
+  const markersFor = (p: SandboxParam, index: number): SandboxFixed[] => {
     if (sandbox.template === 'threshold-axis') return sandbox.fixed;
-    const mark = current && landmark(sandbox.vars, current, p.id);
+    const mark = current && (expanded
+      ? landmark({ a: 'a', b: 'b', c: 'c' }, current, p.id)
+      : landmark(sandbox.vars, current, sandbox.params[index].id));
     if (!mark || mark.value < p.min || mark.value > p.max) return [];
     if (mark.value !== 0 && Math.abs(mark.value) < 1e-8) return [];
     return [{ id: mark.key, label: t('sandbox.' + mark.key), value: mark.value }];
@@ -269,7 +281,9 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
   return (
     <div className="sandbox-card" data-testid="sandbox-card">
       <div className="sandbox-heading">
-        <div className="sandbox-card-title" data-testid="sandbox-title">{sandbox.title}</div>
+        <div className="sandbox-card-title" data-testid="sandbox-title">
+          {exploring ? t('sandbox.exploreTitle') : sandbox.title}
+        </div>
         {graph && <button type="button" aria-pressed={compare} data-testid="sandbox-compare"
           onClick={() => setCompare(!compare)}>{t('sandbox.compare')}</button>}
         <button type="button" data-testid="sandbox-reset" disabled={!changed && !compare}
@@ -280,18 +294,35 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
           <SandboxGraph graph={graph} current={current} initial={original} compare={compare} />
         )}
         <div className="sandbox-controls">
-          {sandbox.params.map(p => (
-            <ParameterControl
-              key={p.id}
-              param={p}
-              value={values[p.id]}
-              fixed={markersFor(p)}
-              onChange={v => {
-                if (graph && Math.abs(v) < 1e-8) v = 0;
-                setValues(prev => prev[p.id] === v ? prev : { ...prev, [p.id]: v });
-              }}
-            />
-          ))}
+          {extra.length > 0 && (
+            <div className="sandbox-explore">
+              <span>{expanded ? t('sandbox.independent') : extra.map(p => p.id + ' = ' + values[p.id]).join(' · ')}</span>
+              <button type="button" data-testid="sandbox-expand" aria-expanded={expanded}
+                aria-controls={controlsId} onClick={() => setExpanded(prev => !prev)}>
+                {t(expanded ? 'sandbox.collapse' : 'sandbox.expand')}
+              </button>
+            </div>
+          )}
+          <div id={controlsId} className={expanded ? 'sandbox-expanded' : undefined}>
+            {visible.map((p, index) => (
+              <ParameterControl
+                key={p.id}
+                param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
+                value={values[p.id]}
+                fixed={markersFor(p, index)}
+                onChange={v => {
+                  if (graph && Math.abs(v) < 1e-8) v = 0;
+                  const targets = graphControls?.[index].targets ?? [p.id];
+                  setValues(prev => {
+                    if (targets.every(key => prev[key] === v)) return prev;
+                    const next = { ...prev };
+                    for (const key of targets) next[key] = v;
+                    return next;
+                  });
+                }}
+              />
+            ))}
+          </div>
         </div>
       </div>
       {verdict && (

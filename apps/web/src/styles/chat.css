@@ -2554,6 +2554,40 @@
 .sandbox-axis-wrap { margin-bottom: 12px; }
 .sandbox-explorer .sandbox-axis-legend { min-height: 30px; }
 .sandbox-explorer .sandbox-controls { min-width: 0; }
+.sandbox-explore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sandbox-explore button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.sandbox-explore button::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.sandbox-explore button[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+.sandbox-explore button:hover { text-decoration: underline; }
+.sandbox-expanded .sandbox-axis-wrap { margin-bottom: 8px; }
+.sandbox-expanded .sandbox-axis-legend { min-height: 22px; }
+.sandbox-expanded .sandbox-axis-legend button { padding: 2px 7px; }
 .sandbox-parameter { font-size: 13px; gap: 5px; }
 .sandbox-parameter span { flex: 1; font-weight: 500; }
 .sandbox-parameter input {
