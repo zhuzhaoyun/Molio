@@ -103,13 +103,26 @@ export interface RuleSandbox {
   defaultVerdict: SandboxDefaultVerdict;
 }
 
+export type GraphRange = [number, number];
+export interface GeometrySandbox {
+  version: 1;
+  kind: 'rule-sandbox';
+  template: 'geometry-2d';
+  title: string;
+  params: SandboxParam[];
+  xRange: GraphRange;
+  yRange: GraphRange;
+  vars: Record<'a' | 'b' | 'c', number | string>;
+  sources: SandboxSource[];
+}
+
 export interface InvalidSandboxVerdict {
   index: number;
   reason: string;
 }
 
 export type ParseRuleSandboxResult =
-  | { ok: true; sandbox: RuleSandbox; invalidVerdicts: InvalidSandboxVerdict[] }
+  | { ok: true; sandbox: RuleSandbox | GeometrySandbox; invalidVerdicts: InvalidSandboxVerdict[] }
   | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -270,6 +283,47 @@ function parseDefaultVerdict(value: unknown): SandboxDefaultVerdict | null {
   };
 }
 
+// Limit both magnitudes and zoom. Coefficients bind only literal numbers or declared ids.
+function graphNumber(n: unknown): n is number {
+  return isFiniteNumber(n) && Math.abs(n) <= 10_000 && (n === 0 || Math.abs(n) >= 1e-8);
+}
+
+function graphRange(r: unknown): r is GraphRange {
+  return Array.isArray(r) && r.length === 2 && r.every(graphNumber) && r[1] - r[0] >= 0.001;
+}
+
+function parseGeometry(data: Record<string, unknown>, title: string): ParseRuleSandboxResult {
+  const { xRange, yRange, vars } = data;
+  const sources = parseSources(data.sources);
+  if (!graphRange(xRange) || !graphRange(yRange) || !sources || !isRecord(vars)) {
+    return { ok: false, error: 'invalid graph viewport, coefficients or sources' };
+  }
+  if (!Array.isArray(data.params) || !data.params.length || data.params.length > 3) {
+    return { ok: false, error: 'geometry-2d requires 1–3 params' };
+  }
+  const params: SandboxParam[] = [];
+  const ids = new Set<string>();
+  for (const raw of data.params) {
+    const p = parseParam(raw);
+    if (!p || ids.has(p.id) || ![p.min, p.max, p.value].every(graphNumber)
+      || !p.step || p.step < 1e-8 || p.step > p.max - p.min) {
+      return { ok: false, error: 'invalid graph parameter' };
+    }
+    params.push(p);
+    ids.add(p.id);
+  }
+  const { a, b, c } = vars;
+  const valid = (n: unknown): n is number | string =>
+    graphNumber(n) || (typeof n === 'string' && ids.has(n));
+  if (!valid(a) || !valid(b) || !valid(c) || params.some(p => ![a, b, c].includes(p.id))) {
+    return { ok: false, error: 'unknown or unbound graph parameter' };
+  }
+  return { ok: true, invalidVerdicts: [], sandbox: {
+    version: 1, kind: 'rule-sandbox', template: 'geometry-2d', title, params,
+    xRange, yRange, vars: { a, b, c }, sources,
+  } };
+}
+
 /**
  * 解析一段 rule-sandbox JSON。
  *
@@ -295,11 +349,13 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
   if (data.kind !== 'rule-sandbox') {
     return { ok: false, error: 'unsupported sandbox kind' };
   }
-  if (data.template !== 'threshold-axis') {
-    return { ok: false, error: 'unsupported sandbox template' };
-  }
   if (!nonEmptyString(data.title) || data.title.trim().length > MAX_SANDBOX_TITLE_CHARS) {
     return { ok: false, error: 'sandbox title is invalid' };
+  }
+
+  if (data.template === 'geometry-2d') return parseGeometry(data, data.title.trim());
+  if (data.template !== 'threshold-axis') {
+    return { ok: false, error: 'unsupported sandbox template' };
   }
 
   // P1 单轴：params 恰好 1 个。
@@ -372,6 +428,23 @@ export function clampSandboxValue(v: number, min: number, max: number): number {
   if (v < min) return min;
   if (v > max) return max;
   return v;
+}
+
+/** Decimal steps are anchored at min. Keep the last, possibly shorter, step reachable. */
+export function snapSandboxValue(input: number, p: SandboxParam): number {
+  const v = clampSandboxValue(input, p.min, p.max);
+  if (v === p.min || v === p.max) return v;
+  const step = p.step ?? (p.max - p.min) / 100;
+  const index = Math.round((v - p.min) / step);
+  if (!Number.isSafeInteger(index)) return v;
+  const nearest = p.min + index * step;
+  if (p.max - v < Math.abs(nearest - v)) return p.max;
+  const decimals = (n: number) => {
+    const [mantissa, exponent] = n.toString().split('e');
+    return (mantissa.split('.')[1]?.length ?? 0) - Number(exponent ?? 0);
+  };
+  const digits = Math.max(0, decimals(p.min), decimals(step));
+  return clampSandboxValue(digits <= 100 ? Number(nearest.toFixed(digits)) : nearest, p.min, p.max);
 }
 
 function compare(left: number, op: SandboxOp, right: number): boolean {

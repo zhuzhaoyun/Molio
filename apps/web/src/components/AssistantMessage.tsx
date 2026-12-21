@@ -56,6 +56,8 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   const vaultId = useActiveVaultId();
   const selectMode = useSelectMode();
   const selected = useIsSelected(message.id);
+  const askSandbox = selectMode || message.streaming || conversationRunning || paperSubmitDisabled
+    ? undefined : onSubmitForm;
 
   // Check if the message has an AskUserQuestion tool — suppress the markdown
   // fallback text that duplicates the interactive card.
@@ -156,6 +158,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       {processSandboxSegments.map((seg, i) => (
         <SandboxCard
           key={`process-sandbox-${i}`}
+          onAsk={askSandbox}
           raw={seg.raw}
           complete
           streaming={false}
@@ -247,6 +250,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
             if (seg.type === 'sandbox') {
               return (
                 <SandboxCard
+                  onAsk={askSandbox}
                   key={i}
                   raw={seg.raw}
                   complete={seg.complete}

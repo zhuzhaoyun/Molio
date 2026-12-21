@@ -2480,46 +2480,117 @@
   outline-offset: 2px;
 }
 
-/* ── rule-sandbox 交互块（threshold-axis）──────────────────────────── */
+/* ── rule-sandbox 交互块──────────────────────────── */
 .sandbox-card {
   margin: 12px 0;
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
-.sandbox-card-title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 14px;
+.sandbox-footer { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.sandbox-footer .sandbox-sources { flex: 1 1 150px; min-width: 0; }
+.sandbox-ask:disabled { opacity: .55; cursor: default; }
+@container (max-width: 350px) {
+  .sandbox-heading .sandbox-card-title { flex-basis: 100%; }
+  .sandbox-heading { gap: 6px; }
 }
+@container (min-width: 650px) {
+  .sandbox-explorer {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(220px, 1fr);
+    gap: 24px;
+    align-items: center;
+  }
+}
+
+.sandbox-heading, .sandbox-parameter, .sandbox-formulas, .sandbox-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.sandbox-heading { margin-bottom: 12px; }
+.sandbox-card-title { font-size: 15px; font-weight: 600; flex: 1 1 120px; }
+.sandbox-heading button, .sandbox-axis-legend button, .sandbox-ask {
+  font-size: 12px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 9px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.sandbox-heading button:disabled { opacity: .48; cursor: default; }
+.sandbox-heading button:is([aria-pressed="true"],:enabled:hover),
+.sandbox-axis-legend button:hover, .sandbox-ask:enabled:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.sandbox-ask { margin-top: 12px; color: var(--accent); }
+.sandbox-graph {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  margin-bottom: 12px;
+}
+.sandbox-graph svg { display: block; }
+.sandbox-graph .axis { stroke: var(--text-muted); }
+.sandbox-graph .grid { stroke: var(--border); stroke-opacity: .65; }
+.sandbox-graph text { font: 11px system-ui; fill: var(--text-muted); }
+.sandbox-formulas, .sandbox-summary {
+  padding: 10px 14px;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.sandbox-formulas strong { font-size: 16px; color: var(--accent); }
+.sandbox-formulas span::before { content: ''; display: inline-block; vertical-align: middle; width: 22px; border-top: 2px dashed; margin-right: 6px; }
+.sandbox-summary { min-height: 62px; border-top: 1px solid var(--border); }
+.sandbox-summary strong { color: var(--text); font-size: 13px; }
 .sandbox-axis-wrap { margin-bottom: 12px; }
+.sandbox-explorer .sandbox-axis-legend { min-height: 30px; }
+.sandbox-explorer .sandbox-controls { min-width: 0; }
+.sandbox-parameter { font-size: 13px; gap: 5px; }
+.sandbox-parameter span { flex: 1; font-weight: 500; }
+.sandbox-parameter input {
+  width: 86px;
+  max-width: 50%;
+  text-align: right;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 5px;
+}
+.sandbox-parameter input:focus { outline: 2px solid var(--accent); }
 .sandbox-axis {
   position: relative;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--border);
+  height: 30px;
   cursor: pointer;
-  touch-action: none;
-  margin: 22px 8px 0;
+  touch-action: pan-y;
+  user-select: none;
+  margin: 0 10px;
+}
+.sandbox-axis::before {
+  content: '';
+  position: absolute;
+  inset: 13px 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--accent) var(--position), var(--border) var(--position));
 }
 .sandbox-marker {
   position: absolute;
-  top: -3px;
+  top: 9px;
   width: 2px;
   height: 12px;
   background: var(--text-muted);
   transform: translateX(-1px);
   pointer-events: none;
-}
-.sandbox-marker-label {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
 }
 .sandbox-handle {
   position: absolute;
@@ -2538,13 +2609,12 @@
 .sandbox-axis-legend {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  margin-top: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 12px;
   color: var(--text-muted);
 }
-.sandbox-axis-label { color: var(--text); font-weight: 500; }
 .sandbox-verdict {
   padding: 10px 12px;
   border-radius: var(--radius-sm);

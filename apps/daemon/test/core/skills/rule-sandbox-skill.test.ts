@@ -29,6 +29,18 @@ describe('bundled rule-sandbox skill', () => {
     assert.ok(parsed.instructions.includes('训练记忆'), 'must forbid generating from training memory');
   });
 
+  it('includes a sourced graph example and advertises parameter adjustment', () => {
+    const file = path.join(resolveSkillsSourceDir(), 'rule-sandbox', 'SKILL.md');
+    const skill = parseSkillMd(fs.readFileSync(file, 'utf8'));
+    assert.match(skill.description, /调参/);
+    const examples = [...skill.instructions.matchAll(/^```rule-sandbox\r?\n([\s\S]*?)\r?\n```/gm)]
+      .map(match => JSON.parse(match[1]!));
+    const graph = examples.find(example => example.template === 'geometry-2d');
+    assert.ok(graph?.sources[0].path);
+    assert.equal(graph.vars.c, graph.params[0].id);
+    assert.ok(examples.some(example => example.template === 'threshold-axis'));
+  });
+
   it('documents the single-param rule and the plain-number condition values', () => {
     const file = path.join(resolveSkillsSourceDir(), 'rule-sandbox', 'SKILL.md');
     const parsed = parseSkillMd(fs.readFileSync(file, 'utf8'));

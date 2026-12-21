@@ -48,6 +48,21 @@ const SECOND_SANDBOX_JSON = {
   fixed: [{ id: 'threshold', label: '报警线', value: 60 }],
 };
 
+const GRAPH = {
+  version: 1, kind: 'rule-sandbox', template: 'geometry-2d', title: '抛物线与 x 轴的交点',
+  params: [
+    { id: 'a', label: '二次项系数 a', min: -2, max: 2, step: 0.1, value: 1 },
+    { id: 'c', label: '常数项 c', min: 5, max: 13, step: 1, value: 8 },
+  ],
+  xRange: [-1, 7], yRange: [-5, 12],
+  vars: { a: 'a', b: -6, c: 'c' },
+  sources: [{ path: 'notes/函数.md' }],
+};
+
+function fence(data: unknown) {
+  return ['```rule-sandbox', JSON.stringify(data), '```'].join('\n');
+}
+
 function scriptFor(markdown: string) {
   return [
     { type: 'status', label: 'running' },
@@ -161,6 +176,99 @@ test.describe('Rule sandbox interaction block', () => {
 
     await expect(handle).toHaveAttribute('aria-valuenow', '100');
     await expect(page.locator('[data-testid="sandbox-verdict"]')).toHaveAttribute('data-tone', 'error');
+  });
+
+  test('pointer respects the same step as the keyboard, including small decimals', async ({ page }) => {
+    const data = {
+      ...SANDBOX_JSON,
+      params: [{ id: 'load', label: '电流', min: 0, max: 0.4, value: 0.22, unit: 'A', step: 0.001 }],
+      fixed: [{ id: 'threshold', label: '临界值', value: 0.224 }],
+    };
+    await mockChatRun(page, { script: scriptFor(fence(data)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示电流');
+    const axis = page.getByTestId('sandbox-axis');
+    const box = (await axis.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5605, box.y + box.height / 2);
+    await page.mouse.up();
+    const handle = page.getByTestId('sandbox-handle');
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.224');
+    await expect(page.getByTestId('sandbox-verdict')).toHaveAttribute('data-tone', 'ok');
+    await handle.press('ArrowRight');
+    await expect(handle).toHaveAttribute('aria-valuetext', '0.225A');
+    await expect(page.getByTestId('sandbox-verdict')).toHaveAttribute('data-tone', 'error');
+    await page.getByTestId('sandbox-jump').click();
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.224');
+    await page.getByTestId('sandbox-reset').click();
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.22');
+  });
+
+  test('graph tracks two roots, tangent, no roots, comparison and reset', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示交点');
+    const card = page.getByTestId('sandbox-card');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(2);
+    const curve = card.getByTestId('sandbox-curve');
+    const initial = await curve.getAttribute('d');
+    const slider = card.getByTestId('sandbox-handle').last();
+    await card.getByTestId('sandbox-jump').last().click();
+    await expect(slider).toHaveAttribute('aria-valuenow', '9');
+    await expect(curve).not.toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    await expect(card.getByTestId('sandbox-summary')).toContainText('x = 3');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(card.getByTestId('sandbox-baseline')).toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-ask')).toBeEnabled();
+    const chartBox = (await card.getByRole('img').boundingBox())!;
+    const sliderBox = (await slider.boundingBox())!;
+    expect(sliderBox.x).toBeGreaterThan(chartBox.x + chartBox.width);
+    await card.evaluate(el => el.style.width = '326px');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const narrowChart = (await card.getByRole('img').boundingBox())!;
+    expect((await slider.boundingBox())!.y).toBeGreaterThan(narrowChart.y + narrowChart.height);
+    await slider.press('ArrowRight');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(0);
+    await card.getByTestId('sandbox-jump').first().click();
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    await expect(card.getByTestId('sandbox-jump')).toHaveCount(1);
+    await card.getByTestId('sandbox-reset').click();
+    await expect(curve).toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-source')).toHaveAttribute('data-file-path', 'notes/函数.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
+  test('drag through zero, edit precisely, then explicitly ask about the new values', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示开口');
+    const card = page.getByTestId('sandbox-card').first();
+    const axis = card.getByTestId('sandbox-axis').first();
+    await axis.scrollIntoViewIfNeeded();
+    const box = (await axis.boundingBox())!;
+    await page.mouse.move(box.x + box.width * .75, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(card.getByTestId('sandbox-equation')).toContainText('−6x + 8');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    const input = card.getByTestId('sandbox-input').first();
+    await input.fill('-1.5');
+    await input.press('Enter');
+    await expect(card.getByTestId('sandbox-equation')).toContainText('−1.5x²');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    await expect(page.getByTestId('user-message').last()).toContainText('−1.5x²');
+  });
+
+  test('untrusted graph data falls back without affecting adjacent cards', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence({ ...GRAPH, vars: { a: 'unknown', b: 0, c: 'c' } }) + '\n\n' + SANDBOX_MARKDOWN) });
+    await gotoHome(page);
+    await sendMessage(page, '演示');
+    await expect(page.getByTestId('codeblock')).toContainText('unknown');
+    await expect(page.getByTestId('sandbox-card')).toHaveCount(1);
   });
 
   test('invalid JSON degrades to a code block', async ({ page }) => {
