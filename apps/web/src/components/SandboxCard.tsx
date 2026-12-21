@@ -1,6 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
+import { plainAlgebra } from '../utils/markdown';
+import { disambiguateLabels } from '../utils/workSteps';
+import type { ChatMessage } from '../hooks/useChatCore';
 import { SandboxGraph } from './SandboxGraph';
 import { equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
 import { CodeBlock } from './CodeBlock';
@@ -8,7 +11,8 @@ import {
   clampSandboxValue,
   snapSandboxValue,
   evaluateRuleSandbox,
-  parseRuleSandbox,
+  type ParseRuleSandboxResult,
+  type SandboxSource,
   type SandboxFixed,
   type SandboxParam,
   type GeometrySandbox,
@@ -16,7 +20,14 @@ import {
   type RuleSandbox,
 } from '../utils/ruleSandbox';
 
+// Both chat views share the same immutable message. Keep only local UI state
+// for its lifetime, distinguishing identical fences by their position.
+type Adjustment = { values: Record<string, number>; compare: boolean };
+const adjustments = new WeakMap<ChatMessage, Map<string, Adjustment>>();
+
 interface Props {
+  memory: { message: ChatMessage; slot: string };
+  parsed: ParseRuleSandboxResult | undefined;
   /** 围栏内的原始 JSON 文本。 */
   raw: string;
   /** 围栏是否已闭合。 */
@@ -27,9 +38,8 @@ interface Props {
 }
 
 /** Local-only adjustments. Only an explicit follow-up sends the selected values. */
-export function SandboxCard({ raw, complete, streaming, onAsk }: Props) {
+export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed }: Props) {
   const { t } = useI18n();
-  const parsed = useMemo(() => complete ? parseRuleSandbox(raw) : null, [complete, raw]);
 
   // 流式中围栏还没闭合：显示占位，不解析半截 JSON。
   if (streaming && !complete) {
@@ -57,7 +67,7 @@ export function SandboxCard({ raw, complete, streaming, onAsk }: Props) {
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，
   // 不会把上一块的取值残留过来。
-  return <SandboxBody key={raw} sandbox={parsed.sandbox} invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} />;
+  return <SandboxBody key={raw} memory={memory} sandbox={parsed.sandbox} invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} />;
 }
 
 function ParameterControl({ param, value, fixed = [], onChange }: {
@@ -204,7 +214,22 @@ function coefficients(graph: GeometrySandbox, values: Record<string, number>): P
   return [get(graph.vars.a), get(graph.vars.b), get(graph.vars.c)];
 }
 
-function SandboxBody({ sandbox, invalidVerdicts, onAsk }: {
+function groupSources(sources: SandboxSource[]) {
+  const byPath = new Map<string, Set<string>>();
+  for (const { path, quote } of sources) {
+    const quotes = byPath.get(path) ?? new Set<string>();
+    if (quote) quotes.add(plainAlgebra(quote));
+    byPath.set(path, quotes);
+  }
+  const rows = Array.from(byPath, ([path, quotes]) => ({
+    path, label: path.split('/').pop() || path, quotes: [...quotes],
+  }));
+  disambiguateLabels(rows);
+  return rows;
+}
+
+function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
+  memory: Props['memory'];
   sandbox: RuleSandbox | GeometrySandbox;
   invalidVerdicts: InvalidSandboxVerdict[];
   onAsk?: Props['onAsk'];
@@ -212,12 +237,20 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk }: {
   const { t } = useI18n();
   const handleProseClick = useWikiLinkClick();
   const initial = useMemo(() => Object.fromEntries(sandbox.params.map(p => [p.id, p.value])), [sandbox]);
-  const [values, setValues] = useState(initial);
-  const [compare, setCompare] = useState(false);
+  const { message, slot } = memory;
+  const saved = adjustments.get(message)?.get(slot);
+  const [values, setValues] = useState(saved?.values ?? initial);
+  const [compare, setCompare] = useState(saved?.compare ?? false);
+  useLayoutEffect(() => {
+    const blocks = adjustments.get(message) ?? new Map<string, Adjustment>();
+    blocks.set(slot, { values, compare });
+    adjustments.set(message, blocks);
+  }, [message, slot, values, compare]);
   const changed = sandbox.params.some(p => values[p.id] !== p.value);
   const graph = sandbox.template === 'geometry-2d' ? sandbox : null;
   const verdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, values) : null;
   const sources = graph?.sources ?? verdict?.sources ?? [];
+  const rows = useMemo(() => groupSources(sources), [sources]);
   const param = sandbox.params[0];
   const current = graph && coefficients(graph, values);
   const original = graph && coefficients(graph, initial);
@@ -297,17 +330,18 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk }: {
         {sources.length > 0 && (
           <div className="sandbox-sources" data-testid="sandbox-sources" onClick={handleProseClick}>
             <div className="quiz-section-label">{t('quiz.sources')}</div>
-            {sources.map((source, sourceIndex) => (
-              <div className="quiz-source-row" key={`${source.path}-${sourceIndex}`}>
+            {rows.map(source => (
+              <div className="quiz-source-row" key={source.path}>
                 <button
                   type="button"
                   className="kb-wiki-link quiz-source"
                   data-testid="sandbox-source"
                   data-file-path={source.path}
+                  title={source.path}
                 >
-                  {source.path}
+                  {source.label.replace(/\.md$/i, '') || source.path}
                 </button>
-                {source.quote && <span className="quiz-source-quote">{source.quote}</span>}
+                {source.quotes.map(quote => <span key={quote} className="quiz-source-quote">{quote}</span>)}
               </div>
             ))}
           </div>

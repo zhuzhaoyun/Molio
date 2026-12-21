@@ -45,6 +45,15 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
   const status = coincident ? 'coincident' : roots.length === 2 ? 'two' :
     roots.length === 0 ? 'none' : vertex ? 'tangent' : 'one';
   const summary = t('sandbox.' + status) + (roots.length ? ' · x = ' + roots.map(fmt).join(', ') : '');
+  const [a, b, c] = current;
+  const [a0, b0, c0] = initial;
+  const widthChange = Math.abs(a) - Math.abs(a0);
+  let change = '';
+  if (a !== 0 && a0 !== 0 && a !== a0) {
+    change = t(widthChange > 0 ? 'sandbox.narrower' : widthChange < 0 ? 'sandbox.wider' : 'sandbox.sameWidth');
+  } else if (a === a0 && b === b0 && c !== c0) {
+    change = t(c > c0 ? 'sandbox.shiftUp' : 'sandbox.shiftDown', { amount: fmt(Math.abs(c - c0)) });
+  }
   const visibleRoots = roots.filter(r => inside(r, xRange) && inside(0, yRange));
   const showVertex = vertex && inside(vertex[0], xRange) && inside(vertex[1], yRange);
   return (
@@ -84,6 +93,7 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
       <div className="sandbox-summary" aria-live="polite" data-testid="sandbox-summary">
         <strong>{summary}</strong>
         <span>{t('sandbox.' + shape)}{vertex && ` · ${t('sandbox.vertex')} (${fmt(vertex[0])}, ${fmt(vertex[1])})`}</span>
+        {change && <span>{change}</span>}
         {(!path || visibleRoots.length < roots.length) &&
           <span>{t(!path ? 'sandbox.outside' : 'sandbox.rootsOutside')}</span>}
       </div>

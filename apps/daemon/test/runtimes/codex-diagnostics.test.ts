@@ -14,6 +14,9 @@ const diagnostics = [
   "- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.",
   "- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.",
   "2026-12-16T07:11:47.783957Z  WARN codex_skills::interface: ignoring interface.icon_small: icon path with '..' must resolve under plugin assets/",
+  '2026-12-21T16:19:32.155329Z  WARN codex_sandboxing::violation: recorded sandbox violation: resource=filesystem backend=seatbelt reason=policy_denied path=unknown',
+  // An individual image tool can fail while Codex still completes the answer.
+  '2026-12-21T16:13:18.634930Z ERROR codex_core::tools::router: error=unable to process image: invalid or unsupported image data',
   '2026-12-16T07:11:47.695255Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out',
 ];
 
@@ -27,6 +30,9 @@ describe('Codex non-interactive startup diagnostics', () => {
   it('preserves actual errors in the same chunk and leaves other agents alone', () => {
     const errors = [
       'ERROR: approval request rejected',
+      '2026-12-21T16:19:32.155329Z ERROR codex_sandboxing::violation: failed to initialize sandbox',
+      '2026-12-21T16:13:18.634930Z ERROR codex_core::tools::router: error=access denied',
+      'unable to process image: invalid or unsupported image data',
       '2026-12-16T07:11:47.695255Z ERROR codex_models_manager::manager: failed to refresh available models: 401 Unauthorized',
       '- To continue, log in again.',
     ];

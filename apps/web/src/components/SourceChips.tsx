@@ -19,6 +19,7 @@ import { FileIcon, ExternalLinkIcon, ChevronIcon } from './icons';
 interface Props {
   tools: ToolEvent[];
   guide?: boolean;
+  graphSources?: ReadonlySet<string>;
 }
 
 /** ≤ 此数量保持平铺（轻场景与旧形态逐像素一致） */
@@ -30,7 +31,7 @@ const PAGE_LIMIT = 12;
 /** 其余层的展示顺序：先「产物类」（库内过程痕迹），再「不可用的」（库外 / 检索路径）。 */
 const BUCKET_ORDER: InlineBucket[] = ['media', 'process-dir', 'meta', 'outside', 'pattern'];
 
-export function SourceChips({ tools, guide }: Props) {
+export function SourceChips({ tools, guide, graphSources }: Props) {
   const { t } = useI18n();
   // vaultId 用 store 的 id（列表未加载时也有值 —— 旧行为如此）；
   // vaultPath 只用来判「库内/库外」与归一化路径，列表未加载时为 null → 不判库外（保守）。
@@ -40,8 +41,8 @@ export function SourceChips({ tools, guide }: Props) {
   const { openFile } = useFileNavigation();
 
   const sources = useMemo(
-    () => groupInlineSources(tools, { vaultPath }),
-    [tools, vaultPath],
+    () => groupInlineSources(tools, { vaultPath, graphSources: guide ? undefined : graphSources }),
+    [tools, vaultPath, guide, graphSources],
   );
   const [folded, setFolded] = useState(false);
   const [allPrimary, setAllPrimary] = useState(false);

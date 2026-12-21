@@ -96,6 +96,27 @@ describe('Multi-turn message ordering', () => {
     assert.deepEqual(mockRunManager.operations, []);
   });
 
+  it('allows a fresh run after a single-turn answer, even before the child exits', async () => {
+    const info = { status: 'running', agentId: 'codex', lastStopReason: '' };
+    mockRunManager.getRunInfo = () => info;
+    const follow = async () => {
+      const res = await app.request('/api/runs/live/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'why?' }),
+      });
+      assert.equal(res.status, 409);
+      return (await res.json() as { error: { code: string } }).error.code;
+    };
+    assert.equal(await follow(), 'RUN_BUSY');
+    info.lastStopReason = 'tool_use';
+    assert.equal(await follow(), 'RUN_BUSY');
+    info.lastStopReason = 'end_turn';
+    assert.equal(await follow(), 'RUN_INACTIVE');
+    info.agentId = 'claude';
+    assert.equal(await follow(), 'RUN_BUSY');
+    assert.deepEqual(mockRunManager.operations, []);
+  });
+
   it('should persist assistant reply before user message when sending follow-up', async () => {
     // Setup: create a conversation and register a mock run
     const conversation = conversations.createDesktopConversation('test');

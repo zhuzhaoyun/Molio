@@ -205,6 +205,64 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(handle).toHaveAttribute('aria-valuenow', '0.22');
   });
 
+  test('retains slider and comparison across panel and full screen, per block', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH) + '\n\n' + fence(GRAPH)) });
+    await page.goto('/knowledge?vault=' + VAULT_ID);
+    await page.getByTestId('kb-btn-ask-tab').click();
+    await sendMessage(page, '演示交点');
+    const cards = page.getByTestId('sandbox-card');
+    const slider = cards.first().getByTestId('sandbox-handle').last();
+    await cards.first().getByTestId('sandbox-jump').last().click();
+    await cards.first().getByTestId('sandbox-compare').click();
+    await page.getByTestId('kb-chat-fullscreen').click();
+    await expect(page.getByTestId('home-minimize-btn')).toBeVisible();
+    await expect(slider).toHaveAttribute('aria-valuenow', '9');
+    await expect(cards.first().getByTestId('sandbox-baseline')).toHaveCount(1);
+    await expect(cards.last().getByTestId('sandbox-handle').last()).toHaveAttribute('aria-valuenow', '8');
+    await slider.press('ArrowRight');
+    await page.getByTestId('home-minimize-btn').click();
+    await expect(page.getByTestId('kb-chat-fullscreen')).toBeVisible();
+    await expect(slider).toHaveAttribute('aria-valuenow', '10');
+    await expect(cards.first().getByTestId('sandbox-ask')).toHaveAttribute('title', /6x \+ 10/);
+  });
+
+  test('shows readable algebra and document citations for Codex shell reads', async ({ page }) => {
+    const command = `/bin/zsh -lc 'cat notes/函数.md notes/扩展.md wiki/INDEX.md; cat .agents/skills/rule-sandbox/SKILL.md'`;
+    const graph = { ...GRAPH, sources: [
+      { path: 'notes/函数.md', quote: '$a>0$ 时向上' },
+      { path: 'notes/函数.md', quote: '$a<0$ 时向下' },
+    ] };
+    await mockChatRun(page, { script: [
+      { type: 'tool_use', id: 'r1', name: 'Bash', input: { command } },
+      { type: 'tool_result', toolUseId: 'r1', content: 'ok' },
+      ...scriptFor(String.raw`拖动 \(c\) 看 \(y=x^2-6x+c\) 的变化。交点为 \((2,0)、(4,0)\)。` + '\n\n' + fence(graph)),
+    ] });
+    await gotoHome(page);
+    await sendMessage(page, '演示函数');
+    await expect(page.getByTestId('source-chip')).toHaveAttribute('title', 'notes/扩展.md');
+    await expect(page.getByTestId('sandbox-sources')).toContainText('a>0 时向上');
+    await expect(page.getByTestId('sandbox-sources')).toContainText('a<0 时向下');
+    await expect(page.getByTestId('sandbox-source')).toHaveText('函数');
+    await expect(page.getByTestId('assistant-prose')).toContainText('拖动 c 看 y=x²-6x+c 的变化。交点为 (2,0)、(4,0)。');
+  });
+
+  test('explains width, sign and the zero case while moving a', async ({ page }) => {
+    const graph = { ...GRAPH, params: [GRAPH.params[0]], vars: { a: 'a', b: 0, c: 0 } };
+    await mockChatRun(page, { script: scriptFor(fence(graph)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示开口');
+    const slider = page.getByTestId('sandbox-handle');
+    const summary = page.getByTestId('sandbox-summary');
+    await slider.press('ArrowLeft');
+    await expect(summary).toContainText('开口变宽');
+    await slider.press('Home');
+    await expect(summary).toContainText('开口变窄');
+    await expect(summary).toContainText('开口向下');
+    await page.getByTestId('sandbox-jump').click();
+    await expect(summary).toContainText('与 x 轴重合');
+    await expect(summary).not.toContainText('开口');
+  });
+
   test('graph tracks two roots, tangent, no roots, comparison and reset', async ({ page }) => {
     await mockChatRun(page, { script: scriptFor(fence(GRAPH)) });
     await gotoHome(page);
@@ -219,6 +277,7 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(curve).not.toHaveAttribute('d', initial!);
     await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
     await expect(card.getByTestId('sandbox-summary')).toContainText('x = 3');
+    await expect(card.getByTestId('sandbox-summary')).toContainText('上移 1 个单位');
     await card.getByTestId('sandbox-compare').click();
     await expect(card.getByTestId('sandbox-baseline')).toHaveAttribute('d', initial!);
     await expect(card.getByTestId('sandbox-ask')).toBeEnabled();
