@@ -1,0 +1,84 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+export const DAY = 86_400_000;
+export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export const stat = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false });
+
+// Do not follow symlinks, junctions or alternate streams inside an owned root.
+// Recheck every component synchronously immediately before unlink.
+export function regular(root: string, relative: string) {
+  const parts = relative.split('/');
+  if (!stat(root)?.isDirectory() || parts.some((p) => !p || /[\\:\x00-\x1f]|[. ]$/.test(p))) return;
+  let dir = root;
+  for (const part of parts.slice(0, -1)) {
+    dir = path.join(dir, part);
+    if (!stat(dir)?.isDirectory()) return;
+  }
+  const file = path.join(dir, parts.at(-1)!);
+  const info = stat(file);
+  if (info?.isFile() && info.nlink === 1) return { file, info };
+}
+
+export async function hashFile(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+export async function diskBytes(root: string): Promise<number> {
+  const info = await fs.promises.lstat(root).catch(() => undefined);
+  if (!info) return 0;
+  if (info.isFile()) return info.size;
+  if (!info.isDirectory()) return 0;
+  let total = 0;
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      const file = path.join(dir, e.name);
+      if (e.isDirectory()) stack.push(file);
+      else if (e.isFile()) total += (await fs.promises.lstat(file).catch(() => null))?.size ?? 0;
+    }
+  }
+  return total;
+}
+
+export class Sweep {
+  bytes = 0;
+  failed = 0;
+  pending = 0;
+  constructor(
+    readonly now: number,
+    readonly enabled: () => boolean,
+    readonly preview = false,
+  ) {}
+
+  remove(root: string, relative: string, original: fs.Stats): boolean {
+    const next = regular(root, relative);
+    if (!next || !this.enabled()) return false;
+    const { info, file } = next;
+    if (
+      info.dev !== original.dev ||
+      info.ino !== original.ino ||
+      info.size !== original.size ||
+      info.ctimeMs !== original.ctimeMs ||
+      info.mtimeMs !== original.mtimeMs
+    )
+      return false;
+    if (!this.preview) fs.unlinkSync(file);
+    this.bytes += info.size;
+    return true;
+  }
+}
+
+export async function freeBytes(dir: string) {
+  try {
+    const s = await fs.promises.statfs(dir);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}

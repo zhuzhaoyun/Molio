@@ -191,7 +191,9 @@ export async function reindexVault(
 ): Promise<{ indexed: number; removed: number }> {
   const maxTotal = opts.maxTotal ?? MAX_TOTAL;
   const yieldEvery = opts.yieldEvery ?? INDEX_YIELD_EVERY_FILES;
-  const shouldStop = opts.shouldStop ?? (() => false);
+  const registered = getVault(db, vaultId);
+  let removedDuringBuild = false;
+  const shouldStop = () => removedDuringBuild || !!opts.shouldStop?.();
   const seen = new Set<string>();
   let indexed = 0;
   let processed = 0;
@@ -202,6 +204,8 @@ export async function reindexVault(
     if (yieldEvery <= 0) return;
     if (forceCountStep || Date.now() - sliceStart >= MAX_SLICE_MS) {
       await yieldToEventLoop();
+      // A vault may have been unregistered while HTTP handlers had the floor.
+      if (registered && (!db.open || getVault(db, vaultId)?.path !== registered.path)) removedDuringBuild = true;
       sliceStart = Date.now();
     }
   };

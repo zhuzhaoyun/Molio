@@ -38,6 +38,7 @@ interface VoiceAPI {
 }
 
 interface DesktopAPI {
+  moveDatabase?: () => Promise<void>;
   fileReview?: {
     onChanged?(listener: (vaultId: string) => void): () => void;
     preview(conversationId: string, raw: string): Promise<import('../components/FileReview').FilePreview>;

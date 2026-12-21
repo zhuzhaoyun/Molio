@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import type Database from 'better-sqlite3';
+import { StorageCleanupService } from './core/storage/service.js';
+import { storageRoutes } from './routes/storage.js';
 import { RunManager } from './core/RunManager.js';
 import { openDatabase, closeDatabase } from './core/db.js';
 import { agentsRoutes } from './routes/agents.js';
@@ -30,7 +32,7 @@ import { FeishuService } from './core/feishu/service.js';
 import { ConversationService } from './core/conversations/service.js';
 import { listExternalRoots } from './core/db.js';
 import { createKnowledgeServices } from './knowledge-services.js';
-import { createVecSide, ensureVecIndexed, getSharedEmbedder, queueVecBuild } from './core/vault-vec.js';
+import { createVecSide, ensureVecIndexed, getSharedEmbedder, queueVaultVecBuild } from './core/vault-vec.js';
 import { initVecPreload, isVecDisabled } from './core/vec-preload.js';
 import { vecPreloadRoutes } from './routes/vec-preload.js';
 import { disposeVaultWorkers } from './core/vault-worker.js';
@@ -39,6 +41,7 @@ import { preloadRoutes } from './routes/preload.js';
 
 export const runManager = new RunManager();
 export const db: Database.Database = openDatabase();
+export const storage = new StorageCleanupService(db, runManager);
 export const conversationService = new ConversationService(db);
 export const weixinService = new WeixinService(runManager, conversationService, db);
 export const feishuService = new FeishuService(runManager, conversationService, db);
@@ -48,7 +51,7 @@ export const { vaultWatcher, vaultIndexSweeper, graphCache, treeCache } = create
 initVecPreload({
   listVaults: () => db.prepare('SELECT id, path FROM vaults').all() as Array<{ id: string; path: string }>,
   ensureIndex: (vaultId, vaultPath) =>
-    queueVecBuild(() => ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), {})),
+    queueVaultVecBuild(db, vaultId, () => ensureVecIndexed(db, vaultId, vaultPath, getSharedEmbedder(), {})),
   __resetEmbedder: () => getSharedEmbedder().resetFailed(),
 });
 export const preloadManager = createPreloadManager();
@@ -96,6 +99,7 @@ app.get('/api/health', (c) => {
 // so we can flush in-flight assistant replies to the database.
 app.post('/api/shutdown', async (c) => {
   console.log('Shutdown requested by desktop shell, flushing active runs...');
+  storage.stop();
   cleanupAllBridges();
   weixinService.stop();
   await feishuService.stop();
@@ -111,6 +115,7 @@ app.post('/api/shutdown', async (c) => {
 
 
 // Routes
+app.route('/api/storage', storageRoutes(storage));
 app.route('/api/agents', agentsRoutes(runManager));
 app.route('/api/runs', runsRoutes(db, runManager, conversationService));
 app.route('/api/runs', eventsRoutes(runManager));
@@ -176,6 +181,7 @@ function gracefulShutdown(): void {
     clearTimeout(graphWarmTimer);
     graphWarmTimer = null;
   }
+  storage.stop();
   cleanupAllBridges();
   weixinService.stop();
   void vaultWatcher.stop();

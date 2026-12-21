@@ -1,72 +1,123 @@
-// build-lock.mjs — 双会话构建互斥锁（防同一 vault 并行构建互相覆盖）
-// 用法:
-//   node build-lock.mjs acquire <label> [--vault <dir>]  构建开始前调用
-//   node build-lock.mjs release <label> [--vault <dir>]  构建结束/失败后调用
-//   node build-lock.mjs status  [--vault <dir>]          只读查看锁
-//
-// 所有权模型：label 声明式，不用 PID。
-//   CLI 调用每次都是短命进程，写成文件的 PID 在进程退出后立即"死亡"，
-//   若靠 PID 判定 stale 会误放行并发会话（第二个 acquire 把第一个的锁当垃圾接管）。
-//   因此锁文件只认 label：
-//     acquire <label>：LOCK 存同 label → 重入，直接续持（exit 0）
-//                       LOCK 存异 label → 拒绝（exit 1，报谁在锁）
-//                       无 LOCK          → 立锁（exit 0）
-//     release <label>：LOCK 存同 label → 删除（exit 0）
-//                       LOCK 存异 label → 拒绝（exit 1）
-//                       无 LOCK          → no-op（exit 0）
-//   崩溃遗留的异 label 锁：人工或主 agent 确认后 `--force` 强制接管；保守不自动覆盖。
-// 零 LLM，确定性。
+// A lock is held across short-lived CLI invocations. Releasing it after
+// failure must never authorize removal of resumable work.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, resolveVault, buildDir } from './lib/cli.mjs';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parseArgs, resolveVault } from './lib/cli.mjs';
+import { baseDir, workspace, recordGenerated } from './lib/workspace.mjs';
 
 const opts = parseArgs(process.argv.slice(2));
 const [cmd, label] = opts._;
-if (!cmd || !['acquire', 'release', 'status'].includes(cmd)) {
-  console.error('用法: node build-lock.mjs acquire|release <label> | status [--vault <dir>]');
-  process.exit(1);
-}
-
 const vault = resolveVault(opts);
-const wd = buildDir(vault);
-const lockFile = path.join(wd, 'LOCK');
-fs.mkdirSync(wd, { recursive: true });
-
-function readLock() {
-  try {
-    return JSON.parse(fs.readFileSync(lockFile, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-if (cmd === 'status') {
-  console.log(JSON.stringify(readLock(), null, 2));
-  process.exit(0);
-}
-
-if (cmd === 'acquire') {
-  if (!label) { console.error('acquire 需要 <label>（会话标识，如 build 红楼梦全本-0815）'); process.exit(1); }
-  const existing = readLock();
-  if (existing && existing.label !== label && !opts.force) {
-    console.error(`构建被占用：label="${existing.label}" 于 ${existing.started} 开始。
-另一会话正在此库构建。确认其已结束/崩溃后，可用同一 label release 或用 --force 强制接管（覆盖）：`);
-    process.exit(1);
-  }
-  const me = { label, started: new Date().toISOString() };
-  fs.writeFileSync(lockFile, JSON.stringify(me, null, 2));
-  console.log(JSON.stringify({ acquired: true, lock: me, replacedStale: !!existing && existing.label !== label }));
-  process.exit(0);
-}
-
-// release
-if (!label) { console.error('release 需要 <label>（与你 acquire 时相同的会话标识）'); process.exit(1); }
-const existing = readLock();
-if (!existing) { console.log(JSON.stringify({ released: false, reason: 'no-lock' })); process.exit(0); }
-if (existing.label !== label) {
-  console.error(`LOCK 属于 label="${existing.label}"；当前 release 传 label="${label}"，不同会话无权代删。`);
+const base = baseDir(vault);
+const lock = path.join(base, 'LOCK');
+const managed = opts._.includes('--managed');
+const fail = (msg) => {
+  console.error(msg);
   process.exit(1);
+};
+for (const dir of [path.join(vault, '.molio'), base]) {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+  if (!fs.lstatSync(dir).isDirectory()) fail('Invalid build directory');
 }
-fs.rmSync(lockFile, { force: true });
+const current = () => (fs.existsSync(lock) ? JSON.parse(fs.readFileSync(lock, 'utf8')) : null);
+const existing = current();
+if (cmd === 'status') {
+  console.log(JSON.stringify(existing));
+  process.exit(0);
+}
+if (!label) fail('Missing build label');
+if (cmd === 'acquire') {
+  if (existing && existing.label !== label && !opts.force) fail('构建被占用：' + existing.label);
+  const same = existing?.label === label;
+  if (!same && managed && !opts._.includes('--resume')) {
+    const disk = fs.statfsSync(vault);
+    if (disk.bavail * disk.bsize < 1024 ** 3) fail('知识库磁盘剩余不足 1 GiB，请先释放空间再开始构建。');
+  }
+  let resume;
+  if (!same && managed && opts._.includes('--resume')) {
+    const jobs = path.join(base, 'jobs');
+    if (!fs.lstatSync(jobs).isDirectory()) fail('Invalid jobs directory');
+    for (const item of fs.readdirSync(jobs, { withFileTypes: true })) {
+      if (!item.isDirectory() || !/^[a-f0-9-]{36}$/.test(item.name)) continue;
+      const dir = path.join(jobs, item.name);
+      if (fs.existsSync(path.join(dir, 'complete.json'))) continue;
+      const previous = JSON.parse(fs.readFileSync(path.join(dir, 'job.json'), 'utf8'));
+      if (previous.job === item.name && previous.label === label) {
+        if (resume) fail('多个断点匹配，请核对工作目录');
+        resume = previous;
+      }
+    }
+    if (!resume) fail('未找到断点');
+  }
+  const me = same
+    ? existing
+    : resume
+      ? resume
+      : { label, started: new Date().toISOString(), ...(managed ? { job: randomUUID() } : {}) };
+  if (!same) {
+    if (existing) fs.unlinkSync(lock);
+    if (me.job && !resume) {
+      const jobs = path.join(base, 'jobs');
+      fs.mkdirSync(jobs, { recursive: true });
+      if (!fs.lstatSync(jobs).isDirectory()) fail('Invalid jobs directory');
+      const dir = path.join(jobs, me.job);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(me), { flag: 'wx' });
+    }
+    fs.writeFileSync(lock, JSON.stringify(me), { flag: 'wx' });
+  }
+  console.log(
+    JSON.stringify({ acquired: true, lock: me, workDir: workspace(vault), replacedStale: !!existing && !same }),
+  );
+  process.exit(0);
+}
+if (cmd === 'release' && !existing) {
+  console.log(JSON.stringify({ released: false, reason: 'no-lock' }));
+  process.exit(0);
+}
+if (existing?.label !== label) fail('LOCK 属于另一会话，无权代删');
+if (cmd === 'complete' || cmd === 'capture') {
+  if (!existing.job) fail('未托管的构建请使用 release，原有断点保留。');
+  const dir = workspace(vault);
+  if (cmd === 'capture') {
+    // Called immediately after conversion or digest generation, before editing.
+    const group = opts._[2];
+    if (!['docling', 'digests'].includes(group)) fail('Expected docling or digests');
+    const root = path.join(dir, group);
+    if (!fs.lstatSync(root).isDirectory()) fail('Invalid output folder');
+    const files = fs
+      .readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile() && /\.(md|png|jpe?g|webp)$/i.test(f.name))
+      .map((f) => path.join(f.parentPath, f.name));
+    recordGenerated(vault, files, true);
+    process.exit(0);
+  }
+  for (const name of ['INDEX.md', 'log.md', 'hot.md']) {
+    if (!fs.statSync(path.join(vault, 'wiki', name)).isFile()) fail('Missing Wiki output');
+  }
+  for (const [script, ...args] of [
+    ['index-audit.mjs', 'check'],
+    ['deadcheck.mjs'],
+    ['media.mjs', 'check'],
+    ['cjk-emphasis-check.mjs'],
+  ]) {
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL(script, import.meta.url)), ...args, '--vault', vault],
+      {
+        stdio: ['ignore', 'ignore', 'inherit'],
+      },
+    );
+  }
+  if (current()?.job !== existing.job) fail('Lock changed');
+  fs.writeFileSync(
+    path.join(dir, 'complete.json'),
+    JSON.stringify({ job: existing.job, completedAt: Date.now() }),
+    { flag: 'wx' },
+  );
+} else if (cmd !== 'release') fail('Unknown command');
+fs.unlinkSync(lock);
 console.log(JSON.stringify({ released: true, label }));
-process.exit(0);

@@ -1,3 +1,4 @@
+import { registerDatabaseMove, scheduleMaintenance } from './storage.js';
 import { registerVoice } from './voice/ipc.js';
 import { app, session, BrowserWindow, dialog, ipcMain, safeStorage, shell, Menu } from 'electron';
 import { createDraftSetting } from './file-review-setting.js';
@@ -82,7 +83,9 @@ app.setAppUserModelId('com.molio.desktop'); // molio:aumid-call
 /** All open application windows (feishu login windows are NOT tracked here). */
 const appWindows = new Set();
 const draftSetting = createDraftSetting({ userData: app.getPath('userData'), dialog, base: DAEMON_BASE });
+let pruneHistory;
 const showFileHistory = registerFileReview({
+  onMaintenanceReady: prune => { pruneHistory = prune; },
   isReadOnly: draftSetting.isBlocked,
   ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE, shell, Menu,
   origin: () => isDevMode() ? 'http://localhost:5173' : DAEMON_BASE,
@@ -878,6 +881,7 @@ ipcMain.on('app:get-info', (event) => {
   const os = platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : 'linux';
   event.returnValue = {
     version: app.getVersion(),
+    packaged: app.isPackaged,
     os,
   };
 });
@@ -1066,6 +1070,17 @@ app.whenReady().then(async () => {
   //    updater, which is already wired by now.
   if (!isDevMode()) {
     daemonReady = (await daemonStartPromise) === true;
+    if (daemonReady) {
+      scheduleMaintenance({base: DAEMON_BASE, prune: pruneHistory, version: app.getVersion(), session: session.defaultSession, log});
+      registerDatabaseMove({app, ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE,
+        root: process.env.MOLIO_DATA_DIR?.trim() || path.join(app.getPath('home'),'.molio'),
+        stop: async () => {
+          const proc = daemonProcess;
+          await killDaemon();
+          if (!proc || proc.exitCode !== 0) throw Error('后台服务未正常退出，已停止迁移。');
+        },
+      });
+    }
 
     // ⑥ Poll login state so ARMS events carry the Molio userId.
     //    Gated on daemonReady && armsRum: no daemon → nothing to poll;

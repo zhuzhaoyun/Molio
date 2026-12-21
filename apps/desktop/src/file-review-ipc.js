@@ -41,8 +41,10 @@ export function registerFileReview({
   shell,
   Menu,
   isReadOnly,
+  onMaintenanceReady,
 }) {
   const broker = new FileReview(storage, { isReadOnly });
+  onMaintenanceReady?.(() => broker.pruneExpired());
   const pending = new Map();
 
   function windowFor(event) {

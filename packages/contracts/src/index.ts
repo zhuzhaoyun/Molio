@@ -283,3 +283,22 @@ export type {
   DiagnosticsReport,
   SupportBundleResult,
 } from './diagnostics.js';
+
+export interface StorageReport {
+  enabled: boolean;
+  dataDir: string;
+  free: number | null;
+  database: number;
+  reusable: number;
+  logs: number;
+  models: number;
+  runtimes: number;
+  recovery: number;
+  cache: number;
+  vaults: { id: string; name: string; path: string; bytes: number; free: number | null }[];
+  pending: number;
+  eligible: number;
+  skipped: number;
+  busy: boolean;
+  last: { at: number; bytes: number; total: number; failed: number } | null;
+}

@@ -246,11 +246,20 @@ export class FileReview {
     return records;
   }
 
+  async pruneExpired() {
+    return this.#exclusive(async () => this.#expire(await this.#records()));
+  }
+
   async #capacity(context, need) {
+    const used = await this.#expire(await this.#checkedRecords(context), context);
+    if (used + need > this.quota) throw new Error('恢复区容量不足，未修改原件。');
+  }
+
+  async #expire(records, context) {
     let used = 0;
-    for (const { dir, log } of await this.#checkedRecords(context)) {
+    for (const { dir, log } of records) {
       if (
-        context.messageId &&
+        context?.messageId &&
         log.messageId === context.messageId &&
         log.runId === context.runId &&
         ['committed', 'restored', 'expired'].includes(log.state)
@@ -276,7 +285,7 @@ export class FileReview {
       }
       used += log.bytes;
     }
-    if (used + need > this.quota) throw new Error('恢复区容量不足，未修改原件。');
+    return used;
   }
 
   async decide(context, id, indexes, confirm) {

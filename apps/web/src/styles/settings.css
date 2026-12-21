@@ -1573,3 +1573,17 @@
   padding: 14px 24px;
   border-top: 1px solid var(--border);
 }
+
+.settings-tab-nav { overflow-x: auto; }
+.storage { max-width: 760px; font-size: 14px; }
+.storage h3 { font-size: 14px; margin: 24px 0 10px; }
+.storage .settings-choice-card { padding-block: 14px; }
+.storage-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.storage-line span { overflow-wrap: anywhere; }
+.storage-line b { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
+.storage-line input { width: 18px; height: 18px; accent-color: var(--accent); }
+.storage-line small { display: block; margin: 4px 0; color: var(--text-muted); }
+.storage .settings-choice-hint { line-height: 1.65; }
+.storage-confirm { padding: 6px 14px 14px; background: var(--accent-tint); border-radius: var(--radius); }
+.storage-confirm button { margin-right: 8px; }
+.storage [role="alert"] { color: var(--danger, #bd5017); }

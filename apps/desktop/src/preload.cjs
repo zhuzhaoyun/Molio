@@ -18,6 +18,7 @@ function fetchAppInfo() {
 }
 
 // Desktop API — static platform + app info + directory picker
+const appInfo = fetchAppInfo();
 const desktopAPI = {
   platform: process.platform,
   fileReview: {
@@ -44,7 +45,8 @@ const desktopAPI = {
     release: id => ipcRenderer.invoke('voice:release', id),
     transcribe: (id, pcm) => ipcRenderer.invoke('voice:transcribe', id, pcm),
   },
-  appInfo: fetchAppInfo(),
+  appInfo,
+  ...(appInfo.packaged ? { moveDatabase: () => ipcRenderer.invoke('storage:move') } : {}),
 
   /** Show a directory picker dialog. Returns the selected path or null. */
   showDirectoryPicker: () => ipcRenderer.invoke('show-directory-picker'),

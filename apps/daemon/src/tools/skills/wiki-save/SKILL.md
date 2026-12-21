@@ -1,7 +1,7 @@
 ---
 name: wiki-save
 description: "把当前对话的有价值内容整理成 Wiki 页面并关联已有笔记。Triggers on: 归档这段对话, 把回答保存到 Wiki, archive this conversation."
-version: 2.7.0
+version: 2.8.0
 ---
 
 # wiki-save: 归档对话为 Wiki 页面

@@ -1,7 +1,7 @@
 ---
 name: wiki-ingest
 description: "将指定文件、目录、网页或暂存资料增量并入 Wiki。保留原件，更新页面、双链和索引。Triggers on: 把这份资料入库, 导入到 Wiki, ingest, add this to the wiki."
-version: 2.7.0
+version: 2.8.0
 ---
 
 # wiki-ingest: 增量导入（入库）
@@ -12,6 +12,14 @@ version: 2.7.0
 > 目录结构、YAML Frontmatter、`hot.md` / `log.md` 格式及 CJK 加粗规范统一遵循 **`<wiki_build_dir>/references/conventions.md`**（动笔前先读）。
 
 ---
+
+## 构建工作区（全量和增量均适用）
+
+需要转码、提取图片或分批处理时，处理每个源文件前执行 `node "<wiki_build_dir>/scripts/build-lock.mjs" acquire "<label>" --managed --vault "<vault_path>"`。标签用任务类型、源名和日期。已有旧版断点时沿用旧工作区和旧版 acquire（不加 --managed）。同一库串行工作，禁止强抢锁。
+
+- 使用返回的 `workDir` 作为本次断点目录，后续脚本自动识别。Docling 的临时输出目录改为 `<workDir>/docling`，摘要和草稿写到 `<workDir>/digests` 和 `<workDir>/drafts`。不要把原件、人工修改或正式页面放入临时目录。
+- 每批工具生成完成后立即运行 `node "<wiki_build_dir>/scripts/build-lock.mjs" capture "<label>" docling --vault "<vault_path>"` 登记转换副本。摘要生成后同样用 digests 登记。用户校对过的内容不登记。正式引用只指向原件、wiki 页面或已经归置的 wiki/images 文件。
+- 每个源文件完成安置、对账、更新索引和 log/hot 后执行 `node "<wiki_build_dir>/scripts/build-lock.mjs" complete "<label>" --vault "<vault_path>"`。成功会自动释放锁。旧版任务、失败或中断时只用 release，保留断点；续建已释放的托管任务须用原标签 acquire --managed --resume。不要自行删除中间文件。
 
 ## 核心原则
 
@@ -42,7 +50,7 @@ version: 2.7.0
   node "<wiki_build_dir>/scripts/xmind-to-md.mjs" "<源文件绝对路径>"
   ```
 - **PDF / Office / 扫描件 / 含图资料**：必须先读 `<wiki_build_dir>/references/pdf-and-media.md`。Office 优先用宿主技能，DSH 不自动下载转换器。
-- **超长源文件（>1.5MB / 单次读不完）**：必须先读 `<wiki_build_dir>/references/large-source.md`，走 `build-lock` → `prep` → `digests` → 分块 `curate`（只筛与本次新源相关的候选，30–50 行分块落盘）→ 建页 → `verify-drafts` → **`place.mjs --append`**（**必须带 `--append` 增量追加，严禁不带参数重写抹掉既有 INDEX**）→ 双向链接与矛盾标注 → 释放 `build-lock`。
+- **超长源文件（>1.5MB / 单次读不完）**：必须先读 `<wiki_build_dir>/references/large-source.md`，走 `build-lock` → `prep` → `digests` → 分块 `curate`（只筛与本次新源相关的候选，30–50 行分块落盘）→ 建页 → `verify-drafts` → **`place.mjs --append`**（**必须带 `--append` 增量追加，严禁不带参数重写抹掉既有 INDEX**）→ 双向链接与矛盾标注 → 按工作区规范收尾。
 
 ---
 

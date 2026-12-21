@@ -357,3 +357,34 @@ test.describe('Vault-switch window setting', () => {
     await expect(page.locator('[data-testid="setting-vault-switch-reuse"]')).toHaveClass(/is-active/);
   });
 });
+
+test('storage persists opt-out and only cleans after confirmation', async ({ page, request }) => {
+  test.skip(!!process.env.MOLIO_E2E_REUSE_SERVERS, 'Only clean an isolated fixture');
+  await openSettings(page);
+  const tab = page.getByTestId('settings-tab-storage');
+  const auto = page.getByTestId('storage-auto');
+  await tab.click();
+  await expect(auto).toBeChecked();
+  try {
+    await page.route('**/api/storage/auto', route => route.fulfill({status: 503}), {times: 1});
+    await auto.click();
+    await expect(page.getByTestId('storage-panel').getByRole('alert').first()).toBeVisible();
+    await expect(auto).toBeEnabled();
+    await expect(auto).toBeChecked();
+    await auto.uncheck();
+    await expect(auto).toBeEnabled();
+    await expect(auto).not.toBeChecked();
+    await page.reload();
+    await tab.click();
+    await expect(auto).not.toBeChecked();
+    await page.getByTestId('storage-clean').click();
+    await expect(page.getByTestId('storage-confirm')).toBeVisible();
+    const response = page.waitForResponse(r => r.url().endsWith('/api/storage/clean'));
+    await page.getByTestId('storage-confirm').click();
+    expect((await response).ok()).toBeTruthy();
+    await expect(page.getByTestId('storage-last')).toBeVisible();
+    await expect(auto).not.toBeChecked();
+  } finally {
+    await request.put('/api/storage/auto', {data:{enabled:true}});
+  }
+});

@@ -42,6 +42,7 @@ import { createJsonlParser } from './streams/jsonl-parser.js';
 import { loadConfig, getAgentConfig, buildAgentEnv, type AgentConfig } from './config.js';
 import { buildTranscript, type TranscriptMessage } from './transcript.js';
 import type { RunState, BufferedEvent } from '../types.js';
+import { diagnosticLine } from './run-log-budget.js';
 import { TurnTextCollector, type PersistedToolEvent } from './turn-text-collector.js';
 import { dbgLog } from './debug-log.js';
 import { ThrottledWarn } from './throttled-warn.js';
@@ -236,6 +237,8 @@ export class RunManager {
     killAgentProcessTree(child);
   }
   private runsLogDir: string;
+  /** Optional host notification for deferred housekeeping. */
+  onRunFinished?: (id: string) => void;
   /**
    * Shared warm-process pool for ACP agents (hermes/dsh): one long-running
    * process per agentId, one ACP session per run. New conversations / retries /
@@ -515,6 +518,14 @@ export class RunManager {
       error: run.error,
       conversationId: run.conversationId,
     }));
+  }
+
+  /** A reusable session may be idle between two prompts for hours. */
+  hasActiveTurn(): boolean {
+    for (const run of this.runs.values()) {
+      if (!TERMINAL_STATUSES.has(run.status) && !run.betweenTurns) return true;
+    }
+    return false;
   }
 
   /** Number of runs that have not yet reached a terminal state. */
@@ -1206,6 +1217,7 @@ export class RunManager {
       // session/new failed, run.acp exists but sessionId is empty. Guard
       // against sending a malformed session/prompt with an empty sessionId.
       if (!sessionId) throw new Error('ACP session not initialized — sessionId is empty');
+      run.betweenTurns = false;
       const acp = def.acp!;
       // Prompt phase uses a longer idle timeout than handshake — hermes goes
       // silent while waiting for the LLM to respond (compiling system prompt,
@@ -1291,6 +1303,7 @@ export class RunManager {
       message: { role: 'user', content: message },
     });
     run.child.stdin.write(msg + '\n', 'utf8');
+    run.betweenTurns = false;
     // A new turn starts — re-arm the idle watchdog (disarmed at the previous
     // turn_end for multiTurn agents).
     this.armIdleWatchdog(run);
@@ -1402,6 +1415,7 @@ export class RunManager {
       // early-returns on the 'canceled' status set synchronously above.
       if (!wasTerminal) {
         this.emitEvent(run, { type: 'status', label: 'canceled' });
+        this.onRunFinished?.(run.id);
         try { run.eventsLogStream?.end(); } catch { /* ignore */ }
         run.eventsLogStream = null;
       }
@@ -1415,6 +1429,7 @@ export class RunManager {
     // only see the terminal event after the child has actually exited.
     this.stopProcess(run, () => {
       this.emitEvent(run, { type: 'status', label: 'canceled' });
+      this.onRunFinished?.(run.id);
       try { run.eventsLogStream?.end(); } catch { /* ignore */ }
       run.eventsLogStream = null;
       setTimeout(() => {
@@ -1475,6 +1490,10 @@ export class RunManager {
     // Flush on turn completion or terminal status
     if (event.type === 'turn_end' && event.stopReason !== 'tool_use') {
       run.turnText.flush();
+      run.betweenTurns = true;
+      this.onRunFinished?.(run.id);
+    } else if (event.type === 'tool_use' || event.type === 'text_delta') {
+      run.betweenTurns = false;
     } else if (event.type === 'status' && (event.label === 'completed' || event.label === 'failed')) {
       run.turnText.flush();
     }
@@ -1494,7 +1513,11 @@ export class RunManager {
     run.updatedAt = Date.now();
 
     // Write to JSONL log (best-effort)
-    this.ensureLogStream(run)?.write(JSON.stringify(record) + '\n');
+    const line = diagnosticLine(record, run.eventsLogBytes ?? 0);
+    if (line) {
+      run.eventsLogBytes = (run.eventsLogBytes ?? 0) + Buffer.byteLength(line);
+      this.ensureLogStream(run)?.write(line);
+    }
 
     // Fan out to listeners
     const listeners = run.eventListeners.size;
@@ -1575,6 +1598,8 @@ export class RunManager {
     // Close the JSONL log stream
     try { run.eventsLogStream?.end(); } catch { /* ignore */ }
     run.eventsLogStream = null;
+
+    this.onRunFinished?.(run.id);
 
     // Schedule cleanup: remove from memory after TTL
     setTimeout(() => {
