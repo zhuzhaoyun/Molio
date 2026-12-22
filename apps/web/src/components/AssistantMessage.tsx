@@ -113,7 +113,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       if (seg.type !== 'sandbox' || !seg.complete || sandboxes.has(seg.raw)) continue;
       const result = parseRuleSandbox(seg.raw);
       sandboxes.set(seg.raw, result);
-      if (result.ok && result.sandbox.template === 'geometry-2d') {
+      if (result.ok && 'sources' in result.sandbox) {
         for (const source of result.sandbox.sources) graphSources.add(source.path);
       }
     }

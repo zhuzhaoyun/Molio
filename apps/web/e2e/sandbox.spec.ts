@@ -205,6 +205,81 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(handle).toHaveAttribute('aria-valuenow', '0.22');
   });
 
+  const plane = {
+    version: 1, kind: 'rule-sandbox', title: '三角形', template: 'plane-geometry',
+    shape: 'triangle', points: [[-4, -2], [4, -2], [0, 3]], sources: [{ path: 'notes/三角形.md' }],
+  };
+
+  test('plane triangle updates from a pointer drag, compares and asks with both positions', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(plane)) });
+    await gotoHome(page);
+    await sendMessage(page, '拖动三角形');
+    const card = page.getByTestId('sandbox-card').first();
+    const point = card.getByTestId('sandbox-point-C');
+    const area = card.getByTestId('sandbox-area');
+    await expect(area).toHaveText('20');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(card.getByTestId('sandbox-baseline')).toBeVisible();
+    await point.hover();
+    const start = await point.evaluate(node => {
+      const m = (node as unknown as SVGGElement).getScreenCTM()!;
+      return { x: m.e, y: m.f, unit: m.a * 30 };
+    });
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.unit, start.y + 2 * start.unit, { steps: 8 });
+    await page.mouse.up();
+    await expect(area).toHaveText('12');
+    await expect(card.getByTestId('sandbox-readings')).toContainText('= 180°');
+    await expect(point).toHaveAttribute('aria-label', 'C(1, 1)');
+    await expect(card.getByTestId('sandbox-altitude')).toBeVisible();
+    await expect(card.getByTestId('sandbox-source')).toHaveAttribute('data-file-path', 'notes/三角形.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    const sent = page.getByTestId('user-message').last();
+    await expect(sent).toContainText('C(0, 3)');
+    await expect(sent).toContainText('C(1, 1)');
+  });
+
+  test('plane triangle on a narrow card recovers from collinearity and resets', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(plane)) });
+    await gotoHome(page);
+    await sendMessage(page, '三角形的高');
+    const card = page.getByTestId('sandbox-card').first();
+    await card.evaluate(el => el.style.width = '310px');
+    const point = card.getByTestId('sandbox-point-C');
+    for (let i = 0; i < 5; i++) await point.press('Shift+ArrowDown');
+    await expect(card.getByTestId('sandbox-collinear')).toBeVisible();
+    await expect(card.getByTestId('sandbox-area')).toHaveText('0');
+    await point.press('Shift+ArrowDown');
+    await expect(card.getByTestId('sandbox-collinear')).toHaveCount(0);
+    await expect(card.getByTestId('sandbox-area')).toHaveText('4');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await card.getByTestId('sandbox-reset').click();
+    await expect(card.getByTestId('sandbox-area')).toHaveText('20');
+    await expect(card.getByTestId('sandbox-ask')).toBeDisabled();
+  });
+
+  test('plane circle translates both points, resizes independently and restores the original', async ({ page }) => {
+    const circle = { ...plane, title: '圆', shape: 'circle', points: [[0, 0], [3, 0]] };
+    await mockChatRun(page, { script: scriptFor(fence(circle)) });
+    await gotoHome(page);
+    await sendMessage(page, '圆的半径');
+    const card = page.getByTestId('sandbox-card').first();
+    const point = card.getByTestId('sandbox-point-P');
+    await card.getByTestId('sandbox-point-O').press('Shift+ArrowLeft');
+    await expect(point).toHaveAttribute('aria-label', 'P(2, 0)');
+    await expect(card.getByTestId('sandbox-area')).toHaveText('28.27');
+    await point.press('Shift+ArrowRight');
+    await expect(card.getByTestId('sandbox-area')).toHaveText('50.27');
+    await expect(card.getByTestId('sandbox-readings')).toContainText('25.13');
+    await card.getByTestId('sandbox-compare').click();
+    await card.getByTestId('sandbox-reset').click();
+    await expect(card.getByTestId('sandbox-baseline')).toHaveCount(0);
+    await expect(card.getByTestId('sandbox-area')).toHaveText('28.27');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
   test('expands a c-only answer locally and follows up with all edited coefficients', async ({ page }) => {
     const graph = { ...GRAPH, params: [{ ...GRAPH.params[1], id: 'offset' }], vars: { a: 1, b: -6, c: 'offset' } };
     await mockChatRun(page, { script: scriptFor(fence(graph)) });

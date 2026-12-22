@@ -1,0 +1,142 @@
+import { useId, useRef, type PointerEvent } from 'react';
+import { useI18n, type I18nContextValue } from '../i18n';
+import {
+  bounds, circleMetrics, distance, movePoint, triangleMetrics, type PlaneShape, type Point,
+} from '../utils/planeGeometry';
+
+const names = { triangle: 'ABC', circle: 'OP' };
+const fmt = (n: number) => String(Number(n.toFixed(n > 0 && n < 0.1 ? 4 : 2)));
+const location = (name: string, [x, y]: Point) => name + '(' + x + ', ' + y + ')';
+const directions: Record<string, Point> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
+};
+
+export function describeFigure(shape: PlaneShape, points: Point[], t: I18nContextValue['t']) {
+  const coords = points.map((p, i) => location(names[shape][i], p)).join(' ');
+  const metrics = shape === 'circle' ? circleMetrics(points) : triangleMetrics(points);
+  const measure = 'radius' in metrics ? 'r ≈ ' + fmt(metrics.radius) : 'AB ≈ ' + fmt(metrics.base) + ', h ≈ ' + fmt(metrics.height);
+  return t('sandbox.' + shape) + ' ' + coords + ' (' + measure + ', S ≈ ' + fmt(metrics.area) + ')';
+}
+
+interface Props {
+  shape: PlaneShape;
+  points: Point[];
+  initial: Point[];
+  compare: boolean;
+  onMove: (points: Point[]) => void;
+}
+
+// One uniform scale for both axes keeps angles and circles true at every card width.
+const unit = 30;
+const width = (bounds[0] + 1.5) * unit, height = (bounds[1] + 1.5) * unit;
+const xy = ([x, y]: Point) => [x * unit, -y * unit].join(',');
+function outline(points: Point[]) {
+  return points.length === 3
+    ? <polygon points={points.map(xy).join(' ')} />
+    : <circle cx={points[0][0] * unit} cy={-points[0][1] * unit} r={distance(points[0], points[1]) * unit} />;
+}
+
+export function SandboxPlane({ shape, points, initial, compare, onMove }: Props) {
+  const { t } = useI18n();
+  const grid = useId();
+  const hint = useId();
+  const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
+  const localPoint = (event: PointerEvent<SVGGElement>) => {
+    const matrix = event.currentTarget.ownerSVGElement?.getScreenCTM();
+    if (!matrix) return null;
+    return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  };
+  const endDrag = (event: PointerEvent<SVGGElement>) => {
+    if (drag.current?.id === event.pointerId) drag.current = null;
+  };
+  const measure = shape === 'triangle' ? triangleMetrics : circleMetrics;
+  const current = measure(points);
+  const original = compare ? measure(initial) : null;
+  const triangle = 'base' in current ? current : null;
+  const rows = 'base' in current ? [
+    [t('sandbox.base'), fmt(current.base)],
+    ['BC · CA', fmt(distance(points[1], points[2])) + ' · ' + fmt(distance(points[2], points[0]))],
+    [t('sandbox.height'), fmt(current.height)],
+    ['∠A · ∠B · ∠C', current.angles ? current.angles.map(a => a + '°').join(' + ') + ' = 180°' : '—'],
+  ] : [
+    [t('sandbox.radius'), fmt(current.radius)],
+    [t('sandbox.diameter'), fmt(current.diameter)],
+    [t('sandbox.circumference'), fmt(current.circumference)],
+  ];
+  const mean = (axis: number) => points.reduce((sum, p) => sum + p[axis], 0) / points.length;
+
+  return (
+    <div className="sandbox-explorer sandbox-plane" data-testid="sandbox-plane">
+      <div className="sandbox-graph">
+        <svg viewBox={[-width, -height, 2 * width, 2 * height].join(' ')} width="100%" role="group"
+          aria-label={t('sandbox.' + shape)} aria-describedby={hint} data-testid="sandbox-board">
+          <defs>
+            <pattern id={grid} width={unit} height={unit} patternUnits="userSpaceOnUse">
+              <path className="grid" d={'M0 ' + unit + 'V0H' + unit} fill="none" strokeWidth="2" />
+            </pattern>
+          </defs>
+          <rect x={-width} y={-height} width={2 * width} height={2 * height} fill={'url(#' + grid + ')'} />
+          {compare && <g className="plane-original" data-testid="sandbox-baseline">{outline(initial)}</g>}
+          <g className="plane-outline">{outline(points)}</g>
+          {triangle ? (
+            <g className="plane-guide" data-testid="sandbox-altitude">
+              <path d={'M' + xy(points[2]) + 'L' + xy(triangle.foot) + (triangle.extension ? 'L' + xy(triangle.extension) : '')} />
+              {triangle.marker && <polyline className="plane-right-angle" points={triangle.marker.map(xy).join(' ')} />}
+            </g>
+          ) : <path className="plane-guide" d={'M' + xy(points[0]) + 'L' + xy(points[1])} />}
+          {points.map(([x, y], i) => {
+            const name = names[shape][i];
+            const angle = Math.atan2(y - mean(1), x - mean(0));
+            return (
+              <g key={name} className="plane-point" transform={'translate(' + xy([x, y]) + ')'}
+                role="button" tabIndex={0} aria-label={location(name, points[i])} aria-describedby={hint}
+                data-testid={'sandbox-point-' + name}
+                onPointerDown={e => {
+                  if (e.button !== 0 || drag.current) return;
+                  const p = localPoint(e);
+                  if (!p) return;
+                  e.preventDefault();
+                  e.currentTarget.focus({ preventScroll: true });
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  drag.current = { id: e.pointerId, dx: p.x / unit - x, dy: -p.y / unit - y };
+                }}
+                onPointerMove={e => {
+                  const active = drag.current;
+                  if (!active || active.id !== e.pointerId) return;
+                  const p = localPoint(e);
+                  if (p) onMove(movePoint(shape, points, i, [p.x / unit - active.dx, -p.y / unit - active.dy]));
+                }}
+                onLostPointerCapture={endDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+                onKeyDown={e => {
+                  const d = directions[e.key];
+                  if (!d) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const step = e.shiftKey ? 1 : .1;
+                  onMove(movePoint(shape, points, i, [x + d[0] * step, y + d[1] * step]));
+                }}>
+                <circle r="20" fill="transparent" />
+                <circle className="plane-halo" r="14" />
+                <circle className="plane-handle" r="8" />
+                <text x={24 * Math.cos(angle)} y={-24 * Math.sin(angle)} textAnchor="middle" dominantBaseline="central">{name}</text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <div className="plane-readings" data-testid="sandbox-readings" aria-live="polite">
+        <div className="plane-result">
+          <span>{t('sandbox.area')} · {triangle ? '½ × AB × h' : 'πr²'}</span>
+          <strong data-testid="sandbox-area">{fmt(current.area)}</strong>
+        </div>
+        <dl>{rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+        {triangle && !triangle.angles && <strong data-testid="sandbox-collinear">{t('sandbox.collinear')}</strong>}
+        <p id={hint}>{t(triangle ? 'sandbox.dragTriangle' : 'sandbox.dragCircle')} {t('sandbox.moveKeys')}</p>
+        {original && <span className="plane-legend">
+          {t('sandbox.initial')} · {'radius' in original ? 'r ≈ ' + fmt(original.radius) : 'h ≈ ' + fmt(original.height)}
+          {' · S ≈ ' + fmt(original.area)}
+        </span>}
+      </div>
+    </div>
+  );
+}

@@ -2551,6 +2551,59 @@
 .sandbox-formulas span::before { content: ''; display: inline-block; vertical-align: middle; width: 22px; border-top: 2px dashed; margin-right: 6px; }
 .sandbox-summary { min-height: 62px; border-top: 1px solid var(--border); }
 .sandbox-summary strong { color: var(--text); font-size: 13px; }
+/* Geometry uses the same grid scale on both axes. Only the handles capture touch scrolling. */
+.sandbox-plane .sandbox-graph { overflow: hidden; }
+.sandbox-plane svg { max-height: 390px; user-select: none; }
+.plane-outline {
+  stroke: var(--accent);
+  stroke-width: 3;
+  fill: var(--accent);
+  fill-opacity: .09;
+  stroke-linejoin: round;
+}
+.plane-guide, .plane-original {
+  stroke: var(--text-muted);
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  fill: none;
+}
+.plane-guide .plane-right-angle { stroke-dasharray: none; }
+.plane-original { stroke-width: 2.5; stroke-dasharray: 10 6; }
+.plane-point { touch-action: none; cursor: grab; outline: none; }
+.plane-point:active { cursor: grabbing; }
+.plane-halo { fill: var(--accent); opacity: .15; }
+.plane-point:is(:hover, :focus-visible, :active) .plane-halo { opacity: .38; }
+.plane-handle { stroke: var(--accent); stroke-width: 3; fill: var(--bg); }
+.plane-point:active .plane-handle { fill: var(--accent); }
+.sandbox-plane .plane-point text {
+  fill: var(--text);
+  stroke: var(--bg);
+  stroke-width: 5;
+  paint-order: stroke;
+  font: 600 19px system-ui;
+  pointer-events: none;
+}
+.plane-readings { font-size: 13px; min-width: 0; }
+.plane-result, .plane-readings dl div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.plane-result { color: var(--accent); font-weight: 600; }
+.plane-result strong { font-size: 23px; }
+.sandbox-plane .plane-readings dl { margin: 8px 0; }
+.plane-readings dl div { padding: 7px 0; border-top: 1px solid var(--border); }
+.sandbox-plane .plane-readings dd { margin: 0; font-weight: 500; }
+.plane-readings dt, .plane-readings p, .plane-legend { color: var(--text-muted); }
+.sandbox-plane .plane-readings p { margin: 8px 0; font-size: 12px; }
+@container (max-width: 430px) {
+  .sandbox-plane .plane-point text { font-size: 24px; }
+  .sandbox-plane .plane-handle { stroke-width: 4; }
+  .sandbox-plane ~ .sandbox-footer .sandbox-sources { flex-basis: 100%; }
+}
+.plane-legend::before { content: ''; display: inline-block; width: 24px; border-top: 2px dashed; margin-right: 6px; vertical-align: middle; }
 .sandbox-axis-wrap { margin-bottom: 12px; }
 .sandbox-explorer .sandbox-axis-legend { min-height: 30px; }
 .sandbox-explorer .sandbox-controls { min-width: 0; }
