@@ -1,3 +1,4 @@
+import type { LegacyScan, StorageReport } from '@molio/contracts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -223,4 +224,127 @@ test('low disk space triggers early maintenance and keeps the normal retention w
   for (let i = 0; i < 100 && fs.existsSync(expired); i++) await sleep(10);
   assert.ok(!fs.existsSync(expired));
   assert.ok(fs.existsSync(recent));
+});
+
+test('scope preview and cleanup agree, reject unknown scopes and separate model fragments', async (t) => {
+  const { root, service, log, write } = fixture(t);
+  const expired = log(9);
+  const fragment = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  const old = new Date(Date.now() - 9 * DAY);
+  fs.utimesSync(fragment, old, old);
+  const api = storageRoutes(service);
+  const clean = (scope: string) =>
+    api.request('/clean?scope=' + scope, { method: 'POST', headers: { 'X-Molio-Storage': 'clean' } });
+  assert.equal((await clean('other')).status, 400);
+  assert.ok(fs.existsSync(expired) && fs.existsSync(fragment));
+  const preview = (await (await api.request('/')).json()) as StorageReport;
+  assert.equal(preview.breakdown.logs, 4);
+  assert.equal(preview.breakdown.downloads, 8);
+  assert.equal(preview.eligible, 12);
+  const result = (await (await clean('logs')).json()) as StorageReport;
+  assert.equal(result.last?.bytes, 4);
+  assert.equal(result.eligible, 8);
+  assert.ok(!fs.existsSync(expired) && fs.existsSync(fragment));
+  await clean('downloads');
+  assert.ok(!fs.existsSync(fragment));
+});
+
+test('legacy duplicates require a separate selection and revalidation of copy, content, links and lock', async (t) => {
+  const { vault, service, write, setBusy } = fixture(t);
+  const api = storageRoutes(service);
+  const scan = async () => (await (await api.request('/legacy')).json()) as LegacyScan;
+  const remove = (tokens: string[]) =>
+    api.request('/legacy', {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'legacy', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tokens }),
+    });
+  const dir = path.join(vault, '.molio/wiki-build');
+  const draft = write(path.join(dir, 'drafts/book.md'), 'user draft');
+  const copy = write(path.join(vault, 'wiki/entities/book.md'), 'user draft');
+  const unique = write(path.join(dir, 'drafts/only.md'), 'unique');
+  const unknown = write(path.join(dir, 'my-notes.md'));
+  const image = write(path.join(vault, '.molio/docling/page.png'), 'png');
+  const published = write(path.join(vault, 'wiki/images/book/001.png'), 'png');
+  const page = write(path.join(vault, 'wiki/home.md'), '![[.molio/docling/page.png]]');
+  const lock = write(path.join(dir, 'LOCK'));
+  assert.equal((await scan()).items.length, 0);
+  fs.unlinkSync(lock);
+  setBusy(true);
+  assert.equal((await scan()).items.length, 0);
+  setBusy(false);
+  const first = await scan();
+  assert.equal(first.items.length, 1);
+  assert.equal(first.items[0]!.bytes, 10);
+  await service.clean();
+  assert.ok(fs.existsSync(draft) && fs.existsSync(image));
+  write(copy, 'changed');
+  await remove([first.items[0]!.token]);
+  assert.ok(fs.existsSync(draft));
+  write(copy, 'user draft');
+  write(page, 'no references');
+  const report = await scan();
+  assert.equal(report.items.length, 2);
+  const tokens = report.items.map((item: { token: string }) => item.token);
+  write(draft, 'edit draft');
+  await remove(tokens);
+  assert.ok(!fs.existsSync(image));
+  assert.ok([draft, copy, unique, unknown, published].every(fs.existsSync));
+  assert.equal((await remove(['../book.md'])).status, 400);
+});
+
+test('pressure endpoint checks all locations even with automatic cleanup disabled', async (t) => {
+  const { service, vault } = fixture(t);
+  service.enabled = false;
+  t.mock.method(fs.promises, 'statfs', async (dir: string) => ({
+    bavail: dir === vault ? 500 : 8000,
+    bsize: 1024 ** 2,
+  }));
+  const res = await storageRoutes(service).request('/pressure');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { path: vault, free: 500 * 1024 ** 2 });
+});
+
+test('legacy prep keeps checkpoints and never trusts paths outside a vault', async (t) => {
+  const { root, vault, service, write } = fixture(t);
+  const dir = path.join(vault, '.molio/wiki-build');
+  const source = write(path.join(vault, 'book.txt'), 'book source');
+  const output = write(path.join(dir, 'transcode-book.txt'), 'book source\n');
+  const other = write(path.join(root, 'external.txt'), 'book source');
+  const progress = write(path.join(dir, 'progress-book.md'), '- [ ] R001');
+  const metadata = path.join(dir, 'segments-book.json');
+  const segment = (name: string) =>
+    write(metadata, JSON.stringify({ generatedBy: 'wiki-build/prep.js', source: name }));
+  segment(source);
+  assert.equal((await service.legacy()).blocked, 1);
+  write(progress, '- [x] R001');
+  segment(other);
+  assert.equal((await service.legacy()).items.length, 0);
+  segment(source);
+  const preview = await service.legacy();
+  assert.equal(preview.items.length, 1);
+  const token = preview.items[0]!.token;
+  write(progress, '- [ ] R002');
+  await service.clean(true, Date.now(), 'wiki', [token]);
+  assert.ok(fs.existsSync(output));
+  write(progress, '- [x] R002');
+  await service.clean(true, Date.now(), 'wiki', [token]);
+  assert.ok(!fs.existsSync(output));
+  assert.ok([source, other, progress, metadata].every(fs.existsSync));
+});
+
+test('concurrent category requests only claim bytes released by that operation', async (t) => {
+  const { root, service, log, write } = fixture(t);
+  log(9);
+  const file = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  const past = new Date(Date.now() - 8 * DAY);
+  fs.utimesSync(file, past, past);
+  const api = storageRoutes(service);
+  const post = async (scope: string) =>
+    (await (
+      await api.request('/clean?scope=' + scope, { method: 'POST', headers: { 'X-Molio-Storage': 'clean' } })
+    ).json()) as StorageReport;
+  const [a, b] = await Promise.all([post('logs'), post('downloads')]);
+  assert.equal(a.last?.bytes, 4);
+  assert.equal(b.last?.bytes, 8);
 });

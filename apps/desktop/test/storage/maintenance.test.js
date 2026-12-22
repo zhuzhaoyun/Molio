@@ -152,3 +152,35 @@ test('migration rolls back a failed checksum and leaves its destination reusable
   mock.mock.restore();
   assert.equal(await moveDatabase(root, parent), true);
 });
+
+test('desktop storage IPC measures actual cache bytes, restricts actions and protects subframes', async (t) => {
+  const { registerStorageActions } = await import('../../src/storage.js');
+  let handler,
+    cache = 109,
+    views = 0;
+  const win = {},
+    frame = { url: 'http://localhost:3100/settings' },
+    sender = { mainFrame: frame };
+  registerStorageActions({
+    base: 'http://localhost:3100',
+    appWindows: new Set([win]),
+    ipcMain: { handle: (_, cb) => (handler = cb) },
+    BrowserWindow: { fromWebContents: () => win },
+    session: {
+      getCacheSize: async () => cache,
+      clearCache: async () => {
+        cache = 9;
+      },
+    },
+    showHistory: async () => {
+      views++;
+    },
+  });
+  const run = (action) => handler({ sender, senderFrame: frame }, action);
+  await assert.rejects(handler({ sender, senderFrame: { ...frame } }, 'clear'));
+  await assert.rejects(run('../delete'));
+  assert.equal(await run('size'), 109);
+  assert.equal(await run('clear'), 100);
+  await run('history');
+  assert.equal(views, 1);
+});

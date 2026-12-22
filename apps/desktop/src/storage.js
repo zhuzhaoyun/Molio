@@ -165,3 +165,30 @@ export function scheduleMaintenance({ base, prune, version, session, log }) {
   setTimeout(tick, 30_000).unref();
   setInterval(tick, 86_400_000).unref();
 }
+
+// Session cache operations are restricted to the app's own top-level frames.
+// No caller-supplied files or user-data directories cross this boundary.
+export function registerStorageActions({ ipcMain, BrowserWindow, appWindows, base, session, showHistory }) {
+  let clearing;
+  ipcMain.handle('storage:desktop', async (event, action) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (
+      !win ||
+      !appWindows.has(win) ||
+      !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame ||
+      new URL(event.senderFrame.url).origin !== base
+    )
+      throw Error('Invalid storage sender');
+    if (action === 'history') return showHistory(win);
+    if (action === 'size') return session.getCacheSize();
+    if (action !== 'clear') throw Error('Invalid storage action');
+    return (clearing ??= (async () => {
+      const before = await session.getCacheSize();
+      await session.clearCache();
+      return Math.max(0, before - (await session.getCacheSize()));
+    })().finally(() => {
+      clearing = undefined;
+    }));
+  });
+}

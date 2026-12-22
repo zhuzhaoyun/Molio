@@ -46,7 +46,14 @@ const desktopAPI = {
     transcribe: (id, pcm) => ipcRenderer.invoke('voice:transcribe', id, pcm),
   },
   appInfo,
-  ...(appInfo.packaged ? { moveDatabase: () => ipcRenderer.invoke('storage:move') } : {}),
+  ...(appInfo.packaged ? {
+    moveDatabase: () => ipcRenderer.invoke('storage:move'),
+    storage: {
+      cacheSize: () => ipcRenderer.invoke('storage:desktop','size'),
+      clearCache: () => ipcRenderer.invoke('storage:desktop','clear'),
+      showHistory: () => ipcRenderer.invoke('storage:desktop','history'),
+    },
+  } : {}),
 
   /** Show a directory picker dialog. Returns the selected path or null. */
   showDirectoryPicker: () => ipcRenderer.invoke('show-directory-picker'),

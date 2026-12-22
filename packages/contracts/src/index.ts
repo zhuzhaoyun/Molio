@@ -284,7 +284,20 @@ export type {
   SupportBundleResult,
 } from './diagnostics.js';
 
+export type StorageScope = 'all' | 'logs' | 'downloads' | 'wiki' | 'database';
+export interface StoragePressure {
+  path: string;
+  free: number;
+}
+export interface LegacyScan {
+  items: { token: string; vault: string; file: string; copy: string; bytes: number }[];
+  retained: number;
+  blocked: number;
+  failed: number;
+}
 export interface StorageReport {
+  breakdown: Record<'logs' | 'downloads' | 'wiki', number>;
+  pressure: StoragePressure | null;
   enabled: boolean;
   dataDir: string;
   free: number | null;

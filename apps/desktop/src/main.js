@@ -1,4 +1,4 @@
-import { registerDatabaseMove, scheduleMaintenance } from './storage.js';
+import { registerDatabaseMove, registerStorageActions, scheduleMaintenance } from './storage.js';
 import { registerVoice } from './voice/ipc.js';
 import { app, session, BrowserWindow, dialog, ipcMain, safeStorage, shell, Menu } from 'electron';
 import { createDraftSetting } from './file-review-setting.js';
@@ -1072,6 +1072,10 @@ app.whenReady().then(async () => {
     daemonReady = (await daemonStartPromise) === true;
     if (daemonReady) {
       scheduleMaintenance({base: DAEMON_BASE, prune: pruneHistory, version: app.getVersion(), session: session.defaultSession, log});
+      registerStorageActions({
+        ipcMain, BrowserWindow, appWindows, base: DAEMON_BASE,
+        session: session.defaultSession, showHistory: showFileHistory,
+      });
       registerDatabaseMove({app, ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE,
         root: process.env.MOLIO_DATA_DIR?.trim() || path.join(app.getPath('home'),'.molio'),
         stop: async () => {

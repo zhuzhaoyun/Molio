@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { RuntimesPanel } from './RuntimesPanel';
 import { ChannelsPanel } from './ChannelsPanel';
@@ -15,9 +14,15 @@ type Tab = 'general' | 'runtimes' | 'skills' | 'channels' | 'storage';
 
 export function SettingsPage() {
   const { t } = useI18n();
-  const [searchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<Tab>(initialTab === 'storage' ? 'storage' : initialTab === 'runtimes' ? 'runtimes' : 'general');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab');
+  const activeTab: Tab = tab === 'storage' || tab === 'runtimes' || tab === 'skills' || tab === 'channels' ? tab : 'general';
+  const setActiveTab = (value: Tab) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'general') next.delete('tab');
+    else next.set('tab', value);
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="settings-shell">
