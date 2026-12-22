@@ -96,3 +96,8 @@ describe('formatCitationBlock', () => {
     assert.ok(block.includes('12. g12.md'));
   });
 });
+
+test('Codex shell wrapper retains the first and last document', () => {
+  const command = `/bin/zsh -lc 'cat "notes/a b.md"; rg -n "x|y" notes/c.md'`;
+  assert.deepEqual(citationPathsFromToolUse('Bash', { command }), ['notes/a b.md', 'notes/c.md']);
+});

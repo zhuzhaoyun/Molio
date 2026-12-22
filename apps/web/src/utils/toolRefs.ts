@@ -51,10 +51,18 @@ function tokenize(segment: string): string[] {
 export function bashReadPaths(command: string): string[] {
   const out: string[] = [];
   if (!command) return out;
-  const multiline = command.replace(/\r?\n/g, '; ');
+  // Codex logs the shell invocation. Unwrap one quoted command for display
+  // only. A pattern such as rg "a|b" must stay in the same segment.
+  const shell = command.trim().match(/^(?:\/(?:[\w.-]+\/)*)?(?:zsh|bash|sh)\s+-l?c\s+(['"])([\s\S]*)\1$/);
+  const multiline = (shell?.[2] ?? command).replace(/\r?\n/g, '; ');
   // 剥重定向目标：n>&、>>、2> 等后跟的第一个 token 是写入去向
   const cleaned = multiline.replace(/(?:\d)?&?>{1,2}\s*\S+/g, ' ');
-  for (const segment of cleaned.split(/&&|\|\||;|\|/)) {
+  const segments = [''];
+  for (const part of cleaned.split(/("[^"]*"|'[^']*'|&&|\|\||;|\|)/)) {
+    if (['&&', '||', ';', '|'].includes(part)) segments.push('');
+    else segments[segments.length - 1] += part;
+  }
+  for (const segment of segments) {
     const tokens = tokenize(segment);
     if (tokens.length === 0) continue;
     const word = (tokens[0].split('/').pop() ?? tokens[0]).toLowerCase();

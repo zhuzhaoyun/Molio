@@ -64,7 +64,7 @@ function basename(p: string): string {
  */
 export function groupInlineSources(
   tools: ToolEvent[],
-  opts: { vaultPath?: string | null } = {},
+  opts: { vaultPath?: string | null; graphSources?: ReadonlySet<string> } = {},
 ): InlineSources {
   const vaultPath = opts.vaultPath ?? null;
   const refs = extractSources(tools);
@@ -88,6 +88,10 @@ export function groupInlineSources(
     }
 
     const key = writeKey(ref.target, vaultPath ?? undefined);
+    // Runtime instructions aren't sources for the answer. Keep normal notes named SKILL.md.
+    if (/(?:^|\/)\.(?:agents|claude|codex)\/skills\/.+\/SKILL\.md$/i.test(key)) continue;
+    // Keep extra references, without repeating the graph's own source buttons and wiki indexes.
+    if (opts.graphSources?.size && (opts.graphSources.has(key) || (key.startsWith('wiki/') && isMetaBasename(key)))) continue;
     const pattern = GLOB_META_RE.test(ref.target);
     const searchDir = ref.toolName === 'Grep' && !HAS_EXT_RE.test(ref.target);
 

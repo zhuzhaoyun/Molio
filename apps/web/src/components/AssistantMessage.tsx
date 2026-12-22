@@ -5,7 +5,7 @@ import { preprocessLocalImages } from '../utils/kbImage';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { groupTools, isInteractive } from '../utils/toolGroups';
 import { splitMessageParts } from '../utils/messageText';
-import { extractSandboxSuggest } from '../utils/ruleSandbox';
+import { extractSandboxSuggest, parseRuleSandbox, type ParseRuleSandboxResult } from '../utils/ruleSandbox';
 import { FileReview } from './FileReview';
 import { CodeBlock } from './CodeBlock';
 import { QuizCard } from './QuizCard';
@@ -56,6 +56,8 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   const vaultId = useActiveVaultId();
   const selectMode = useSelectMode();
   const selected = useIsSelected(message.id);
+  const askSandbox = selectMode || message.streaming || conversationRunning || paperSubmitDisabled
+    ? undefined : onSubmitForm;
 
   // Check if the message has an AskUserQuestion tool — suppress the markdown
   // fallback text that duplicates the interactive card.
@@ -102,6 +104,21 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       )),
     [message.streaming, displayProcess],
   );
+  // Only geometry sources are always visible. Threshold cards can change
+  // citations as the user drags, so keep their tool references available.
+  const { sandboxes, graphSources } = useMemo(() => {
+    const sandboxes = new Map<string, ParseRuleSandboxResult>();
+    const graphSources = new Set<string>();
+    for (const seg of [...processSandboxSegments, ...segments]) {
+      if (seg.type !== 'sandbox' || !seg.complete || sandboxes.has(seg.raw)) continue;
+      const result = parseRuleSandbox(seg.raw);
+      sandboxes.set(seg.raw, result);
+      if (result.ok && result.sandbox.template === 'geometry-2d') {
+        for (const source of result.sandbox.sources) graphSources.add(source.path);
+      }
+    }
+    return { sandboxes, graphSources };
+  }, [processSandboxSegments, segments]);
   const toolItems = useMemo(
     () => groupTools(message.tools || []),
     [message.tools]
@@ -156,6 +173,9 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       {processSandboxSegments.map((seg, i) => (
         <SandboxCard
           key={`process-sandbox-${i}`}
+          parsed={sandboxes.get(seg.raw)}
+          memory={{ message, slot: `process-${i}` }}
+          onAsk={askSandbox}
           raw={seg.raw}
           complete
           streaming={false}
@@ -247,6 +267,9 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
             if (seg.type === 'sandbox') {
               return (
                 <SandboxCard
+                  parsed={sandboxes.get(seg.raw)}
+                  memory={{ message, slot: `answer-${i}` }}
+                  onAsk={askSandbox}
                   key={i}
                   raw={seg.raw}
                   complete={seg.complete}
@@ -282,7 +305,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
       {/* 产物卡：移入消息内，逐消息 provenance */}
       <WorkCompleteBanner tools={message.tools ?? []} />
 
-      <SourceChips tools={message.tools ?? []} guide={highlightSave} />
+      <SourceChips tools={message.tools ?? []} guide={highlightSave} graphSources={graphSources} />
       {message.streaming && <span className="streaming-cursor" />}
 
       {!hasWorkBlock && message.usage && (
