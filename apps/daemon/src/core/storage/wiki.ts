@@ -11,7 +11,8 @@ const JOBS = BASE + '/jobs';
 // In particular, never interpret arbitrary paths or retention times from disk.
 function retention(file: string) {
   if (/^pages\/[^/]+\/page-\d+\.png$/.test(file)) return 0;
-  if (/^docling\/(?:[^/]+\/)*[^/]+\.(?:md|png|jpe?g|webp)$/i.test(file)) return 0;
+  // Only the canonical directory is managed, even on case-insensitive volumes.
+  if (file.startsWith('docling/') && /\/[^/]+\.(?:md|png|jpe?g|webp)$/i.test(file)) return 0;
   if (
     /^(?:transcode-[^/]+\.txt|(?:segments|census)-[^/]+\.json|batches\/(?:batch-\d+\.tsv|summary\.json))$/.test(
       file,
@@ -151,7 +152,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
     const copy = regular(vault, name);
     if (!copy || (await hashFile(copy.file)) !== hash) return false;
     const after = regular(vault, name);
-    return after?.info.ino === copy.info.ino && after.info.ctimeMs === copy.info.ctimeMs;
+    return unchanged(copy.info, after?.info);
   };
   for (const id of safe) {
     const prefix = JOBS + '/' + id + '/';

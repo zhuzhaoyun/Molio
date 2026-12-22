@@ -396,3 +396,20 @@ test('manual cleanup requires a fresh preview, excludes new or changed files and
   assert.equal((await post(preview.preview)).status, 409);
   assert.ok(!fs.existsSync(approved) && fs.existsSync(added) && fs.existsSync(changed));
 });
+
+test('mixed-case Docling paths never bypass the published image check', async (t) => {
+  const { vault, service, write } = fixture(t);
+  const id = randomUUID();
+  const dir = path.join(vault, '.molio/wiki-build/jobs', id);
+  const file = 'Docling/only.PNG';
+  const image = write(path.join(dir, file), 'unique');
+  const hash = createHash('sha256').update('unique').digest('hex');
+  const manifest = JSON.stringify({ file, bytes: 6, hash });
+  const manifestHash = createHash('sha256').update(manifest).digest('hex');
+  write(path.join(dir, 'job.json'), JSON.stringify({ job: id, started: new Date() }));
+  write(path.join(dir, 'generated.jsonl'), manifest);
+  write(path.join(dir, 'complete.json'), JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }));
+  write(path.join(vault, 'wiki/INDEX.md'));
+  await service.clean(false, Date.now() + DAY);
+  assert.ok(fs.existsSync(image), 'the only extracted copy must survive automatic cleanup');
+});

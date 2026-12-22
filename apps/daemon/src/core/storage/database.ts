@@ -14,7 +14,8 @@ export function reusable(db: SqliteDb) {
 // VACUUM can reassign implicit rowids. Keep every paired FTS id explicit
 // before converting an older file to incremental reclamation.
 function pinStateRowids(db: SqliteDb) {
-  const columns = db.pragma('table_info(vault_files_state)') as { name: string }[];
+  // table_info omits generated columns. A legacy rewrite must preserve those too.
+  const columns = db.pragma('table_xinfo(vault_files_state)') as { name: string }[];
   if (columns.some((c) => c.name === 'rowid')) return;
   if (
     columns.map((c) => c.name).join(',') !== 'vault_id,file_path,mtime,size,parser_rev' ||

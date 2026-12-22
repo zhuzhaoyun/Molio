@@ -157,3 +157,16 @@ test('legacy compaction refuses to drop unknown columns and keeps chat messages'
   assert.equal(listMessages(db, chat.id)[0]?.content, 'hello');
   assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
 });
+
+test('legacy compaction preserves unknown generated columns', async (t) => {
+  const { db } = fixture(t);
+  const { Sweep } = await import('../../src/core/storage/files.js');
+  const { reclaimDatabase } = await import('../../src/core/storage/database.js');
+  db.exec(`PRAGMA auto_vacuum=NONE; VACUUM;
+    ALTER TABLE vault_files_state ADD COLUMN future_key TEXT GENERATED ALWAYS AS (lower(file_path)) VIRTUAL;
+    CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch;`);
+  t.mock.method(fs.promises, 'statfs', async () => ({ bavail: 5000, bsize: 1024 ** 2 }));
+  const sweep = new Sweep(Date.now(), () => true);
+  await assert.rejects(reclaimDatabase(db, sweep, true, () => false), /Unexpected index schema/);
+  assert.doesNotThrow(() => db.prepare('SELECT future_key FROM vault_files_state'));
+});
