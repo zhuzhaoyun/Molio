@@ -31,6 +31,7 @@
 // candidates/progress are NEVER overwritten without --force — that is what
 // makes a multi-hour build resumable after a crash.
 
+import { workspace, recordGenerated } from './lib/workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,7 +163,7 @@ function stemOf(sourcePath) {
 }
 
 function outDirFor(vault) {
-  return path.join(vault, '.molio', 'wiki-build');
+  return workspace(vault);
 }
 
 // ─── prepare ───
@@ -335,6 +336,8 @@ function cmdPrepare(opts) {
     ].join('\n'), 'utf8');
     progressWritten = true;
   }
+
+  recordGenerated(vault, [files.transcode, files.segments, files.census]);
 
   // Summary (stdout) + metadata (stderr)
   const out = [

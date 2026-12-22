@@ -14,6 +14,7 @@
 //   文件首行：# cat=<类别标签>
 //
 // 零 LLM，确定性。
+import { recordGenerated } from './lib/workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, resolveVault, buildDir, cleanAliasToken } from './lib/cli.mjs';
@@ -191,6 +192,7 @@ if (cmd === 'split') {
     batches: summary,
   }, null, 2));
 
+  recordGenerated(vault, [...summary.map(b => path.join(batchesDir, b.file)), path.join(batchesDir, 'summary.json')]);
   console.log(JSON.stringify({
     totalItems, entityCount, conceptCount,
     batchCount: batchNo,

@@ -283,3 +283,48 @@ export type {
   DiagnosticsReport,
   SupportBundleResult,
 } from './diagnostics.js';
+
+export type StorageScope = 'all' | 'logs' | 'downloads' | 'wiki' | 'database';
+export interface StoragePressure {
+  path: string;
+  free: number;
+}
+export interface LegacyScan {
+  items: { token: string; vault: string; file: string; copy: string; bytes: number }[];
+  retained: number;
+  blocked: number;
+  failed: number;
+}
+export interface StorageReceipt {
+  id: string;
+  at: number;
+  bytes: number;
+  total: number;
+  failed: number;
+  manual: boolean;
+  details: Partial<Record<Exclude<StorageScope, 'all'> | 'legacy' | 'cache', number>>;
+}
+export interface StorageReport {
+  preview: string;
+  history: StorageReceipt[];
+  searchModel: number;
+  voiceModel: number;
+  breakdown: Record<'logs' | 'downloads' | 'wiki', number>;
+  pressure: StoragePressure | null;
+  enabled: boolean;
+  dataDir: string;
+  free: number | null;
+  database: number;
+  reusable: number;
+  logs: number;
+  models: number;
+  runtimes: number;
+  recovery: number;
+  cache: number;
+  vaults: { id: string; name: string; path: string; bytes: number; free: number | null }[];
+  pending: number;
+  eligible: number;
+  skipped: number;
+  busy: boolean;
+  last: StorageReceipt | null;
+}

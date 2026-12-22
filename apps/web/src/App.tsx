@@ -10,6 +10,7 @@ import { KbChatSessionsPanel, type KbChatSessionsPanelHandle } from './component
 import { KbChatSessionsProvider } from './components/kb/KbChatSessionsProvider';
 import { UpdateNotification } from './components/UpdateNotification';
 import { VoiceModelNotice } from './components/VoiceModelPanel';
+import { StorageNotice } from './components/settings/StorageNotice';
 import { PreloadToast } from './components/PreloadToast';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { LanguageProvider } from './i18n/LanguageProvider';
@@ -470,6 +471,7 @@ export default function App() {
         />
         <UpdateNotification />
         <PreloadToast />
+        <StorageNotice />
         <VoiceModelNotice />
         <SkillEditor
           show={pendingPrefill !== null}

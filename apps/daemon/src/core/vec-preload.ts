@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+import { freeBytes } from './storage/files.js';
 import { loadConfig, mergeConfig, saveConfig } from './config.js';
 
 // ─── 模型清单与本地就绪判定 ─────────────────────────────────────────────────
@@ -134,6 +135,8 @@ export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
     opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
     fs.mkdirSync(path.dirname(partAbs), { recursive: true });
 
+    const available = await freeBytes(path.dirname(partAbs));
+    if (available !== null && available < 1024 ** 3) throw Error('磁盘剩余不足 1 GiB，请释放空间后再下载向量模型。');
     const failures: string[] = [];
     let ok = false;
     for (const mirror of mirrors) {

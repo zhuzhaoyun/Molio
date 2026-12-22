@@ -1,0 +1,415 @@
+import type { LegacyScan, StorageReport } from '@molio/contracts';
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { closeDatabase, openDatabase, createVault } from '../../src/core/db.js';
+import { StorageCleanupService } from '../../src/core/storage/service.js';
+import { DAY, Sweep } from '../../src/core/storage/files.js';
+import { sweepLogs } from '../../src/core/storage/logs.js';
+import { diagnosticLine } from '../../src/core/run-log-budget.js';
+import { storageRoutes } from '../../src/routes/storage.js';
+
+function fixture(t: TestContext) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-space-'));
+  const vault = path.join(root, 'vault');
+  fs.mkdirSync(vault);
+  const db = openDatabase(root);
+  createVault(db, 'book', vault);
+  let busy = false;
+  const runs = {
+    hasActiveTurn: () => busy,
+    getRunInfo: () => null,
+    onRunFinished: undefined as ((id: string) => void) | undefined,
+  };
+  const service = new StorageCleanupService(db, runs, root);
+  t.after(() => {
+    service.stop();
+    closeDatabase();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const write = (file: string, text = 'data') => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  const log = (age: number) => {
+    const file = write(path.join(root, 'runs', randomUUID(), 'events.jsonl'));
+    const date = new Date(Date.now() - age * DAY);
+    fs.utimesSync(file, date, date);
+    return file;
+  };
+  return { db, root, vault, runs, service, write, log, setBusy: (value: boolean) => (busy = value) };
+}
+
+test('age and budget use log mtime, skip active runs and unknown files', async (t) => {
+  const { root, log, write } = fixture(t);
+  const active = log(12),
+    old = log(8),
+    first = log(3),
+    recent = log(0);
+  const other = write(path.join(path.dirname(old), 'notes.txt'));
+  const user = write(path.join(root, 'runs', 'personal', 'events.jsonl'));
+  const sweep = new Sweep(Date.now(), () => true);
+  await sweepLogs(root, sweep, (id) => id === path.basename(path.dirname(active)), 8);
+  assert.equal(sweep.bytes, 8);
+  assert.ok([recent, active, other, user].every(fs.existsSync));
+  assert.ok(!fs.existsSync(old) && !fs.existsSync(first));
+  const record = { id: 1, event: 'raw', data: { type: 'raw', line: 'x'.repeat(80000) }, timestamp: 0 };
+  assert.ok(JSON.parse(diagnosticLine(record, 0)).data.omittedBytes > 80000);
+  assert.equal(diagnosticLine(record, 16 * 1024 ** 2), '');
+});
+
+test('automatic scans defer to persisted opt-out, coalesce, run on completion and stop', async (t) => {
+  const { log, service, runs } = fixture(t);
+  const api = storageRoutes(service);
+  const expired = log(9);
+  const toggle = (enabled: boolean) =>
+    api.request('/auto', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  await toggle(false);
+  service.start(5000, 10);
+  runs.onRunFinished?.('a');
+  await sleep(35);
+  assert.ok(fs.existsSync(expired));
+  await toggle(true);
+  runs.onRunFinished?.('b');
+  for (let i = 0; i < 100 && fs.existsSync(expired); i++) await sleep(10);
+  assert.ok(!fs.existsSync(expired));
+  const a = service.clean();
+  assert.equal(a, service.clean());
+  await a;
+  const second = log(9);
+  runs.onRunFinished?.('c');
+  service.stop();
+  await sleep(40);
+  assert.ok(fs.existsSync(second));
+  assert.equal(runs.onRunFinished, undefined);
+});
+
+test('real Wiki scripts preserve failed checkpoints, then release only registered, unchanged artifacts', async (t) => {
+  const { vault, service, write, setBusy } = fixture(t);
+  const run = (script: string, args: string[], ok = true) => {
+    const r = spawnSync(
+      process.execPath,
+      [path.resolve('src/tools/skills/wiki-build/scripts', script + '.mjs'), ...args, '--vault', vault],
+      { encoding: 'utf8' },
+    );
+    if (ok) assert.equal(r.status, 0, r.stderr + r.stdout);
+    else assert.notEqual(r.status, 0);
+    return r.stdout;
+  };
+  const lock = (cmd: string, ...extra: string[]) => run('build-lock', [cmd, 'test', ...extra]);
+  const {
+    workDir: wd,
+    lock: { job },
+  } = JSON.parse(lock('acquire', '--managed'));
+  const source = write(path.join(vault, 'book.txt'), 'hello world');
+  run('prep', [source]);
+  const transcode = path.join(wd, 'transcode-book.txt');
+  assert.ok(fs.existsSync(transcode));
+  const original = write(path.join(vault, '.molio/docling/book.md'));
+  const doc = write(path.join(wd, 'docling/book.md'));
+  const linked = write(path.join(wd, 'docling/copied.png'), 'image');
+  const unique = write(path.join(wd, 'docling/unique.png'), 'only');
+  const image = write(path.join(vault, 'wiki/images/book/001.png'), 'image');
+  const edit = write(path.join(wd, 'docling/edited.md'));
+  const draft = write(path.join(wd, 'drafts/example.md'), '# example');
+  const digest = write(path.join(wd, 'digests/R001.md'));
+  lock('capture', 'docling');
+  lock('capture', 'digests');
+  write(edit, 'user');
+  lock('capture', 'docling'); // repeated capture must preserve the initial fingerprint
+  run('build-lock', ['complete', 'test'], false);
+  lock('release');
+  await service.clean(true, Date.now() + 32 * DAY);
+  assert.ok(fs.existsSync(transcode));
+  assert.equal(JSON.parse(lock('acquire', '--managed', '--resume')).workDir, wd);
+  write(path.join(vault, 'wiki/log.md'), 'build');
+  write(path.join(vault, 'wiki/hot.md'), 'summary');
+  write(path.join(vault, 'wiki/INDEX.md'), '# Wiki');
+  run('place', ['book']);
+  run('index-audit', ['recount']);
+  lock('complete');
+  const manifest = path.join(wd, 'generated.jsonl');
+  const saved = fs.readFileSync(manifest, 'utf8');
+  fs.appendFileSync(manifest, saved);
+  await service.clean(false);
+  assert.ok(fs.existsSync(doc), 'a changed manifest invalidates the entire build');
+  write(manifest, saved);
+  const protectedFile = write(
+    path.join(vault, 'wiki/hot.md'),
+    '![[.molio/wiki-build/jobs/' + job + '/docling/book.md]]',
+  );
+  await service.clean();
+  assert.ok(fs.existsSync(doc));
+  write(protectedFile, 'summary');
+  // A long caption index can refer to the job across a read-buffer boundary.
+  const caption = write(
+    path.join(vault, 'wiki/images/captions.md'),
+    ' '.repeat(65500) + '![[.molio/wiki-build/jobs/' + job + '/docling/book.md]]',
+  );
+  await service.clean();
+  assert.ok(fs.existsSync(doc));
+  write(caption, 'summary');
+  const held = write(path.join(vault, '.molio/wiki-build/LOCK'));
+  await service.clean();
+  assert.ok(fs.existsSync(doc));
+  fs.unlinkSync(held);
+  setBusy(true);
+  await service.clean();
+  assert.ok(fs.existsSync(doc));
+  setBusy(false);
+  const report = await service.report();
+  assert.equal(report.eligible, 9);
+  assert.ok(fs.existsSync(doc));
+  await service.clean();
+  assert.ok(!fs.existsSync(doc));
+  assert.ok(!fs.existsSync(linked));
+  assert.ok([unique, image, edit].every(fs.existsSync));
+  assert.ok(fs.existsSync(transcode));
+  await service.clean(true, Date.now() + 2 * DAY);
+  assert.ok(!fs.existsSync(transcode));
+  assert.ok(fs.existsSync(digest));
+  await service.clean(true, Date.now() + 8 * DAY);
+  assert.ok(!fs.existsSync(draft) && !fs.existsSync(digest));
+  assert.ok([original, source, edit, path.join(vault, 'wiki/entities/example.md')].every(fs.existsSync));
+});
+
+test('a forged manifest cannot remove linked directories, traversal targets or user files', async (t) => {
+  const { vault, service, write, root } = fixture(t);
+  const id = randomUUID(),
+    dir = path.join(vault, '.molio/wiki-build/jobs', id);
+  write(path.join(dir, 'job.json'), JSON.stringify({ job: id, started: new Date() }));
+  write(path.join(dir, 'complete.json'), JSON.stringify({ job: id, completedAt: Date.now() + 1000 }));
+  const outside = write(path.join(root, 'outside/x.md'));
+  fs.symlinkSync(path.dirname(outside), path.join(dir, 'docling'), 'junction');
+  const user = write(path.join(dir, 'rules.json'));
+  write(path.join(vault, 'wiki/a.md'));
+  const hash = '3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7';
+  write(
+    path.join(dir, 'generated.jsonl'),
+    ['docling/x.md', 'rules.json', 'docling/../../../../../../outside/x.md']
+      .map((file) => JSON.stringify({ file, bytes: 4, hash }))
+      .join('\n'),
+  );
+  const manifestHash = createHash('sha256')
+    .update(fs.readFileSync(path.join(dir, 'generated.jsonl')))
+    .digest('hex');
+  write(
+    path.join(dir, 'complete.json'),
+    JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }),
+  );
+  await service.clean(true, Date.now() + 10 * DAY);
+  assert.ok(fs.existsSync(user) && fs.existsSync(outside));
+});
+
+test('only expired download fragments for known model files are reclaimed', async (t) => {
+  const { root, service, write } = fixture(t);
+  const dir = path.join(root, 'models/Xenova/bge-small-zh-v1.5');
+  const old = write(path.join(dir, 'config.json.part'));
+  const model = write(path.join(dir, 'config.json'));
+  const unknown = write(path.join(dir, 'other.part'));
+  const recent = write(path.join(dir, 'tokenizer.json.part'));
+  const past = new Date(Date.now() - 8 * DAY);
+  for (const file of [old, model, unknown]) fs.utimesSync(file, past, past);
+  await service.clean();
+  assert.ok(!fs.existsSync(old));
+  assert.ok([recent, unknown, model].every(fs.existsSync));
+});
+
+test('low disk space triggers early maintenance and keeps the normal retention window', async (t) => {
+  const { service, log } = fixture(t);
+  const old = log(9);
+  let available = 10;
+  t.mock.method(fs.promises, 'statfs', async () => ({ bavail: available, bsize: 1024 ** 3 }));
+  service.start(20);
+  await service.report();
+  assert.ok(!fs.existsSync(old));
+  const expired = log(8),
+    recent = log(1);
+  await sleep(60);
+  assert.ok(fs.existsSync(expired));
+  available = 4;
+  for (let i = 0; i < 100 && fs.existsSync(expired); i++) await sleep(10);
+  assert.ok(!fs.existsSync(expired));
+  assert.ok(fs.existsSync(recent));
+});
+
+test('scope preview and cleanup agree, reject unknown scopes and separate model fragments', async (t) => {
+  const { root, service, log, write } = fixture(t);
+  const expired = log(9);
+  const fragment = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  const old = new Date(Date.now() - 9 * DAY);
+  fs.utimesSync(fragment, old, old);
+  const api = storageRoutes(service);
+  const clean = (scope: string, preview = '') =>
+    api.request('/clean?scope=' + scope, {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+    });
+  assert.equal((await clean('other')).status, 400);
+  assert.ok(fs.existsSync(expired) && fs.existsSync(fragment));
+  const preview = (await (await api.request('/')).json()) as StorageReport;
+  assert.equal(preview.breakdown.logs, 4);
+  assert.equal(preview.breakdown.downloads, 8);
+  assert.equal(preview.eligible, 12);
+  const result = (await (await clean('logs', preview.preview)).json()) as StorageReport;
+  assert.equal(result.last?.bytes, 4);
+  assert.equal(result.eligible, 8);
+  assert.ok(!fs.existsSync(expired) && fs.existsSync(fragment));
+  await clean('downloads', result.preview);
+  assert.ok(!fs.existsSync(fragment));
+});
+
+test('legacy duplicates require a separate selection and revalidation of copy, content, links and lock', async (t) => {
+  const { vault, service, write, setBusy } = fixture(t);
+  const api = storageRoutes(service);
+  const scan = async () => (await (await api.request('/legacy')).json()) as LegacyScan;
+  const remove = (tokens: string[]) =>
+    api.request('/legacy', {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'legacy', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tokens }),
+    });
+  const dir = path.join(vault, '.molio/wiki-build');
+  const draft = write(path.join(dir, 'drafts/book.md'), 'user draft');
+  const copy = write(path.join(vault, 'wiki/entities/book.md'), 'user draft');
+  const unique = write(path.join(dir, 'drafts/only.md'), 'unique');
+  const unknown = write(path.join(dir, 'my-notes.md'));
+  const image = write(path.join(vault, '.molio/docling/page.png'), 'png');
+  const published = write(path.join(vault, 'wiki/images/book/001.png'), 'png');
+  const page = write(path.join(vault, 'wiki/home.md'), '![[.molio/docling/page.png]]');
+  const lock = write(path.join(dir, 'LOCK'));
+  assert.equal((await scan()).items.length, 0);
+  fs.unlinkSync(lock);
+  setBusy(true);
+  assert.equal((await scan()).items.length, 0);
+  setBusy(false);
+  const first = await scan();
+  assert.equal(first.items.length, 1);
+  assert.equal(first.items[0]!.bytes, 10);
+  await service.clean();
+  assert.ok(fs.existsSync(draft) && fs.existsSync(image));
+  write(copy, 'changed');
+  await remove([first.items[0]!.token]);
+  assert.ok(fs.existsSync(draft));
+  write(copy, 'user draft');
+  write(page, 'no references');
+  const report = await scan();
+  assert.equal(report.items.length, 2);
+  const tokens = report.items.map((item: { token: string }) => item.token);
+  write(draft, 'edit draft');
+  await remove(tokens);
+  assert.ok(!fs.existsSync(image));
+  assert.ok([draft, copy, unique, unknown, published].every(fs.existsSync));
+  assert.equal((await remove(['../book.md'])).status, 400);
+});
+
+test('pressure endpoint checks all locations even with automatic cleanup disabled', async (t) => {
+  const { service, vault } = fixture(t);
+  service.enabled = false;
+  t.mock.method(fs.promises, 'statfs', async (dir: string) => ({
+    bavail: dir === vault ? 500 : 8000,
+    bsize: 1024 ** 2,
+  }));
+  const res = await storageRoutes(service).request('/pressure');
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { path: vault, free: 500 * 1024 ** 2 });
+});
+
+test('legacy prep keeps checkpoints and never trusts paths outside a vault', async (t) => {
+  const { root, vault, service, write } = fixture(t);
+  const dir = path.join(vault, '.molio/wiki-build');
+  const source = write(path.join(vault, 'book.txt'), 'book source');
+  const output = write(path.join(dir, 'transcode-book.txt'), 'book source\n');
+  const other = write(path.join(root, 'external.txt'), 'book source');
+  const progress = write(path.join(dir, 'progress-book.md'), '- [ ] R001');
+  const metadata = path.join(dir, 'segments-book.json');
+  const segment = (name: string) =>
+    write(metadata, JSON.stringify({ generatedBy: 'wiki-build/prep.js', source: name }));
+  segment(source);
+  assert.equal((await service.legacy()).blocked, 1);
+  write(progress, '- [x] R001');
+  segment(other);
+  assert.equal((await service.legacy()).items.length, 0);
+  segment(source);
+  const preview = await service.legacy();
+  assert.equal(preview.items.length, 1);
+  const token = preview.items[0]!.token;
+  write(progress, '- [ ] R002');
+  await service.clean(true, Date.now(), 'wiki', [token]);
+  assert.ok(fs.existsSync(output));
+  write(progress, '- [x] R002');
+  await service.clean(true, Date.now(), 'wiki', [token]);
+  assert.ok(!fs.existsSync(output));
+  assert.ok([source, other, progress, metadata].every(fs.existsSync));
+});
+
+test('concurrent category requests only claim bytes released by that operation', async (t) => {
+  const { root, service, log, write } = fixture(t);
+  log(9);
+  const file = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  const past = new Date(Date.now() - 8 * DAY);
+  fs.utimesSync(file, past, past);
+  const api = storageRoutes(service);
+  const first = await service.report(),
+    second = await service.report();
+  const post = async (scope: string, preview: string) =>
+    (await (
+      await api.request('/clean?scope=' + scope, {
+        method: 'POST',
+        headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+      })
+    ).json()) as StorageReport;
+  const [a, b] = await Promise.all([post('logs', first.preview), post('downloads', second.preview)]);
+  assert.equal(a.last?.bytes, 4);
+  assert.equal(b.last?.bytes, 8);
+});
+
+test('manual cleanup requires a fresh preview, excludes new or changed files and never compacts the database', async (t) => {
+  const { service, log, db, write } = fixture(t);
+  const api = storageRoutes(service);
+  const post = (preview = '') =>
+    api.request('/clean?scope=all', {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+    });
+  db.exec(
+    'PRAGMA auto_vacuum=NONE; VACUUM; CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch',
+  );
+  const changed = log(9),
+    approved = log(9);
+  assert.equal((await post()).status, 409);
+  const preview = await service.report();
+  const added = log(9);
+  const past = fs.statSync(changed).mtime;
+  write(changed, 'edited file');
+  fs.utimesSync(changed, past, past);
+  const result = (await (await post(preview.preview)).json()) as StorageReport;
+  assert.equal(result.last?.bytes, 4);
+  assert.equal(result.history[0]?.details.logs, 4);
+  assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
+  assert.equal((await post(preview.preview)).status, 409);
+  assert.ok(!fs.existsSync(approved) && fs.existsSync(added) && fs.existsSync(changed));
+});
+
+test('mixed-case Docling paths never bypass the published image check', async (t) => {
+  const { vault, service, write } = fixture(t);
+  const id = randomUUID();
+  const dir = path.join(vault, '.molio/wiki-build/jobs', id);
+  const file = 'Docling/only.PNG';
+  const image = write(path.join(dir, file), 'unique');
+  const hash = createHash('sha256').update('unique').digest('hex');
+  const manifest = JSON.stringify({ file, bytes: 6, hash });
+  const manifestHash = createHash('sha256').update(manifest).digest('hex');
+  write(path.join(dir, 'job.json'), JSON.stringify({ job: id, started: new Date() }));
+  write(path.join(dir, 'generated.jsonl'), manifest);
+  write(path.join(dir, 'complete.json'), JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }));
+  write(path.join(vault, 'wiki/INDEX.md'));
+  await service.clean(false, Date.now() + DAY);
+  assert.ok(fs.existsSync(image), 'the only extracted copy must survive automatic cleanup');
+});

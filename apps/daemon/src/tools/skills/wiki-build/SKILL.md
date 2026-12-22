@@ -1,7 +1,7 @@
 ---
 name: wiki-build
 description: "根据全库源文件构建或重建分层 Wiki，支持长书、含图文档、断点续传和旧索引迁移。Triggers on: 构建 Wiki, 重建知识库, 重构索引, build wiki, rebuild wiki."
-version: 2.7.0
+version: 2.8.1
 ---
 
 # wiki-build: 构建 Wiki
@@ -29,6 +29,14 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    输出到 stdout；加密/损坏文件会以非 0 退出码在 stderr 报错。原 `.xmind` 只读，frontmatter `sources:` 记录原文件相对路径。
 
 ---
+
+## 构建工作区（全量和增量均适用）
+
+需要转码、提取图片或分批处理时，处理每个源文件前执行 `node "<skill_dir>/scripts/build-lock.mjs" acquire "<label>" --managed --vault "<vault_path>"`。标签用任务类型、源名和日期。已有旧版断点时沿用旧工作区和旧版 acquire（不加 --managed）。同一库串行工作，禁止强抢锁。
+
+- 使用返回的 `workDir` 作为本次断点目录，后续脚本自动识别。Docling 的临时输出目录改为 `<workDir>/docling`，摘要和草稿写到 `<workDir>/digests` 和 `<workDir>/drafts`。不要把原件、人工修改或正式页面放入临时目录。
+- 每批工具生成完成后立即运行 `node "<skill_dir>/scripts/build-lock.mjs" capture "<label>" docling --vault "<vault_path>"` 登记转换副本。摘要生成后同样用 digests 登记。用户校对过的内容不登记。正式引用只指向原件、wiki 页面或已经归置的 wiki/images 文件。
+- 每个源文件完成安置、对账、更新索引和 log/hot 后执行 `node "<skill_dir>/scripts/build-lock.mjs" complete "<label>" --vault "<vault_path>"`。成功会自动释放锁。旧版任务、失败或中断时只用 release，保留断点；续建已释放的托管任务须用原标签 acquire --managed --resume。不要自行删除中间文件。
 
 ## 核心原则
 
@@ -91,5 +99,5 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
      node "<skill_dir>/scripts/index-audit.mjs" check --vault "<vault_path>"
      ```
    - 在 `wiki/log.md` 顶部追加 `build` 记录，**全量重写** `wiki/hot.md`（~500 字）；
-   - 若加过构建锁，执行 `build-lock.mjs release`。
+   - 按上方工作区规范完成托管任务并释放锁。
 7. **汇报**：真实统计页面数（按目录汇报，严禁凭记忆估算）、核心论点摘要、剩余知识缺口，并明确确认 `deadcheck` 与 `index-audit check`（含图库外加 `media.mjs check`）全部通过。

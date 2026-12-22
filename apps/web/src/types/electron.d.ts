@@ -38,6 +38,12 @@ interface VoiceAPI {
 }
 
 interface DesktopAPI {
+  storage?: {
+    cacheSize(): Promise<number>;
+    clearCache(): Promise<number>;
+    showHistory(): Promise<void>;
+  };
+  moveDatabase?: () => Promise<void>;
   fileReview?: {
     onChanged?(listener: (vaultId: string) => void): () => void;
     preview(conversationId: string, raw: string): Promise<import('../components/FileReview').FilePreview>;

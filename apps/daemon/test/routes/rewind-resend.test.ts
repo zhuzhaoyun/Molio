@@ -19,12 +19,12 @@ class MockRunManager {
   /** Stored onTurnComplete callbacks for runs registered via registerDeferredRun. */
   private deferredCallbacks = new Map<string, (text: string, rid: string) => void>();
 
-  createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; model?: string; onTurnComplete?: (t: string, r: string) => void }): Promise<string> {
+  createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; model?: string; onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void }): Promise<string> {
     this.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message, history: opts.history, cwd: opts.cwd, model: opts.model });
     const runId = `run-${this.calls.length}`;
     this.contexts.set(runId, { agentId: opts.agentId, conversationId: null });
     // simulate immediate turn completion → persist assistant reply
-    opts.onTurnComplete?.(`reply-${this.calls.length}`, runId);
+    opts.onTurnComplete?.(`reply-${this.calls.length}`, [], runId);
     return Promise.resolve(runId);
   }
   getRunContext(runId: string) { return this.contexts.get(runId) ?? null; }
@@ -107,6 +107,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
 
     // DB: q2-old + a2-old deleted; new user 'q2' + assistant 'reply-1' appended
     const msgs = listMessages(db, conv.id).map((m) => m.content);
+    assert.equal(listMessages(db, conv.id).at(-1)?.runId, body.runId);
     assert.deepEqual(msgs, ['q1', 'a1', 'q2', 'reply-1']);
   });
 
@@ -238,7 +239,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
       },
     );
 
-    const { status } = await postRewind(conv.id, { newContent: 'q2', agentId: 'claude' });
+    const { status, body } = await postRewind(conv.id, { newContent: 'q2', agentId: 'claude' });
     assert.equal(status, 200);
     assert.deepEqual(runManager.cancelled, ['run-alive']);
 
@@ -248,6 +249,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
 
     // Expected: [q1, a1, q2, reply-1] — NO orphan 'orphan-old-assistant'.
     const msgs = listMessages(db, conv.id).map((m) => m.content);
+    assert.equal(listMessages(db, conv.id).at(-1)?.runId, body.runId);
     assert.deepEqual(msgs, ['q1', 'a1', 'q2', 'reply-1']);
   });
 });

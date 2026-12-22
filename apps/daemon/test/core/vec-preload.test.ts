@@ -648,3 +648,11 @@ describe('终审修复：failed 闩复位与 abort 误报', () => {
     assert.notEqual(mgr.status().state, 'failed', 'abort from dismissed round must not poison new run');
   });
 });
+
+test('low space pauses vector downloads before a mirror is contacted', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'molio-low-'));
+  __setVecModelsRootForTest(dir);
+  t.after(()=>{__setVecModelsRootForTest(null); fs.rmSync(dir,{recursive:true,force:true});});
+  t.mock.method(fs.promises,'statfs',async()=>({bavail:500,bsize:1024**2}));
+  await assert.rejects(downloadVecModel({mirrors:[]}),/1 GiB/);
+});

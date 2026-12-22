@@ -36,6 +36,7 @@
 // page between folders does not break its images. The viewer also supports
 // ordinary Markdown images, whose destinations are relative to the note.
 
+import { baseDir, recordGenerated } from './lib/workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -255,9 +256,9 @@ function cmdCollect(opts) {
   const lineStarts = lineStartsOf(src);
   const lineOf = (idx) => lineOfOffset(lineStarts, idx);
 
-  const stemOut = path.join(buildDir(vault), `media-${stem}.md`);
-  const figOut = path.join(buildDir(vault), `figures-${stem}.json`);
-  fs.mkdirSync(buildDir(vault), { recursive: true });
+  const stemOut = path.join(baseDir(vault), `media-${stem}.md`);
+  const figOut = path.join(baseDir(vault), `figures-${stem}.json`);
+  fs.mkdirSync(baseDir(vault), { recursive: true });
 
   // Guard: a non-append run clears this stem's numbered images and restarts at
   // 001. That is correct when re-running ONE chunk, but it silently destroys an
@@ -493,7 +494,9 @@ function cmdPages(opts) {
     process.exit(2);
   }
 
-  const imgDir = path.join(vault, 'wiki', 'images', stem);
+  const managed = buildDir(vault) !== baseDir(vault);
+  const imgDir = managed ? path.join(buildDir(vault), 'pages', stem) : path.join(vault, 'wiki', 'images', stem);
+  const relativeDir = path.relative(vault, imgDir).split(path.sep).join('/');
   fs.mkdirSync(imgDir, { recursive: true });
 
   const helper = path.join(__dirname, 'lib', 'render-pages.py');
@@ -521,14 +524,15 @@ function cmdPages(opts) {
   let files = [];
   try { files = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { files = []; }
   if (!Array.isArray(files)) files = [];
+  recordGenerated(vault, files.map(f => path.join(imgDir, f)));
   process.stdout.write([
-    `[media] ${path.basename(pdf)} → wiki/images/${stem}`,
+    `[media] ${path.basename(pdf)} → ${relativeDir}`,
     `  整页渲染: ${files.length} 页 @ ${dpi}dpi`,
-    `  引用形如: ![[wiki/images/${stem}/page-042.png]]`,
+    managed ? '  临时图片。引用前须复制到 wiki/images/。' : `  引用形如: ![[wiki/images/${stem}/page-042.png]]`,
   ].join('\n') + '\n');
   process.stderr.write(JSON.stringify({
     command: 'pages', stem, pdf: path.resolve(pdf), dpi,
-    pages: files.length, imageDir: `wiki/images/${stem}`,
+    pages: files.length, imageDir: relativeDir,
   }) + '\n');
   process.exit(0);
 }
