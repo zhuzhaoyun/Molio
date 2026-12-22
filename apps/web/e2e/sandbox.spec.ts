@@ -48,6 +48,21 @@ const SECOND_SANDBOX_JSON = {
   fixed: [{ id: 'threshold', label: '报警线', value: 60 }],
 };
 
+const GRAPH = {
+  version: 1, kind: 'rule-sandbox', template: 'geometry-2d', title: '抛物线与 x 轴的交点',
+  params: [
+    { id: 'a', label: '二次项系数 a', min: -2, max: 2, step: 0.1, value: 1 },
+    { id: 'c', label: '常数项 c', min: 5, max: 13, step: 1, value: 8 },
+  ],
+  xRange: [-1, 7], yRange: [-5, 12],
+  vars: { a: 'a', b: -6, c: 'c' },
+  sources: [{ path: 'notes/函数.md' }],
+};
+
+function fence(data: unknown) {
+  return ['```rule-sandbox', JSON.stringify(data), '```'].join('\n');
+}
+
 function scriptFor(markdown: string) {
   return [
     { type: 'status', label: 'running' },
@@ -161,6 +176,266 @@ test.describe('Rule sandbox interaction block', () => {
 
     await expect(handle).toHaveAttribute('aria-valuenow', '100');
     await expect(page.locator('[data-testid="sandbox-verdict"]')).toHaveAttribute('data-tone', 'error');
+  });
+
+  test('pointer respects the same step as the keyboard, including small decimals', async ({ page }) => {
+    const data = {
+      ...SANDBOX_JSON,
+      params: [{ id: 'load', label: '电流', min: 0, max: 0.4, value: 0.22, unit: 'A', step: 0.001 }],
+      fixed: [{ id: 'threshold', label: '临界值', value: 0.224 }],
+    };
+    await mockChatRun(page, { script: scriptFor(fence(data)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示电流');
+    const axis = page.getByTestId('sandbox-axis');
+    const box = (await axis.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5605, box.y + box.height / 2);
+    await page.mouse.up();
+    const handle = page.getByTestId('sandbox-handle');
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.224');
+    await expect(page.getByTestId('sandbox-verdict')).toHaveAttribute('data-tone', 'ok');
+    await handle.press('ArrowRight');
+    await expect(handle).toHaveAttribute('aria-valuetext', '0.225A');
+    await expect(page.getByTestId('sandbox-verdict')).toHaveAttribute('data-tone', 'error');
+    await page.getByTestId('sandbox-jump').click();
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.224');
+    await page.getByTestId('sandbox-reset').click();
+    await expect(handle).toHaveAttribute('aria-valuenow', '0.22');
+  });
+
+  test('expands a c-only answer locally and follows up with all edited coefficients', async ({ page }) => {
+    const graph = { ...GRAPH, params: [{ ...GRAPH.params[1], id: 'offset' }], vars: { a: 1, b: -6, c: 'offset' } };
+    await mockChatRun(page, { script: scriptFor(fence(graph)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示交点');
+    const card = page.getByTestId('sandbox-card').first();
+    const handles = card.getByTestId('sandbox-handle');
+    const toggle = card.getByTestId('sandbox-expand');
+    const equation = card.getByTestId('sandbox-equation');
+    await expect(handles).toHaveCount(1);
+    const original = await card.getByTestId('sandbox-curve').getAttribute('d');
+    await handles.first().press('ArrowRight');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(handles).toHaveCount(3);
+    expect(await handles.evaluateAll(nodes => nodes.map(n => [n.dataset.paramId, n.getAttribute('aria-valuenow')])))
+      .toEqual([['a', '1'], ['b', '-6'], ['c', '9']]);
+    await expect(card.getByTestId('sandbox-baseline')).toHaveAttribute('d', original!);
+    const inputs = card.getByTestId('sandbox-input');
+    await inputs.nth(1).fill('-8');
+    await inputs.nth(1).press('Enter');
+    await expect(card.getByTestId('sandbox-summary')).toContainText('对称轴从 x = 3 移到 x = 4');
+    await inputs.nth(0).fill('2');
+    await inputs.nth(0).press('Enter');
+    await expect(equation).toHaveText('y = 2x² − 8x + 9');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(0);
+    await card.getByTestId('sandbox-jump').last().click();
+    await expect(equation).toHaveText('y = 2x² − 8x + 8');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    await toggle.click();
+    await expect(handles).toHaveCount(1);
+    await expect(equation).toHaveText('y = 2x² − 8x + 8');
+    await expect(card.getByTestId('sandbox-ask')).toBeEnabled();
+    await toggle.click();
+    await expect(handles.first()).toHaveAttribute('aria-valuenow', '2');
+    await expect(handles.nth(1)).toHaveAttribute('aria-valuenow', '-8');
+    await card.evaluate(el => el.style.width = '316px');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    await expect(page.getByTestId('user-message').last()).toContainText('y = x² − 6x + 8');
+    await expect(page.getByTestId('user-message').last()).toContainText('y = 2x² − 8x + 8');
+  });
+
+  test('expansion keeps the selected a and reset restores hidden constants', async ({ page }) => {
+    const graph = { ...GRAPH, params: [GRAPH.params[0]], vars: { a: 'a', b: 0, c: 0 } };
+    await mockChatRun(page, { script: scriptFor(fence(graph)) });
+    await gotoHome(page);
+    await sendMessage(page, '看开口');
+    const card = page.getByTestId('sandbox-card');
+    const handles = card.getByTestId('sandbox-handle');
+    const toggle = card.getByTestId('sandbox-expand');
+    await handles.first().press('Home');
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(handles.first()).toHaveAttribute('aria-valuenow', '-2');
+    await handles.nth(1).press('ArrowRight');
+    await handles.last().press('ArrowLeft');
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = −2x² + 0.1x − 0.1');
+    await toggle.click();
+    await card.getByTestId('sandbox-reset').click();
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = x²');
+    await expect(card.getByTestId('sandbox-ask')).toBeDisabled();
+    await toggle.click();
+    await expect(handles.nth(1)).toHaveAttribute('aria-valuenow', '0');
+    await expect(handles.last()).toHaveAttribute('aria-valuenow', '0');
+  });
+
+  test('a shared coefficient remains linked until the user expands it', async ({ page }) => {
+    const graph = { ...GRAPH, params: [{ ...GRAPH.params[0], id: 'p', label: 'p' }],
+      vars: { a: 'p', b: 0, c: 'p' } };
+    await mockChatRun(page, { script: scriptFor(fence(graph)) });
+    await gotoHome(page);
+    await sendMessage(page, '联动调参');
+    const card = page.getByTestId('sandbox-card');
+    const handles = card.getByTestId('sandbox-handle');
+    await handles.first().press('End');
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = 2x² + 2');
+    await expect(card.getByTestId('sandbox-title')).toHaveText(graph.title);
+    await card.getByTestId('sandbox-expand').click();
+    await handles.last().press('Home');
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = 2x² − 2');
+    await card.getByTestId('sandbox-expand').click();
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = 2x² − 2');
+    await handles.first().press('ArrowLeft');
+    await expect(card.getByTestId('sandbox-equation')).toHaveText('y = 1.9x² + 1.9');
+  });
+
+  test('a complete graph and a threshold do not get an expand button', async ({ page }) => {
+    const graph = { ...GRAPH, vars: { ...GRAPH.vars, b: 'b' },
+      params: [...GRAPH.params, { id: 'b', label: 'b', value: -6, min: -8, max: 8, step: 1 }] };
+    await mockChatRun(page, { script: scriptFor(fence(graph) + '\n\n' + SANDBOX_MARKDOWN) });
+    await gotoHome(page);
+    await sendMessage(page, '演示');
+    await expect(page.getByTestId('sandbox-card')).toHaveCount(2);
+    await expect(page.getByTestId('sandbox-handle')).toHaveCount(4);
+    await expect(page.getByTestId('sandbox-expand')).toHaveCount(0);
+  });
+
+  test('retains slider and comparison across panel and full screen, per block', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH) + '\n\n' + fence(GRAPH)) });
+    await page.goto('/knowledge?vault=' + VAULT_ID);
+    await page.getByTestId('kb-btn-ask-tab').click();
+    await sendMessage(page, '演示交点');
+    const cards = page.getByTestId('sandbox-card');
+    const slider = cards.first().getByTestId('sandbox-handle').last();
+    await cards.first().getByTestId('sandbox-jump').last().click();
+    await cards.first().getByTestId('sandbox-compare').click();
+    await cards.first().getByTestId('sandbox-expand').click();
+    await page.getByTestId('kb-chat-fullscreen').click();
+    await expect(page.getByTestId('home-minimize-btn')).toBeVisible();
+    await expect(slider).toHaveAttribute('aria-valuenow', '9');
+    await expect(cards.first().getByTestId('sandbox-baseline')).toHaveCount(1);
+    await expect(cards.first().getByTestId('sandbox-handle')).toHaveCount(3);
+    await expect(cards.last().getByTestId('sandbox-handle')).toHaveCount(2);
+    await expect(cards.last().getByTestId('sandbox-handle').last()).toHaveAttribute('aria-valuenow', '8');
+    await slider.press('ArrowRight');
+    await page.getByTestId('home-minimize-btn').click();
+    await expect(page.getByTestId('kb-chat-fullscreen')).toBeVisible();
+    await expect(slider).toHaveAttribute('aria-valuenow', '10');
+    await expect(cards.first().getByTestId('sandbox-ask')).toHaveAttribute('title', /6x \+ 10/);
+  });
+
+  test('shows readable algebra and document citations for Codex shell reads', async ({ page }) => {
+    const command = `/bin/zsh -lc 'cat notes/函数.md notes/扩展.md wiki/INDEX.md; cat .agents/skills/rule-sandbox/SKILL.md'`;
+    const graph = { ...GRAPH, sources: [
+      { path: 'notes/函数.md', quote: '$a>0$ 时向上' },
+      { path: 'notes/函数.md', quote: '$a<0$ 时向下' },
+    ] };
+    await mockChatRun(page, { script: [
+      { type: 'tool_use', id: 'r1', name: 'Bash', input: { command } },
+      { type: 'tool_result', toolUseId: 'r1', content: 'ok' },
+      ...scriptFor(String.raw`拖动 \(c\) 看 \(y=x^2-6x+c\) 的变化。交点为 \((2,0)、(4,0)\)。` + '\n\n' + fence(graph)),
+    ] });
+    await gotoHome(page);
+    await sendMessage(page, '演示函数');
+    await expect(page.getByTestId('source-chip')).toHaveAttribute('title', 'notes/扩展.md');
+    await expect(page.getByTestId('sandbox-sources')).toContainText('a>0 时向上');
+    await expect(page.getByTestId('sandbox-sources')).toContainText('a<0 时向下');
+    await expect(page.getByTestId('sandbox-source')).toHaveText('函数');
+    await expect(page.getByTestId('assistant-prose')).toContainText('拖动 c 看 y=x²-6x+c 的变化。交点为 (2,0)、(4,0)。');
+  });
+
+  test('explains width, sign and the zero case while moving a', async ({ page }) => {
+    const graph = { ...GRAPH, params: [GRAPH.params[0]], vars: { a: 'a', b: 0, c: 0 } };
+    await mockChatRun(page, { script: scriptFor(fence(graph)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示开口');
+    const slider = page.getByTestId('sandbox-handle');
+    const summary = page.getByTestId('sandbox-summary');
+    await slider.press('ArrowLeft');
+    await expect(summary).toContainText('开口变宽');
+    await slider.press('Home');
+    await expect(summary).toContainText('开口变窄');
+    await expect(summary).toContainText('开口向下');
+    await page.getByTestId('sandbox-jump').click();
+    await expect(summary).toContainText('与 x 轴重合');
+    await expect(summary).not.toContainText('开口');
+  });
+
+  test('graph tracks two roots, tangent, no roots, comparison and reset', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示交点');
+    const card = page.getByTestId('sandbox-card');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(2);
+    const curve = card.getByTestId('sandbox-curve');
+    const initial = await curve.getAttribute('d');
+    const slider = card.getByTestId('sandbox-handle').last();
+    await card.getByTestId('sandbox-jump').last().click();
+    await expect(slider).toHaveAttribute('aria-valuenow', '9');
+    await expect(curve).not.toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    await expect(card.getByTestId('sandbox-summary')).toContainText('x = 3');
+    await expect(card.getByTestId('sandbox-summary')).toContainText('上移 1 个单位');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(card.getByTestId('sandbox-baseline')).toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-ask')).toBeEnabled();
+    // ResizeObserver and chat scroll anchoring can move the card between two
+    // Playwright calls. Compare both rectangles in the same layout frame.
+    const layout = () => card.evaluate(el => {
+      const chart = el.querySelector('[role="img"]')!.getBoundingClientRect();
+      const handles = el.querySelectorAll('[data-testid="sandbox-handle"]');
+      const handle = handles[handles.length - 1].getBoundingClientRect();
+      return { beside: handle.left > chart.right, below: handle.top > chart.bottom, fits: el.scrollWidth <= el.clientWidth };
+    });
+    await expect.poll(layout).toMatchObject({ beside: true, fits: true });
+    await card.evaluate(el => el.style.width = '326px');
+    await expect.poll(layout).toMatchObject({ below: true, fits: true });
+    await slider.press('ArrowRight');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(0);
+    await card.getByTestId('sandbox-jump').first().click();
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    await expect(card.getByTestId('sandbox-jump')).toHaveCount(1);
+    await card.getByTestId('sandbox-reset').click();
+    await expect(curve).toHaveAttribute('d', initial!);
+    await expect(card.getByTestId('sandbox-source')).toHaveAttribute('data-file-path', 'notes/函数.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
+  test('drag through zero, edit precisely, then explicitly ask about the new values', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(GRAPH)) });
+    await gotoHome(page);
+    await sendMessage(page, '演示开口');
+    const card = page.getByTestId('sandbox-card').first();
+    const axis = card.getByTestId('sandbox-axis').first();
+    await axis.scrollIntoViewIfNeeded();
+    const box = (await axis.boundingBox())!;
+    await page.mouse.move(box.x + box.width * .75, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(card.getByTestId('sandbox-equation')).toContainText('−6x + 8');
+    await expect(card.getByTestId('sandbox-root')).toHaveCount(1);
+    const input = card.getByTestId('sandbox-input').first();
+    await input.fill('-1.5');
+    await input.press('Enter');
+    await expect(card.getByTestId('sandbox-equation')).toContainText('−1.5x²');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    await expect(page.getByTestId('user-message').last()).toContainText('−1.5x²');
+  });
+
+  test('untrusted graph data falls back without affecting adjacent cards', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence({ ...GRAPH, vars: { a: 'unknown', b: 0, c: 'c' } }) + '\n\n' + SANDBOX_MARKDOWN) });
+    await gotoHome(page);
+    await sendMessage(page, '演示');
+    await expect(page.getByTestId('codeblock')).toContainText('unknown');
+    await expect(page.getByTestId('sandbox-card')).toHaveCount(1);
   });
 
   test('invalid JSON degrades to a code block', async ({ page }) => {

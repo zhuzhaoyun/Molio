@@ -1,33 +1,45 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
+import { plainAlgebra } from '../utils/markdown';
+import { disambiguateLabels } from '../utils/workSteps';
+import type { ChatMessage } from '../hooks/useChatCore';
+import { SandboxGraph } from './SandboxGraph';
+import { coefficientControls, equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
 import { CodeBlock } from './CodeBlock';
 import {
   clampSandboxValue,
+  snapSandboxValue,
   evaluateRuleSandbox,
-  parseRuleSandbox,
+  type ParseRuleSandboxResult,
+  type SandboxSource,
+  type SandboxFixed,
+  type SandboxParam,
+  type GeometrySandbox,
   type InvalidSandboxVerdict,
   type RuleSandbox,
 } from '../utils/ruleSandbox';
 
+// Both chat views share the same immutable message. Keep only local UI state
+// for its lifetime, distinguishing identical fences by their position.
+type Adjustment = { values: Record<string, number>; compare: boolean; expanded: boolean };
+const adjustments = new WeakMap<ChatMessage, Map<string, Adjustment>>();
+
 interface Props {
+  memory: { message: ChatMessage; slot: string };
+  parsed: ParseRuleSandboxResult | undefined;
   /** 围栏内的原始 JSON 文本。 */
   raw: string;
   /** 围栏是否已闭合。 */
   complete: boolean;
   /** 该消息是否仍在流式输出。 */
   streaming?: boolean;
+  onAsk?: (text: string) => void;
 }
 
-/**
- * 声明式交互块（threshold-axis）：一条轨道、一个可拖参数、若干固定刻度。
- *
- * 拖动参数越过阈值 → 判定实时翻转。全部计算在前端完成，不发任何请求，
- * 也不执行任何来自模型的内容。
- */
-export function SandboxCard({ raw, complete, streaming }: Props) {
+/** Local-only adjustments. Only an explicit follow-up sends the selected values. */
+export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed }: Props) {
   const { t } = useI18n();
-  const parsed = useMemo(() => parseRuleSandbox(raw), [raw]);
 
   // 流式中围栏还没闭合：显示占位，不解析半截 JSON。
   if (streaming && !complete) {
@@ -49,54 +61,31 @@ export function SandboxCard({ raw, complete, streaming }: Props) {
   }
 
   // 围栏闭合但内容不合协议：降级为代码块（模型输出不可信，不能吞掉）。
-  if (!parsed.ok) {
+  if (!parsed?.ok) {
     return <CodeBlock lang="rule-sandbox" code={raw} streaming={false} />;
   }
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，
   // 不会把上一块的取值残留过来。
-  const param = parsed.sandbox.params[0]!;
-  const blockKey = [
-    parsed.sandbox.title,
-    param.id, param.min, param.max, param.value,
-    parsed.sandbox.fixed.map((f) => `${f.id}:${f.value}`).join(','),
-  ].join('|');
-
-  return (
-    <SandboxBody
-      key={blockKey}
-      sandbox={parsed.sandbox}
-      invalidVerdicts={parsed.invalidVerdicts}
-    />
-  );
+  return <SandboxBody key={raw} memory={memory} sandbox={parsed.sandbox} invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} />;
 }
 
-function SandboxBody({
-  sandbox,
-  invalidVerdicts,
-}: {
-  sandbox: RuleSandbox;
-  invalidVerdicts: InvalidSandboxVerdict[];
+function ParameterControl({ param, value, fixed = [], onChange }: {
+  param: SandboxParam;
+  value: number;
+  fixed?: SandboxFixed[];
+  onChange: (value: number) => void;
 }) {
-  const { t } = useI18n();
-  // parseRuleSandbox 保证 params 恰好 1 个（单轴模板），故此处必存在。
-  const param = sandbox.params[0]!;
-  const [value, setValue] = useState(param.value);
+  const [draft, setDraft] = useState<string | null>(null);
   const axisRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
-  const handleProseClick = useWikiLinkClick();
-
-  const verdict = useMemo(
-    () => evaluateRuleSandbox(sandbox, { [param.id]: value }),
-    [sandbox, param.id, value],
-  );
-
-  const step = param.step && param.step > 0 ? param.step : (param.max - param.min) / 100;
+  const draggingRef = useRef<number | null>(null);
+  const step = param.step ?? (param.max - param.min) / 100;
 
   const percent = (v: number) => ((v - param.min) / (param.max - param.min)) * 100;
 
   const setValueClamped = (next: number) => {
-    setValue(clampSandboxValue(next, param.min, param.max));
+    setDraft(null);
+    onChange(snapSandboxValue(next, param));
   };
 
   const valueFromClientX = (clientX: number): number => {
@@ -109,18 +98,21 @@ function SandboxBody({
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = true;
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.currentTarget.querySelector<HTMLElement>('[role="slider"]')?.focus({ preventScroll: true });
+    draggingRef.current = event.pointerId;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setValueClamped(valueFromClientX(event.clientX));
+    if (event.target === event.currentTarget) setValueClamped(valueFromClientX(event.clientX));
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
+    if (event.pointerId !== draggingRef.current) return;
     setValueClamped(valueFromClientX(event.clientX));
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = false;
+    if (draggingRef.current !== event.pointerId) return;
+    draggingRef.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -128,89 +120,228 @@ function SandboxBody({
 
   // 窗口失焦 / 系统弹窗会让 pointerup 不送达 —— 捕获丢失时必须停止拖动，
   // 否则之后鼠标掠过卡片（不按键）也会一直改值。
-  const onLostPointerCapture = () => {
-    draggingRef.current = false;
+  const onLostPointerCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (draggingRef.current !== event.pointerId) return;
+    draggingRef.current = null;
   };
 
+  // From the last, shorter interval, Left must land on the preceding tick.
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     let next: number | null = null;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = value + step;
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = value - step;
-    else if (event.key === 'Home') next = param.min;
+    const index = (value - param.min) / step;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+      next = param.min + (Math.floor(index + 1e-9) + 1) * step;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+      next = param.min + (Math.ceil(index - 1e-9) - 1) * step;
+    } else if (event.key === 'Home') next = param.min;
     else if (event.key === 'End') next = param.max;
     if (next === null) return;
     event.preventDefault();
     setValueClamped(next);
   };
 
-  const formatValue = (v: number) => `${Math.round(v * 100) / 100}${param.unit ?? ''}`;
+  const formatValue = (v: number) => `${v}${param.unit ?? ''}`;
+  return (
+    <div className="sandbox-axis-wrap">
+      <label className="sandbox-parameter">
+        <span>{param.label}</span>
+        <input type="number" min={param.min} max={param.max} step={step}
+          data-testid="sandbox-input" value={draft ?? value}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft && Number.isFinite(Number(draft))) {
+              // Allow exact typed thresholds even between the rail's pointer stops.
+              onChange(clampSandboxValue(Number(draft), param.min, param.max));
+            }
+            setDraft(null);
+          }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+            if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); }
+          }} />
+        {param.unit}
+      </label>
+      <div
+        className="sandbox-axis"
+        data-testid="sandbox-axis"
+        ref={axisRef}
+        style={{ '--position': percent(value) + '%' } as React.CSSProperties}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={onLostPointerCapture}
+      >
+        {fixed.map((marker) => (
+          <div
+            key={marker.id}
+            className="sandbox-marker"
+            data-testid="sandbox-marker"
+            data-marker-id={marker.id}
+            style={{ left: `${percent(marker.value)}%` }}
+          />
+        ))}
+        <div
+          className="sandbox-handle"
+          data-testid="sandbox-handle"
+          data-param-id={param.id}
+          role="slider"
+          tabIndex={0}
+          aria-label={param.label}
+          aria-valuemin={param.min}
+          aria-valuemax={param.max}
+          aria-valuenow={value}
+          aria-valuetext={formatValue(value)}
+          style={{ left: `${percent(value)}%` }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      <div className="sandbox-axis-legend">
+        <span className="sandbox-axis-endpoint">{formatValue(param.min)}</span>
+        {fixed.map(marker => (
+          <button key={marker.id} type="button" data-testid="sandbox-jump" onClick={() => onChange(marker.value)}>
+            {marker.label} · {formatValue(marker.value)}
+          </button>
+        ))}
+        <span className="sandbox-axis-endpoint">{formatValue(param.max)}</span>
+      </div>
+    </div>
+  );
+}
+
+function coefficients(values: Record<string, number>): Polynomial {
+  return [values.a, values.b, values.c];
+}
+
+function groupSources(sources: SandboxSource[]) {
+  const byPath = new Map<string, Set<string>>();
+  for (const { path, quote } of sources) {
+    const quotes = byPath.get(path) ?? new Set<string>();
+    if (quote) quotes.add(plainAlgebra(quote));
+    byPath.set(path, quotes);
+  }
+  const rows = Array.from(byPath, ([path, quotes]) => ({
+    path, label: path.split('/').pop() || path, quotes: [...quotes],
+  }));
+  disambiguateLabels(rows);
+  return rows;
+}
+
+function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
+  memory: Props['memory'];
+  sandbox: RuleSandbox | GeometrySandbox;
+  invalidVerdicts: InvalidSandboxVerdict[];
+  onAsk?: Props['onAsk'];
+}) {
+  const { t } = useI18n();
+  const handleProseClick = useWikiLinkClick();
+  const controlsId = useId();
+  const graph = sandbox.template === 'geometry-2d' ? sandbox : null;
+  const controls = useMemo(() => graph && coefficientControls(graph), [graph]);
+  const all = controls?.all ?? sandbox.params;
+  const initial = useMemo(() => Object.fromEntries(all.map(p => [p.id, p.value])), [all]);
+  const { message, slot } = memory;
+  const saved = adjustments.get(message)?.get(slot);
+  const [values, setValues] = useState(saved?.values ?? initial);
+  const [compare, setCompare] = useState(saved?.compare ?? false);
+  const [expanded, setExpanded] = useState(saved?.expanded ?? false);
+  useLayoutEffect(() => {
+    const blocks = adjustments.get(message) ?? new Map<string, Adjustment>();
+    blocks.set(slot, { values, compare, expanded });
+    adjustments.set(message, blocks);
+  }, [message, slot, values, compare, expanded]);
+  const changed = all.some(p => values[p.id] !== p.value);
+  const extra = controls?.extra ?? [];
+  const exploring = expanded || extra.some(p => {
+    const linked = controls?.focused.find(f => f.targets.includes(p.id));
+    return values[p.id] !== (linked ? values[linked.id] : p.value);
+  });
+  const graphControls = expanded ? controls?.all : controls?.focused;
+  const visible = graphControls ?? sandbox.params;
+  const verdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, values) : null;
+  const sources = graph?.sources ?? verdict?.sources ?? [];
+  const rows = useMemo(() => groupSources(sources), [sources]);
+  const param = sandbox.params[0];
+  const current = graph && coefficients(values);
+  const original = graph && coefficients(initial);
+  const markersFor = (p: SandboxParam, index: number): SandboxFixed[] => {
+    if (sandbox.template === 'threshold-axis') return sandbox.fixed;
+    const mark = current && (expanded
+      ? landmark({ a: 'a', b: 'b', c: 'c' }, current, p.id)
+      : landmark(sandbox.vars, current, sandbox.params[index].id));
+    if (!mark || mark.value < p.min || mark.value > p.max) return [];
+    if (mark.value !== 0 && Math.abs(mark.value) < 1e-8) return [];
+    return [{ id: mark.key, label: t('sandbox.' + mark.key), value: mark.value }];
+  };
+  const question = t('sandbox.question', {
+    before: original ? equation(original) : String(param.value),
+    after: current ? equation(current) : String(values[param.id]),
+  });
 
   return (
     <div className="sandbox-card" data-testid="sandbox-card">
-      <div className="sandbox-card-title" data-testid="sandbox-title">
-        {sandbox.title}
+      <div className="sandbox-heading">
+        <div className="sandbox-card-title" data-testid="sandbox-title">
+          {exploring ? t('sandbox.exploreTitle') : sandbox.title}
+        </div>
+        {graph && <button type="button" aria-pressed={compare} data-testid="sandbox-compare"
+          onClick={() => setCompare(!compare)}>{t('sandbox.compare')}</button>}
+        <button type="button" data-testid="sandbox-reset" disabled={!changed && !compare}
+          onClick={() => { setValues(initial); setCompare(false); }}>{t('sandbox.reset')}</button>
       </div>
-
-      <div className="sandbox-axis-wrap">
-        <div
-          className="sandbox-axis"
-          data-testid="sandbox-axis"
-          ref={axisRef}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onLostPointerCapture={onLostPointerCapture}
-        >
-          {sandbox.fixed.map((marker) => (
-            <div
-              key={marker.id}
-              className="sandbox-marker"
-              data-testid="sandbox-marker"
-              data-marker-id={marker.id}
-              style={{ left: `${percent(marker.value)}%` }}
-            >
-              <span className="sandbox-marker-label">{marker.label}</span>
+      <div className={graph ? 'sandbox-explorer' : undefined}>
+        {graph && current && original && (
+          <SandboxGraph graph={graph} current={current} initial={original} compare={compare} />
+        )}
+        <div className="sandbox-controls">
+          {extra.length > 0 && (
+            <div className="sandbox-explore">
+              <span>{expanded ? t('sandbox.independent') : extra.map(p => p.id + ' = ' + values[p.id]).join(' · ')}</span>
+              <button type="button" data-testid="sandbox-expand" aria-expanded={expanded}
+                aria-controls={controlsId} onClick={() => setExpanded(prev => !prev)}>
+                {t(expanded ? 'sandbox.collapse' : 'sandbox.expand')}
+              </button>
             </div>
-          ))}
+          )}
+          <div id={controlsId} className={expanded ? 'sandbox-expanded' : undefined}>
+            {visible.map((p, index) => (
+              <ParameterControl
+                key={p.id}
+                param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
+                value={values[p.id]}
+                fixed={markersFor(p, index)}
+                onChange={v => {
+                  if (graph && Math.abs(v) < 1e-8) v = 0;
+                  const targets = graphControls?.[index].targets ?? [p.id];
+                  setValues(prev => {
+                    if (targets.every(key => prev[key] === v)) return prev;
+                    const next = { ...prev };
+                    for (const key of targets) next[key] = v;
+                    return next;
+                  });
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+      {verdict && (
+        <div className="sandbox-verdict" data-testid="sandbox-verdict" data-tone={verdict.tone}>
           <div
-            className="sandbox-handle"
-            data-testid="sandbox-handle"
-            data-param-id={param.id}
-            role="slider"
-            tabIndex={0}
-            aria-label={param.label}
-            aria-valuemin={param.min}
-            aria-valuemax={param.max}
-            aria-valuenow={Math.round(value * 100) / 100}
-            aria-valuetext={formatValue(value)}
-            style={{ left: `${percent(value)}%` }}
-            onKeyDown={onKeyDown}
-          />
+            className="sandbox-verdict-title"
+            data-testid="sandbox-verdict-title"
+            aria-live="polite"
+          >
+            {verdict.title}
+          </div>
+          <div className="sandbox-verdict-detail" data-testid="sandbox-verdict-detail">
+            {verdict.detail}
+          </div>
+          <div className="sandbox-current-value" data-testid="sandbox-current-value">
+            {param.label}：{values[param.id]}{param.unit}
+          </div>
         </div>
-        <div className="sandbox-axis-legend">
-          <span className="sandbox-axis-endpoint">{formatValue(param.min)}</span>
-          <span className="sandbox-axis-label">{param.label}</span>
-          <span className="sandbox-axis-endpoint">{formatValue(param.max)}</span>
-        </div>
-      </div>
-
-      <div className="sandbox-verdict" data-testid="sandbox-verdict" data-tone={verdict.tone}>
-        <div
-          className="sandbox-verdict-title"
-          data-testid="sandbox-verdict-title"
-          aria-live="polite"
-        >
-          {verdict.title}
-        </div>
-        <div className="sandbox-verdict-detail" data-testid="sandbox-verdict-detail">
-          {verdict.detail}
-        </div>
-        <div className="sandbox-current-value" data-testid="sandbox-current-value">
-          {param.label}：{formatValue(value)}
-        </div>
-      </div>
-
+      )}
       {invalidVerdicts.length > 0 && (
         <div className="sandbox-invalid" data-testid="sandbox-invalid">
           <div className="sandbox-invalid-hint">{t('sandbox.invalidVerdict')}</div>
@@ -226,24 +357,31 @@ function SandboxBody({
         </div>
       )}
 
-      {verdict.sources && verdict.sources.length > 0 && (
-        <div className="sandbox-sources" data-testid="sandbox-sources" onClick={handleProseClick}>
-          <div className="quiz-section-label">{t('quiz.sources')}</div>
-          {verdict.sources.map((source, sourceIndex) => (
-            <div className="quiz-source-row" key={`${source.path}-${sourceIndex}`}>
-              <button
-                type="button"
-                className="kb-wiki-link quiz-source"
-                data-testid="sandbox-source"
-                data-file-path={source.path}
-              >
-                {source.path}
-              </button>
-              {source.quote && <span className="quiz-source-quote">{source.quote}</span>}
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="sandbox-footer">
+        {sources.length > 0 && (
+          <div className="sandbox-sources" data-testid="sandbox-sources" onClick={handleProseClick}>
+            <div className="quiz-section-label">{t('quiz.sources')}</div>
+            {rows.map(source => (
+              <div className="quiz-source-row" key={source.path}>
+                <button
+                  type="button"
+                  className="kb-wiki-link quiz-source"
+                  data-testid="sandbox-source"
+                  data-file-path={source.path}
+                  title={source.path}
+                >
+                  {source.label.replace(/\.md$/i, '') || source.path}
+                </button>
+                {source.quotes.map(quote => <span key={quote} className="quiz-source-quote">{quote}</span>)}
+              </div>
+            ))}
+          </div>
+        )}
+        {onAsk && (
+          <button type="button" className="sandbox-ask" data-testid="sandbox-ask" disabled={!changed} title={question}
+            onClick={() => onAsk(question)}>{t('sandbox.ask')}</button>
+        )}
+      </div>
     </div>
   );
 }

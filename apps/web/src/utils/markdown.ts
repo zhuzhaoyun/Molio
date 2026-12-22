@@ -8,6 +8,20 @@
  * the Knowledge Base uses the full doocs/md pipeline via MdRenderer.
  */
 
+/** Plain text only. Leave unsupported TeX intact instead of partially rewriting it. */
+export function plainAlgebra(text: string): string {
+  return text.replace(/\\\((.{1,180}?)\\\)|\\\[([\s\S]{1,180}?)\\\]|(?<![\\$\w])\$([^$\s]{1,100})\$(?![$\w])/g,
+    (raw, inline, display, dollar) => {
+      const expr: string = (inline ?? display ?? dollar).trim();
+      if (dollar && !/[abcxy]/.test(expr)) return raw;
+      const simple = expr.replace(/\^(?:2(?!\d|\.\d)|\{2\})/g, '²')
+        .replace(/\\Delta\b/g, 'Δ').replace(/\\pm\b/g, '±')
+        .replace(/\\leq?\b/g, '≤').replace(/\\geq?\b/g, '≥')
+        .replace(/\\times\b/g, '×').replace(/\\ne(?:q)?\b/g, '≠');
+      return /^(?:[a-zA-Z0-9²Δ±≤≥×≠+−=><|(),、，. \-]|&[lg]t;)+$/.test(simple) ? simple : raw;
+    });
+}
+
 /**
  * Render Markdown text to HTML.
  */
@@ -132,6 +146,11 @@ export function renderMarkdown(text: string): string {
       return `<table><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>`;
     }
   );
+
+  // Format only prose, leaving code, link targets and other attributes alone.
+  if (html.includes('\\') || html.includes('$')) {
+    html = html.replace(/<[^>]*>|[^<]+/g, part => part.startsWith('<') ? part : plainAlgebra(part));
+  }
 
   // Restore code spans/blocks now (after inline transforms) so <pre> is
   // detected as a block below and inline <code> lands inside its paragraph.
