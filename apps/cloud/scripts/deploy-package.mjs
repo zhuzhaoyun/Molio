@@ -158,7 +158,13 @@ function download(url, dest, redirects = 0) {
 async function prepareRuntime() {
   fs.mkdirSync(RUNTIME_CACHE, { recursive: true });
   const cachedBin = path.join(RUNTIME_CACHE, `node-${NODE_VERSION}-linux-x64`);
-  if (!fs.existsSync(cachedBin)) {
+  // 缓存必须是一个文件。tarball 展开出的目录（node-<版本>-linux-x64）与它同名：
+  // 2026-12-22 之前这里是直接解进 RUNTIME_CACHE 再 rename 到 cachedBin，目标正是刚解出的
+  // 目录，首次打包必报 EISDIR；崩掉后留下的同名目录又被当成缓存，下一轮 copyFileSync
+  // 再挂一次。所以目录不算缓存，清掉重解。
+  const hasCachedBin = fs.existsSync(cachedBin) && fs.statSync(cachedBin).isFile();
+  if (!hasCachedBin) {
+    fs.rmSync(cachedBin, { recursive: true, force: true });
     const tarball = `${cachedBin}.tar.gz`;
     if (!fs.existsSync(tarball)) {
       log(`下载 Node ${NODE_VERSION} linux-x64（npmmirror，约 45MB）...`);
@@ -170,17 +176,26 @@ async function prepareRuntime() {
       }
     }
     log('解出 bin/node ...');
+    // 解到独立的临时目录：成员路径展开后与缓存文件同名，直接解进 RUNTIME_CACHE 会撞目录
+    const extractDir = path.join(RUNTIME_CACHE, '.extract');
+    fs.rmSync(extractDir, { recursive: true, force: true }); // 上次中途退出的残留
+    fs.mkdirSync(extractDir, { recursive: true });
+    let tarFailed = false;
     try {
       // 只解单个成员；-C 指定目录，成员路径须与 tar 内一致
-      execSync(`tar -xzf "${tarball}" -C "${RUNTIME_CACHE}" "node-${NODE_VERSION}-linux-x64/bin/node"`, {
+      execSync(`tar -xzf "${tarball}" -C "${extractDir}" "node-${NODE_VERSION}-linux-x64/bin/node"`, {
         shell: true,
         stdio: 'pipe',
       });
     } catch {
-      fail(`tar 解包失败：${tarball} 可能损坏，删掉它重跑`);
+      tarFailed = true;
     }
-    fs.renameSync(path.join(RUNTIME_CACHE, `node-${NODE_VERSION}-linux-x64`, 'bin', 'node'), cachedBin);
-    fs.rmSync(path.join(RUNTIME_CACHE, `node-${NODE_VERSION}-linux-x64`), { recursive: true, force: true });
+    // fail() 会直接 process.exit，清理不能放进 finally：无论成败都先清掉临时目录
+    if (!tarFailed) {
+      fs.renameSync(path.join(extractDir, `node-${NODE_VERSION}-linux-x64`, 'bin', 'node'), cachedBin);
+    }
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    if (tarFailed) fail(`tar 解包失败：${tarball} 可能损坏，删掉它重跑`);
     fs.rmSync(tarball, { force: true });
   } else {
     log(`使用缓存 Node 运行时：${cachedBin}`);
