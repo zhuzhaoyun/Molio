@@ -1,7 +1,7 @@
 ---
 name: wiki-lint
 description: "检查 Wiki 的断链、孤立页、索引、元数据和内容矛盾，给出修复建议。Triggers on: Wiki 健康检查, 检查断链, wiki audit, lint wiki."
-version: 2.8.0
+version: 2.8.1
 ---
 
 # wiki-lint: Wiki 健康检查

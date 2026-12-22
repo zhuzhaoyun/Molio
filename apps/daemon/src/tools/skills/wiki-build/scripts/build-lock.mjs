@@ -2,7 +2,7 @@
 // failure must never authorize removal of resumable work.
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, resolveVault } from './lib/cli.mjs';
@@ -112,10 +112,16 @@ if (cmd === 'complete' || cmd === 'capture') {
       },
     );
   }
+  const manifest = path.join(dir, 'generated.jsonl');
+  const info = fs.lstatSync(manifest, { throwIfNoEntry: false });
+  if (info && (!info.isFile() || info.nlink !== 1)) fail('Invalid build manifest');
+  const hash = createHash('sha256');
+  if (info) for await (const chunk of fs.createReadStream(manifest)) hash.update(chunk);
+  const manifestHash = hash.digest('hex');
   if (current()?.job !== existing.job) fail('Lock changed');
   fs.writeFileSync(
     path.join(dir, 'complete.json'),
-    JSON.stringify({ job: existing.job, completedAt: Date.now() }),
+    JSON.stringify({ job: existing.job, completedAt: Date.now(), manifestHash }),
     { flag: 'wx' },
   );
 } else if (cmd !== 'release') fail('Unknown command');

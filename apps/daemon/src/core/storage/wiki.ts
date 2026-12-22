@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
-import { DAY, UUID, regular, stat, hashFile, type Sweep } from './files.js';
+import { DAY, UUID, regular, stat, hashFile, unchanged, type Sweep } from './files.js';
 
 const BASE = '.molio/wiki-build';
 const JOBS = BASE + '/jobs';
@@ -72,7 +73,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
     )
   )
     return;
-  const candidates = new Map<string, Artifact[]>();
+  const candidates = new Map<string, { outputs: Artifact[]; valid: () => boolean }>();
   let inspected = 0;
   for (const id of await fs.promises.readdir(path.join(vault, JOBS))) {
     if (++inspected % 128 === 0) {
@@ -82,6 +83,12 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
     if (!UUID.test(id)) continue;
     try {
       const prefix = JOBS + '/' + id + '/';
+      const markers = ['job.json', 'complete.json', 'generated.jsonl'].map((name) => ({
+        name: prefix + name,
+        info: regular(vault, prefix + name)?.info,
+      }));
+      const valid = () =>
+        markers.every(({ name, info }) => !!info && unchanged(info, regular(vault, name)?.info));
       const job = JSON.parse(metadata(vault, prefix + 'job.json') ?? 'null');
       if (job?.job !== id || !Number.isFinite(Date.parse(job.started))) continue;
       const seal = JSON.parse(metadata(vault, prefix + 'complete.json') ?? 'null');
@@ -92,6 +99,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
       if (
         seal.job !== id ||
         !Number.isSafeInteger(seal.completedAt) ||
+        seal.completedAt > sweep.now ||
         seal.completedAt < Date.parse(job.started)
       )
         continue;
@@ -99,6 +107,14 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
       const manifest = regular(vault, prefix + 'generated.jsonl');
       if (!manifest || manifest.info.size > 8 * 1024 * 1024) continue;
       const list = await fs.promises.readFile(manifest.file, 'utf8');
+      if (
+        !seal.manifestHash ||
+        createHash('sha256').update(list).digest('hex') !== seal.manifestHash ||
+        !valid()
+      ) {
+        sweep.failed++;
+        continue;
+      }
       const entries = new Map<string, Artifact>();
       for (const line of list.trim().split('\n')) {
         const entry: Artifact = JSON.parse(line);
@@ -116,7 +132,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
         if (item && item.info.size === entry.bytes && Math.floor(item.info.mtimeMs) <= seal.completedAt)
           outputs.push(entry);
       }
-      if (outputs.length) candidates.set(id, outputs);
+      if (outputs.length) candidates.set(id, { outputs, valid });
     } catch {
       sweep.failed++;
     }
@@ -127,7 +143,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
   // an identical image exists in the published tree.
   const isImage = (name: string) => name.startsWith('docling/') && !/\.md$/i.test(name);
   const images = new Map<number, string[]>();
-  for (const outputs of candidates.values()) {
+  for (const { outputs } of candidates.values()) {
     for (const entry of outputs) if (isImage(entry.file)) images.set(entry.bytes, []);
   }
   await references(vault, safe, images);
@@ -139,7 +155,8 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
   };
   for (const id of safe) {
     const prefix = JOBS + '/' + id + '/';
-    for (const entry of candidates.get(id)!) {
+    const { outputs, valid } = candidates.get(id)!;
+    for (const entry of outputs) {
       try {
         if (locked() || !sweep.enabled()) return;
         const item = regular(vault, prefix + entry.file);
@@ -162,8 +179,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
           )
             continue;
         }
-        if (!locked() && regular(vault, prefix + 'complete.json'))
-          sweep.remove(vault, prefix + entry.file, item.info);
+        if (!locked() && valid()) sweep.remove(vault, prefix + entry.file, item.info);
       } catch {
         sweep.failed++;
       }

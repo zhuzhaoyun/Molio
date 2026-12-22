@@ -139,3 +139,21 @@ test('queue skips vector jobs when the vault was removed before their turn', asy
   deleteVault(db, id);
   await work;
 });
+
+test('legacy compaction refuses to drop unknown columns and keeps chat messages', async (t) => {
+  const { db } = fixture(t);
+  const { Sweep } = await import('../../src/core/storage/files.js');
+  const { reclaimDatabase } = await import('../../src/core/storage/database.js');
+  const chat = createDesktopConversation(db);
+  upsertMessage(db, chat.id, { id: 'keep', role: 'user', content: 'hello', timestamp: 1 });
+  db.exec(`PRAGMA auto_vacuum=NONE; VACUUM;
+    ALTER TABLE vault_files_state ADD COLUMN future_field TEXT;
+    INSERT INTO vault_files_state(vault_id,file_path,mtime,size,future_field) VALUES ('v','note.md',0,1,'keep');
+    CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch;`);
+  t.mock.method(fs.promises, 'statfs', async () => ({ bavail: 5000, bsize: 1024 ** 2 }));
+  const sweep = new Sweep(Date.now(), () => true);
+  await assert.rejects(reclaimDatabase(db, sweep, true, () => false), /Unexpected index schema/);
+  assert.equal(db.prepare('SELECT future_field FROM vault_files_state').pluck().get(), 'keep');
+  assert.equal(listMessages(db, chat.id)[0]?.content, 'hello');
+  assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
+});

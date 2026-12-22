@@ -1,7 +1,7 @@
 ---
 name: wiki-build
 description: "根据全库源文件构建或重建分层 Wiki，支持长书、含图文档、断点续传和旧索引迁移。Triggers on: 构建 Wiki, 重建知识库, 重构索引, build wiki, rebuild wiki."
-version: 2.8.0
+version: 2.8.1
 ---
 
 # wiki-build: 构建 Wiki

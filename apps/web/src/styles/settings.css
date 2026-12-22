@@ -1617,3 +1617,18 @@
   .storage-row > div:empty { display: none; }
   .storage-summary strong { font-size: 18px; }
 }
+.storage-protection { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.storage-protection strong, .storage-result { color: var(--green); font-weight: 500; }
+.storage-result small { display: block; color: var(--text-muted); margin-top: 4px; }
+.storage-auto { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); cursor: pointer; min-height: 22px; }
+.storage-auto input { margin: 0; cursor: pointer; }
+.storage-auto + .settings-choice-hint { margin-top: 4px; }
+.storage-confirm { margin: 10px 0; font-size: 13px; line-height: 1.55; }
+.storage-row small { line-height: 1.5; }
+.storage-row b { white-space: nowrap; }
+.storage-models { padding: 6px 12px 12px; margin-bottom: 12px; background: var(--bg-muted); border-radius: var(--radius); font-size: 13px; }
+.storage-advanced { margin-top: 18px; }
+.storage-advanced summary { cursor: pointer; font-weight: 500; line-height: 1.6; }
+.storage-advanced > summary { padding: 8px 0; font-weight: 600; }
+.storage-records { margin-top: 6px; }
+.storage-records .storage-line { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); font-size: 13px; }

@@ -4,7 +4,7 @@ import type { StoragePressure } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 
 export function size(n: number) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(4, Math.floor(Math.log2(Math.max(1, n)) / 10));
   return `${Number((n / 1024 ** i).toFixed(2))} ${units[i]}`;
 }

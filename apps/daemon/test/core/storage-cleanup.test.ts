@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { closeDatabase, openDatabase, createVault } from '../../src/core/db.js';
@@ -134,6 +134,12 @@ test('real Wiki scripts preserve failed checkpoints, then release only registere
   run('place', ['book']);
   run('index-audit', ['recount']);
   lock('complete');
+  const manifest = path.join(wd, 'generated.jsonl');
+  const saved = fs.readFileSync(manifest, 'utf8');
+  fs.appendFileSync(manifest, saved);
+  await service.clean(false);
+  assert.ok(fs.existsSync(doc), 'a changed manifest invalidates the entire build');
+  write(manifest, saved);
   const protectedFile = write(
     path.join(vault, 'wiki/hot.md'),
     '![[.molio/wiki-build/jobs/' + job + '/docling/book.md]]',
@@ -190,6 +196,13 @@ test('a forged manifest cannot remove linked directories, traversal targets or u
       .map((file) => JSON.stringify({ file, bytes: 4, hash }))
       .join('\n'),
   );
+  const manifestHash = createHash('sha256')
+    .update(fs.readFileSync(path.join(dir, 'generated.jsonl')))
+    .digest('hex');
+  write(
+    path.join(dir, 'complete.json'),
+    JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }),
+  );
   await service.clean(true, Date.now() + 10 * DAY);
   assert.ok(fs.existsSync(user) && fs.existsSync(outside));
 });
@@ -233,19 +246,22 @@ test('scope preview and cleanup agree, reject unknown scopes and separate model 
   const old = new Date(Date.now() - 9 * DAY);
   fs.utimesSync(fragment, old, old);
   const api = storageRoutes(service);
-  const clean = (scope: string) =>
-    api.request('/clean?scope=' + scope, { method: 'POST', headers: { 'X-Molio-Storage': 'clean' } });
+  const clean = (scope: string, preview = '') =>
+    api.request('/clean?scope=' + scope, {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+    });
   assert.equal((await clean('other')).status, 400);
   assert.ok(fs.existsSync(expired) && fs.existsSync(fragment));
   const preview = (await (await api.request('/')).json()) as StorageReport;
   assert.equal(preview.breakdown.logs, 4);
   assert.equal(preview.breakdown.downloads, 8);
   assert.equal(preview.eligible, 12);
-  const result = (await (await clean('logs')).json()) as StorageReport;
+  const result = (await (await clean('logs', preview.preview)).json()) as StorageReport;
   assert.equal(result.last?.bytes, 4);
   assert.equal(result.eligible, 8);
   assert.ok(!fs.existsSync(expired) && fs.existsSync(fragment));
-  await clean('downloads');
+  await clean('downloads', result.preview);
   assert.ok(!fs.existsSync(fragment));
 });
 
@@ -340,11 +356,43 @@ test('concurrent category requests only claim bytes released by that operation',
   const past = new Date(Date.now() - 8 * DAY);
   fs.utimesSync(file, past, past);
   const api = storageRoutes(service);
-  const post = async (scope: string) =>
+  const first = await service.report(),
+    second = await service.report();
+  const post = async (scope: string, preview: string) =>
     (await (
-      await api.request('/clean?scope=' + scope, { method: 'POST', headers: { 'X-Molio-Storage': 'clean' } })
+      await api.request('/clean?scope=' + scope, {
+        method: 'POST',
+        headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+      })
     ).json()) as StorageReport;
-  const [a, b] = await Promise.all([post('logs'), post('downloads')]);
+  const [a, b] = await Promise.all([post('logs', first.preview), post('downloads', second.preview)]);
   assert.equal(a.last?.bytes, 4);
   assert.equal(b.last?.bytes, 8);
+});
+
+test('manual cleanup requires a fresh preview, excludes new or changed files and never compacts the database', async (t) => {
+  const { service, log, db, write } = fixture(t);
+  const api = storageRoutes(service);
+  const post = (preview = '') =>
+    api.request('/clean?scope=all', {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+    });
+  db.exec(
+    'PRAGMA auto_vacuum=NONE; VACUUM; CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch',
+  );
+  const changed = log(9),
+    approved = log(9);
+  assert.equal((await post()).status, 409);
+  const preview = await service.report();
+  const added = log(9);
+  const past = fs.statSync(changed).mtime;
+  write(changed, 'edited file');
+  fs.utimesSync(changed, past, past);
+  const result = (await (await post(preview.preview)).json()) as StorageReport;
+  assert.equal(result.last?.bytes, 4);
+  assert.equal(result.history[0]?.details.logs, 4);
+  assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
+  assert.equal((await post(preview.preview)).status, 409);
+  assert.ok(!fs.existsSync(approved) && fs.existsSync(added) && fs.existsSync(changed));
 });

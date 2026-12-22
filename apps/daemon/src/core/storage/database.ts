@@ -16,6 +16,15 @@ export function reusable(db: SqliteDb) {
 function pinStateRowids(db: SqliteDb) {
   const columns = db.pragma('table_info(vault_files_state)') as { name: string }[];
   if (columns.some((c) => c.name === 'rowid')) return;
+  if (
+    columns.map((c) => c.name).join(',') !== 'vault_id,file_path,mtime,size,parser_rev' ||
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE tbl_name='vault_files_state' AND type IN ('trigger','index') AND sql IS NOT NULL",
+      )
+      .get()
+  )
+    throw Error('Unexpected index schema');
   db.transaction(() =>
     db.exec(`
     CREATE TABLE storage_state_new (
@@ -45,9 +54,8 @@ export async function reclaimDatabase(db: SqliteDb, sweep: Sweep, manual: boolea
   const size = footprint();
   const mode = db.pragma('auto_vacuum', { simple: true });
   if (mode === 0) {
-    // One full rewrite is required on legacy files. Do not lock large live
-    // databases automatically. Require manual cleanup and ample scratch space.
-    if (!manual && size > 128 * MiB) return;
+    // A full rewrite always requires a separate manual confirmation.
+    if (!manual) return;
     const available = await freeBytes(path.dirname(db.name));
     if (!idle() || available === null || available < size * 2 + 1024 * MiB) {
       sweep.failed++;

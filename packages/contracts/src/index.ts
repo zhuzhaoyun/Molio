@@ -295,7 +295,20 @@ export interface LegacyScan {
   blocked: number;
   failed: number;
 }
+export interface StorageReceipt {
+  id: string;
+  at: number;
+  bytes: number;
+  total: number;
+  failed: number;
+  manual: boolean;
+  details: Partial<Record<Exclude<StorageScope, 'all'> | 'legacy' | 'cache', number>>;
+}
 export interface StorageReport {
+  preview: string;
+  history: StorageReceipt[];
+  searchModel: number;
+  voiceModel: number;
   breakdown: Record<'logs' | 'downloads' | 'wiki', number>;
   pressure: StoragePressure | null;
   enabled: boolean;
@@ -313,5 +326,5 @@ export interface StorageReport {
   eligible: number;
   skipped: number;
   busy: boolean;
-  last: { at: number; bytes: number; total: number; failed: number } | null;
+  last: StorageReceipt | null;
 }

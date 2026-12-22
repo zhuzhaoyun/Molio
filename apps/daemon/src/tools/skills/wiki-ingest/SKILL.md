@@ -1,7 +1,7 @@
 ---
 name: wiki-ingest
 description: "将指定文件、目录、网页或暂存资料增量并入 Wiki。保留原件，更新页面、双链和索引。Triggers on: 把这份资料入库, 导入到 Wiki, ingest, add this to the wiki."
-version: 2.8.0
+version: 2.8.1
 ---
 
 # wiki-ingest: 增量导入（入库）

@@ -1,9 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { reclaimDatabase, reusable } from './database.js';
 import { getInflight } from '../vault-search.js';
-import type { StorageReport, StoragePressure, StorageScope, LegacyScan } from '@molio/contracts';
+import type {
+  StorageReceipt,
+  StorageReport,
+  StoragePressure,
+  StorageScope,
+  LegacyScan,
+} from '@molio/contracts';
 import { databaseDataRoot, getKv, getVault, listVaults, setKv, type SqliteDb } from '../db.js';
 import type { RunManager } from '../RunManager.js';
 import { getVecPreload, VEC_MODEL_FILES } from '../vec-preload.js';
@@ -14,6 +21,7 @@ import { sweepWiki } from './wiki.js';
 
 const MiB = 1024 ** 2;
 const AUTO = 'storage.auto';
+const HISTORY = 'storage.history';
 const LAST = 'storage.last';
 type Runs = Pick<RunManager, 'hasActiveTurn' | 'getRunInfo' | 'onRunFinished'>;
 
@@ -31,6 +39,7 @@ export class StorageCleanupService {
   private scope?: StorageScope | 'legacy';
   private manual = false;
   private legacyPreview?: Promise<LegacyScan>;
+  private readonly previews = new Map<string, { expires: number; files: Set<string>; database: boolean }>();
   private lastDaily = 0;
 
   constructor(
@@ -51,6 +60,9 @@ export class StorageCleanupService {
   }
   private last(): StorageReport['last'] {
     return JSON.parse(getKv(this.db, LAST) ?? 'null');
+  }
+  private history(): StorageReceipt[] {
+    return JSON.parse(getKv(this.db, HISTORY) ?? '[]');
   }
   private busy = () => this.runs.hasActiveTurn();
 
@@ -86,6 +98,7 @@ export class StorageCleanupService {
 
   stop() {
     this.stopped = true;
+    this.previews.clear();
     clearTimeout(this.debounce);
     clearInterval(this.timer);
     this.runs.onRunFinished = undefined;
@@ -183,14 +196,15 @@ export class StorageCleanupService {
     now = Date.now(),
     scope: StorageScope = 'all',
     tokens?: string[],
+    plan?: Set<string>,
   ): Promise<StorageReport['last']> {
     const requested = tokens ? 'legacy' : scope;
     if (this.running) {
-      if (!manual || (!tokens && this.manual && this.scope === requested)) return this.running;
+      if (!manual || (!tokens && !plan && this.manual && this.scope === requested)) return this.running;
       // A manual category or legacy selection must never be lost behind another sweep.
-      return this.running.then(() => this.clean(manual, now, scope, tokens));
+      return this.running.then(() => this.clean(manual, now, scope, tokens, plan));
     }
-    const sweep = new Sweep(now, () => !this.stopped && this.db.open && (manual || this.enabled));
+    const sweep = new Sweep(now, () => !this.stopped && this.db.open && (manual || this.enabled), false, plan);
     if (!sweep.enabled()) return Promise.resolve(null);
     this.scope = requested;
     this.manual = manual;
@@ -203,10 +217,14 @@ export class StorageCleanupService {
   }
 
   private async perform(sweep: Sweep, manual: boolean, scope: StorageScope, tokens?: string[]) {
-    if (tokens) await this.reviewLegacy(sweep, new Set(tokens));
-    else await this.scan(sweep, scope);
+    const details: StorageReceipt['details'] = {};
+    if (tokens) {
+      await this.reviewLegacy(sweep, new Set(tokens));
+      details.legacy = sweep.bytes;
+    } else Object.assign(details, await this.scan(sweep, scope));
+    const fileBytes = sweep.bytes;
     if (!sweep.enabled()) return null;
-    if (!tokens && (scope === 'all' || scope === 'database'))
+    if (!tokens && ((!manual && scope === 'all') || scope === 'database'))
       try {
         const ids = listVaults(this.db).map((v) => v.id);
         await reclaimDatabase(
@@ -222,7 +240,11 @@ export class StorageCleanupService {
       }
     if (!sweep.enabled()) return null;
     const last = this.last();
+    if (sweep.bytes > fileBytes) details.database = sweep.bytes - fileBytes;
     const receipt = {
+      id: randomUUID(),
+      manual,
+      details,
       at: sweep.now,
       bytes: sweep.bytes,
       total: (last?.total ?? 0) + sweep.bytes,
@@ -230,6 +252,8 @@ export class StorageCleanupService {
     };
     if (manual || sweep.bytes || sweep.failed || !last || sweep.now - last.at >= DAY) {
       setKv(this.db, LAST, JSON.stringify(receipt));
+      if (manual || sweep.bytes || sweep.failed)
+        setKv(this.db, HISTORY, JSON.stringify([receipt, ...this.history()].slice(0, 10)));
     }
     if (sweep.failed) console.warn('[storage] skipped', sweep.failed, 'entries');
     return receipt;
@@ -237,8 +261,13 @@ export class StorageCleanupService {
 
   // A second window can finish a different category during the post-clean scan.
   // Keep this request's own result even if the persisted last entry has changed.
-  async cleanAndReport(scope: StorageScope, tokens?: string[]) {
-    const last = await this.clean(true, Date.now(), scope, tokens);
+  async cleanAndReport(scope: StorageScope, tokens?: string[], preview?: string) {
+    const plan = preview ? this.previews.get(preview) : undefined;
+    if (!tokens) {
+      if (!plan || plan.expires <= Date.now() || (scope === 'database' && !plan.database)) return null;
+      this.previews.delete(preview!);
+    }
+    const last = await this.clean(true, Date.now(), scope, tokens, plan?.files);
     return { ...(await this.report()), last };
   }
 
@@ -250,7 +279,8 @@ export class StorageCleanupService {
 
   private async measure(): Promise<StorageReport> {
     await this.running;
-    const sweep = new Sweep(Date.now(), () => !this.stopped && this.db.open, true);
+    const files = new Set<string>();
+    const sweep = new Sweep(Date.now(), () => !this.stopped && this.db.open, true, files);
     const breakdown = await this.scan(sweep);
     const vaults = [];
     for (const { id, name, path: root } of listVaults(this.db)) {
@@ -266,7 +296,24 @@ export class StorageCleanupService {
         .map((d) => path.join(this.home, d))
         .concat(path.join(this.dir, 'codex-runtime')),
     );
+    const preview = randomUUID();
+    const idleBytes = reusable(this.db);
+    for (const [id, entry] of this.previews) {
+      if (entry.expires <= Date.now() || this.previews.size >= 4) this.previews.delete(id);
+    }
+    this.previews.set(preview, {
+      files,
+      expires: Date.now() + 600000,
+      database: idleBytes > 0 && !this.busy(),
+    });
     return {
+      preview,
+      history: this.history(),
+      searchModel: Math.max(
+        0,
+        (await diskBytes(path.join(this.home, 'models/Xenova/bge-small-zh-v1.5'))) - breakdown.downloads,
+      ),
+      voiceModel: await diskBytes(path.join(this.home, 'models/voice')),
       breakdown,
       pressure: await this.pressure(),
       dataDir: path.dirname(this.db.name),
@@ -278,7 +325,7 @@ export class StorageCleanupService {
       database: await sum(['', '-wal', '-shm'].map((s) => this.db.name + s)),
       recovery: this.desktop ? await diskBytes(path.join(this.desktop, 'file-history')) : 0,
       cache: this.desktop ? await sum(['Code Cache', 'logs'].map((d) => path.join(this.desktop!, d))) : 0,
-      reusable: reusable(this.db),
+      reusable: idleBytes,
       busy: this.busy(),
       pending: sweep.pending,
       eligible: sweep.bytes,

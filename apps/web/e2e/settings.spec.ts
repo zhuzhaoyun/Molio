@@ -358,7 +358,7 @@ test.describe('Vault-switch window setting', () => {
   });
 });
 
-test('storage persists opt-out and only cleans after confirmation', async ({ page, request }) => {
+test('storage persists opt-out and disables empty cleanup', async ({ page, request }) => {
   test.skip(!!process.env.MOLIO_E2E_REUSE_SERVERS, 'Only clean an isolated fixture');
   await openSettings(page);
   const tab = page.getByTestId('settings-tab-storage');
@@ -366,7 +366,7 @@ test('storage persists opt-out and only cleans after confirmation', async ({ pag
   await tab.click();
   await expect(auto).toBeChecked();
   try {
-    await page.route('**/api/storage/auto', route => route.fulfill({status: 503}), {times: 1});
+    await page.route('**/api/storage/auto', (route) => route.fulfill({ status: 503 }), { times: 1 });
     await auto.click();
     await expect(page.getByTestId('storage-panel').getByRole('alert').first()).toBeVisible();
     await expect(auto).toBeEnabled();
@@ -377,81 +377,252 @@ test('storage persists opt-out and only cleans after confirmation', async ({ pag
     await page.reload();
     await tab.click();
     await expect(auto).not.toBeChecked();
-    await page.getByTestId('storage-clean').click();
-    await expect(page.getByTestId('storage-confirm')).toBeVisible();
-    const response = page.waitForResponse(r => r.url().endsWith('/api/storage/clean'));
-    await page.getByTestId('storage-confirm').click();
-    expect((await response).ok()).toBeTruthy();
-    await expect(page.getByTestId('storage-last')).toBeVisible();
+    await expect(page.getByTestId('storage-clean')).toBeDisabled();
+    await expect(page.getByTestId('storage-idle')).toBeVisible();
+    await expect(page.getByTestId('storage-scan')).toBeHidden();
     await expect(auto).not.toBeChecked();
   } finally {
-    await request.put('/api/storage/auto', {data:{enabled:true}});
+    await request.put('/api/storage/auto', { data: { enabled: true } });
   }
 });
 
-test('storage opens from a critical warning and separates category, desktop and reviewed files',async ({page})=>{
-  const pressure={path:'C:/Molio',free:400*1024**2};
-  const report={enabled:true,dataDir:pressure.path,free:pressure.free,pressure,logs:1024,database:4096,
-    models:1024,runtimes:0,recovery:0,cache:0,reusable:1024,eligible:1024,breakdown:{wiki:0,logs:1024,downloads:0},
-    vaults:[{id:'v',name:'Demo',path:'D:/Notes',bytes:2048,free:30*1024**3}],pending:0,skipped:0,busy:false,last:null};
-  await page.addInitScript(()=>{
-    let cache=1024;
-    Object.defineProperty(window,'__electron__',{value:{storage:{
-      cacheSize:async()=>cache,clearCache:async()=>{const bytes=cache;cache=0;return bytes;}
-    }},configurable:true});
+test('storage opens from a critical warning and separates category, desktop and reviewed files', async ({
+  page,
+}) => {
+  const pressure = { path: 'C:/Molio', free: 400 * 1024 ** 2 };
+  const report = {
+    preview: 'preview-1',
+    history: [],
+    searchModel: 1024,
+    voiceModel: 0,
+    enabled: true,
+    dataDir: pressure.path,
+    free: pressure.free,
+    pressure,
+    logs: 1024,
+    database: 4096,
+    models: 1024,
+    runtimes: 0,
+    recovery: 0,
+    cache: 0,
+    reusable: 1024,
+    eligible: 1024,
+    breakdown: { wiki: 0, logs: 1024, downloads: 0 },
+    vaults: [{ id: 'v', name: 'Demo', path: 'D:/Notes', bytes: 2048, free: 30 * 1024 ** 3 }],
+    pending: 0,
+    skipped: 0,
+    busy: false,
+    last: null,
+  };
+  await page.addInitScript(() => {
+    let cache = Number(sessionStorage.getItem('httpCache') ?? 1024);
+    Object.defineProperty(window, '__electron__', {
+      value: {
+        storage: {
+          cacheSize: async () => cache,
+          clearCache: async () => {
+            const bytes = cache;
+            cache = 0;
+            sessionStorage.setItem('httpCache', '0');
+            return bytes;
+          },
+        },
+      },
+      configurable: true,
+    });
   });
-  const calls:string[]=[];
-  await page.route('**/api/storage**',async route=>{
-    const req=route.request(),url=new URL(req.url());
-    if(url.pathname.endsWith('pressure'))return route.fulfill({json:pressure});
-    if(req.method()==='GET'&&url.pathname.endsWith('legacy'))return route.fulfill({json:{
-      items:[{file:'drafts/book.md',vault:'Demo',bytes:512,copy:'wiki/entities/book.md',token:'a'.repeat(64)}],
-      retained:1024,blocked:0,failed:0}});
-    if(req.method()==='POST'){
-      calls.push(url.pathname.endsWith('legacy')?req.postData()!:url.search);
-      return route.fulfill({json:{...report,logs:0,eligible:0,breakdown:{...report.breakdown,logs:0},
-        last:{at:Date.now(),bytes:1024,total:1024,failed:0}}});
+  const calls: string[] = [];
+  await page.route('**/api/storage**', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname.endsWith('pressure')) return route.fulfill({ json: pressure });
+    if (req.method() === 'GET' && url.pathname.endsWith('legacy'))
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              file: 'drafts/book.md',
+              vault: 'Demo',
+              bytes: 512,
+              copy: 'wiki/entities/book.md',
+              token: 'a'.repeat(64),
+            },
+          ],
+          retained: 1024,
+          blocked: 0,
+          failed: 0,
+        },
+      });
+    if (req.method() === 'POST') {
+      calls.push(url.pathname.endsWith('legacy') ? req.postData()! : url.search);
+      if (!url.pathname.endsWith('legacy')) expect(req.headers()['x-molio-preview']).toBe('preview-1');
+      const legacy = url.pathname.endsWith('legacy');
+      const last = {
+        id: 'test-' + calls.length,
+        at: Date.now(),
+        manual: true,
+        bytes: legacy ? 512 : 1024,
+        failed: 0,
+        details: legacy ? { legacy: 512 } : { logs: 1024 },
+      };
+      Object.assign(report, {
+        logs: 0,
+        eligible: 0,
+        breakdown: { ...report.breakdown, logs: 0 },
+        last,
+        history: [last, ...report.history],
+      });
+      return route.fulfill({ json: report });
     }
-    return route.fulfill({json:report});
+    return route.fulfill({ json: report });
   });
   await gotoHome(page);
-  const notice=page.getByTestId('storage-notice');
-  await expect(notice).toHaveAttribute('data-level','critical');
+  const notice = page.getByTestId('storage-notice');
+  await expect(notice).toHaveAttribute('data-level', 'critical');
   await notice.locator('button').first().click();
-  await expect(page.getByTestId('storage-total')).toHaveText('9 KiB');
-  await expect(page.getByTestId('storage-eligible')).toHaveText('2 KiB');
+  await expect(page.getByTestId('storage-total')).toHaveText('9 KB');
+  await expect(page.getByTestId('storage-eligible')).toHaveText('2 KB');
   await expect(notice).toBeHidden();
+  await page.getByTestId('storage-manage-models').click();
+  await expect(page.getByTestId('storage-search-model')).toContainText('1 KB');
+  await page.getByTestId('storage-clean').click();
+  await expect(page.getByTestId('storage-confirmation')).toContainText('2 KB');
+  await page.getByTestId('storage-cancel').click();
+  await expect(page.getByTestId('storage-eligible')).toHaveText('2 KB');
   await page.getByTestId('storage-clean-logs').click();
   expect(calls).toEqual([]);
   await page.getByTestId('storage-confirm').click();
-  await expect(page.getByTestId('storage-eligible')).toHaveText('1 KiB');
+  await expect(page.getByTestId('storage-eligible')).toHaveText('1 KB');
   expect(calls).toEqual(['?scope=logs']);
+  await page.getByTestId('storage-advanced').click();
   await page.getByTestId('storage-scan').click();
-  const remove=page.getByTestId('storage-clean-legacy');
+  const remove = page.getByTestId('storage-clean-legacy');
   await expect(remove).toBeDisabled();
   await page.getByTestId('storage-review').getByRole('checkbox').check();
   await remove.click();
   await page.getByTestId('storage-confirm').click();
   await expect(page.getByTestId('storage-review')).toBeHidden();
-  expect(JSON.parse(calls[1]!)).toEqual({tokens:['a'.repeat(64)]});
+  expect(JSON.parse(calls[1]!)).toEqual({ tokens: ['a'.repeat(64)] });
   await page.getByTestId('storage-clean').click();
   await page.getByTestId('storage-confirm').click();
-  await expect(page.getByTestId('storage-freed')).toContainText('2 KiB');
+  await expect(page.getByTestId('storage-freed')).toContainText('1 KB');
   await expect(page.getByTestId('storage-eligible')).toHaveText('0 B');
+  await expect(page.getByTestId('storage-clean')).toBeDisabled();
+  expect(calls).toHaveLength(2);
+  await page.reload();
+  await page.getByTestId('settings-tab-storage').click();
+  await page.getByTestId('storage-advanced').click();
+  await page.getByTestId('storage-records').click();
+  await expect(page.getByTestId('storage-receipt').first()).toContainText('1 KB');
+  await expect(page.getByTestId('storage-receipt')).toHaveCount(3);
 });
 
-test('storage reminder dismissal persists across navigation, stronger warnings can still appear',async ({page})=>{
-  let free=4*1024**3;
-  await page.route('**/api/storage/pressure',route=>route.fulfill({json:{path:'C:/Molio',free}}));
+test('storage rejects an expired preview before clearing desktop cache and merges successful receipts', async ({
+  page,
+}) => {
+  const report = {
+    preview: 'p',
+    history: [],
+    searchModel: 0,
+    voiceModel: 0,
+    enabled: true,
+    dataDir: 'C:/Test',
+    free: 9000000000,
+    pressure: null,
+    logs: 1024,
+    database: 4096,
+    models: 0,
+    runtimes: 0,
+    recovery: 0,
+    cache: 512,
+    reusable: 0,
+    eligible: 1024,
+    breakdown: { wiki: 0, logs: 1024, downloads: 0 },
+    vaults: [],
+    pending: 0,
+    skipped: 0,
+    busy: false,
+    last: null,
+  };
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__electron__', {
+      value: {
+        storage: {
+          cacheSize: async () => (sessionStorage.getItem('cleared') ? 0 : 1024),
+          clearCache: async () => {
+            sessionStorage.setItem('cleared', 'yes');
+            return 1024;
+          },
+        },
+      },
+      configurable: true,
+    });
+  });
+  let stale = true;
+  await page.route('**/api/storage**', async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.pathname.endsWith('pressure'))
+      return route.fulfill({ body: 'null', contentType: 'application/json' });
+    if (req.method() === 'POST') {
+      expect(url.search).toBe('?scope=all');
+      if (stale) return route.fulfill({ status: 409 });
+      const last = {
+        id: 'combined',
+        at: Date.now(),
+        manual: true,
+        bytes: 1024,
+        failed: 0,
+        details: { logs: 1024 },
+      };
+      Object.assign(report, {
+        logs: 0,
+        eligible: 0,
+        breakdown: { ...report.breakdown, logs: 0 },
+        last,
+        history: [last],
+      });
+    }
+    return route.fulfill({ json: report });
+  });
+  await openSettings(page);
+  const open = page.getByTestId('settings-tab-storage');
+  await open.click();
+  const clean = page.getByTestId('storage-clean');
+  await clean.click();
+  await page.getByTestId('storage-confirm').click();
+  await expect(page.getByTestId('storage-error')).toBeVisible();
+  await expect(clean).toBeDisabled();
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
+  stale = false;
+  await page.reload();
+  await open.click();
+  await clean.click();
+  await page.getByTestId('storage-confirm').click();
+  await expect(page.getByTestId('storage-freed')).toContainText('2 KB');
+  await expect(page.getByTestId('storage-total')).toHaveText('4.5 KB');
+  await page.reload();
+  await open.click();
+  await page.getByTestId('storage-advanced').click();
+  await page.getByTestId('storage-records').click();
+  await expect(page.getByTestId('storage-receipt')).toHaveCount(1);
+  await expect(page.getByTestId('storage-receipt')).toContainText('2 KB');
+});
+
+test('storage reminder dismissal persists across navigation, stronger warnings can still appear', async ({
+  page,
+}) => {
+  let free = 4 * 1024 ** 3;
+  await page.route('**/api/storage/pressure', (route) => route.fulfill({ json: { path: 'C:/Molio', free } }));
   await gotoHome(page);
-  const notice=page.getByTestId('storage-notice');
-  await expect(notice).toHaveAttribute('data-level','low');
+  const notice = page.getByTestId('storage-notice');
+  await expect(notice).toHaveAttribute('data-level', 'low');
   await notice.locator('button').last().click();
-  const checked=page.waitForResponse(res=>res.url().endsWith('/storage/pressure'));
+  const checked = page.waitForResponse((res) => res.url().endsWith('/storage/pressure'));
   await page.reload();
   await checked;
   await expect(notice).toBeHidden();
-  free=1.5*1024**3;
+  free = 1.5 * 1024 ** 3;
   await page.reload();
-  await expect(notice).toHaveAttribute('data-level','urgent');
+  await expect(notice).toHaveAttribute('data-level', 'urgent');
 });

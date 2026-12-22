@@ -46,6 +46,17 @@ export async function diskBytes(root: string): Promise<number> {
   return total;
 }
 
+export function unchanged(a: fs.Stats, b?: fs.Stats) {
+  return (
+    !!b &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.ctimeMs === b.ctimeMs &&
+    a.mtimeMs === b.mtimeMs
+  );
+}
+
 export class Sweep {
   bytes = 0;
   failed = 0;
@@ -54,20 +65,30 @@ export class Sweep {
     readonly now: number,
     readonly enabled: () => boolean,
     readonly preview = false,
+    private readonly plan?: Set<string>,
   ) {}
 
   remove(root: string, relative: string, original: fs.Stats): boolean {
     const next = regular(root, relative);
     if (!next || !this.enabled()) return false;
     const { info, file } = next;
-    if (
-      info.dev !== original.dev ||
-      info.ino !== original.ino ||
-      info.size !== original.size ||
-      info.ctimeMs !== original.ctimeMs ||
-      info.mtimeMs !== original.mtimeMs
-    )
-      return false;
+    if (!unchanged(original, info)) return false;
+    if (this.plan) {
+      const key = createHash('sha256')
+        .update(JSON.stringify([file, info.dev, info.ino, info.size, info.ctimeMs, info.mtimeMs]))
+        .digest('base64');
+      if (this.preview) {
+        if (this.plan.size >= 50000) {
+          this.failed++;
+          return false;
+        }
+        this.plan.add(key);
+      } else if (!this.plan.delete(key)) {
+        // A new or replaced file must wait for another explicit preview.
+        this.failed++;
+        return false;
+      }
+    }
     if (!this.preview) fs.unlinkSync(file);
     this.bytes += info.size;
     return true;

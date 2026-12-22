@@ -17,10 +17,11 @@ export function storageRoutes(service: StorageCleanupService) {
     return c.json({ enabled: service.enabled });
   });
   app.post('/clean', async (c) => {
-    const scope = c.req.query('scope') ?? 'all';
+    const scope = c.req.query('scope');
     const valid = scopes.find((s) => s === scope);
     if (!valid || c.req.header('X-Molio-Storage') !== 'clean') return c.body(null, 400);
-    return c.json(await service.cleanAndReport(valid));
+    const report = await service.cleanAndReport(valid, undefined, c.req.header('X-Molio-Preview'));
+    return report ? c.json(report) : c.body(null, 409);
   });
   app.post('/legacy', async (c) => {
     if (c.req.header('X-Molio-Storage') !== 'legacy') return c.body(null, 400);
