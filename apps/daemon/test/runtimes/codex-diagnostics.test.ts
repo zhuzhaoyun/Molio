@@ -15,6 +15,8 @@ const diagnostics = [
   "- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.",
   "2026-12-16T07:11:47.783957Z  WARN codex_skills::interface: ignoring interface.icon_small: icon path with '..' must resolve under plugin assets/",
   '2026-12-21T16:19:32.155329Z  WARN codex_sandboxing::violation: recorded sandbox violation: resource=filesystem backend=seatbelt reason=policy_denied path=unknown',
+  '2026-12-22T03:07:09.827334Z  WARN codex_rollout::list: state db discrepancy during find_thread_path_by_id_str_in_subdir: falling_back',
+  '2026-12-22T03:07:09.827803Z  WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed (slow path)',
   // An individual image tool can fail while Codex still completes the answer.
   '2026-12-21T16:13:18.634930Z ERROR codex_core::tools::router: error=unable to process image: invalid or unsupported image data',
   '2026-12-16T07:11:47.695255Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out',
@@ -30,6 +32,8 @@ describe('Codex non-interactive startup diagnostics', () => {
   it('preserves actual errors in the same chunk and leaves other agents alone', () => {
     const errors = [
       'ERROR: approval request rejected',
+      '2026-12-22T03:07:09.827803Z ERROR codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed (slow path)',
+      '2026-12-22T03:07:09.827803Z WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: read failed',
       '2026-12-21T16:19:32.155329Z ERROR codex_sandboxing::violation: failed to initialize sandbox',
       '2026-12-21T16:13:18.634930Z ERROR codex_core::tools::router: error=access denied',
       'unable to process image: invalid or unsupported image data',
