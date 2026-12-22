@@ -2571,10 +2571,10 @@
 .plane-original { stroke-width: 2.5; stroke-dasharray: 10 6; }
 .plane-point { touch-action: none; cursor: grab; outline: none; }
 .plane-point:active { cursor: grabbing; }
-.plane-halo { fill: var(--accent); opacity: .15; }
+.plane-halo { fill: var(--side, var(--accent)); opacity: .15; }
 .plane-point:is(:hover, :focus-visible, :active) .plane-halo { opacity: .38; }
-.plane-handle { stroke: var(--accent); stroke-width: 3; fill: var(--bg); }
-.plane-point:active .plane-handle { fill: var(--accent); }
+.plane-handle { stroke: var(--side, var(--accent)); stroke-width: 3; fill: var(--bg); }
+.plane-point:active .plane-handle { fill: var(--side, var(--accent)); }
 .sandbox-plane .plane-point text {
   fill: var(--text);
   stroke: var(--bg);
@@ -2604,6 +2604,58 @@
   .sandbox-plane ~ .sandbox-footer .sandbox-sources { flex-basis: 100%; }
 }
 .plane-legend::before { content: ''; display: inline-block; width: 24px; border-top: 2px dashed; margin-right: 6px; vertical-align: middle; }
+/* Side colours link the triangle, square areas and leg controls. */
+.pyth-a, .pyth-point-B { --side: var(--blue); }
+.pyth-b, .pyth-point-A { --side: var(--green); }
+.pyth-c, .pyth-point-C { --side: var(--accent); }
+.pyth-guides { pointer-events: none; }
+.pyth-guides path { fill: none; stroke: var(--side); stroke-width: 4; }
+.pyth-guides .pyth-corner { stroke: var(--text); stroke-width: 2; }
+.sandbox-plane .pyth-guides text {
+  font: 600 17px system-ui;
+  dominant-baseline: central;
+  fill: var(--side);
+  stroke: var(--bg);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+.pyth-point-A { cursor: ew-resize; }
+.pyth-point-B { cursor: ns-resize; }
+.pyth-title, .pyth-hypotenuse {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.pyth-title strong { font-size: 15px; }
+.pyth-title span { font-weight: 500; color: var(--text-muted); }
+.pyth-squares {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr;
+  column-gap: 8px;
+  max-width: 288px;
+  margin: 14px auto 6px;
+  align-items: end;
+}
+.pyth-squares > span { text-align: center; font-size: 16px; color: var(--text-muted); }
+.pyth-square { display: grid; justify-items: center; color: var(--side); gap: 4px; }
+.pyth-square span {
+  aspect-ratio: 1;
+  border: 1.5px solid;
+  --line: color-mix(in srgb, currentColor 35%, transparent);
+  background-color: color-mix(in srgb, currentColor 13%, transparent);
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+}
+.pyth-equation { text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 15px; }
+.pyth-equation span, .pyth-leg, .pyth-hypotenuse { color: var(--side); font-weight: 500; }
+.pyth-equation strong { display: block; font-size: 18px; }
+.pyth-leg { display: grid; grid-template-columns: 48px 1fr 38px; align-items: center; gap: 8px; margin: 10px 0; }
+.pyth-leg input { accent-color: var(--side); cursor: pointer; width: 100%; min-width: 0; margin: 0; }
+.pyth-leg input:disabled { cursor: default; }
+.pyth-leg strong { text-align: right; }
+.pyth-check .plane-legend { display: block; margin-top: 8px; font-size: 12px; }
 .sandbox-axis-wrap { margin-bottom: 12px; }
 .sandbox-explorer .sandbox-axis-legend { min-height: 30px; }
 .sandbox-explorer .sandbox-controls { min-width: 0; }

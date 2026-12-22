@@ -29,7 +29,7 @@ it('bundled examples stay renderable', () => {
     assert.ok(parsed.ok);
     return parsed.sandbox.template;
   });
-  assert.deepEqual(templates.sort(), ['geometry-2d', 'plane-geometry', 'plane-geometry', 'threshold-axis']);
+  assert.deepEqual(templates.sort(), ['geometry-2d', 'plane-geometry', 'plane-geometry', 'plane-geometry', 'threshold-axis']);
 });
 
 it('tracks tangency, opening, linear and constant limits', () => {

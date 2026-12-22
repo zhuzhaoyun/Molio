@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { gotoHome, sendMessage } from './helpers/navigation';
 import { mockChatRun, unmockAll } from './helpers/mock-sse';
 
@@ -58,6 +58,13 @@ const GRAPH = {
   vars: { a: 'a', b: -6, c: 'c' },
   sources: [{ path: 'notes/函数.md' }],
 };
+
+function boardPosition(point: Locator) {
+  return point.evaluate(node => {
+    const m = (node as unknown as SVGGElement).getScreenCTM()!;
+    return { x: m.e, y: m.f, unit: m.a * 30 };
+  });
+}
 
 function fence(data: unknown) {
   return ['```rule-sandbox', JSON.stringify(data), '```'].join('\n');
@@ -210,6 +217,112 @@ test.describe('Rule sandbox interaction block', () => {
     shape: 'triangle', points: [[-4, -2], [4, -2], [0, 3]], sources: [{ path: 'notes/三角形.md' }],
   };
 
+  const rightTriangle = {
+    ...plane, title: '勾股定理', shape: 'right-triangle', points: [[2, -1.5], [-2, 1.5], [-2, -1.5]],
+    sources: [{ path: 'wiki/勾股定理.md' }],
+  };
+
+  test('right triangle projects off-axis drags, updates squares and includes both checks in a follow-up', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '拖动直角三角形');
+    const card = page.getByTestId('sandbox-card').first();
+    const sum = card.getByTestId('sandbox-square-sum');
+    const point = card.getByTestId('sandbox-point-A');
+    await expect(card.getByTestId('sandbox-right-angle')).toBeVisible();
+    await expect(sum).toHaveText('9 + 16 = 25');
+    await expect(card.getByTestId('sandbox-hypotenuse')).toHaveText('√25 = 5');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(card.getByTestId('sandbox-baseline')).toBeVisible();
+    await point.hover();
+    const start = await boardPosition(point);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - start.unit, start.y - 2 * start.unit, { steps: 10 });
+    await page.mouse.up();
+    await expect(point).toHaveAttribute('aria-label', 'A(1, -1.5)');
+    await expect(card.getByTestId('sandbox-leg-b')).toHaveValue('3');
+    await expect(sum).toHaveText('9 + 9 = 18');
+    await expect(card.getByTestId('sandbox-hypotenuse')).toHaveText('√18 ≈ 4.24');
+    await expect(card.getByTestId('sandbox-source')).toHaveAttribute('data-file-path', 'wiki/勾股定理.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    const sent = page.getByTestId('user-message').last();
+    await expect(sent).toContainText('9 + 16 = 25');
+    await expect(sent).toContainText('9 + 9 = 18');
+    await expect(sent).toContainText('∠C = 90°');
+  });
+
+  test('right triangle sliders and corner preserve the constraint on a narrow card', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '勾股定理');
+    const card = page.getByTestId('sandbox-card').first();
+    await card.evaluate(el => el.style.width = '305px');
+    const sum = card.getByTestId('sandbox-square-sum');
+    await card.getByTestId('sandbox-leg-a').press('ArrowRight');
+    await expect(card.getByTestId('sandbox-point-B')).toHaveAttribute('aria-label', 'B(-2, 1.6)');
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    const corner = card.getByTestId('sandbox-point-C');
+    await corner.hover();
+    const start = await boardPosition(corner);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - start.unit, start.y + start.unit, { steps: 16 });
+    await page.mouse.up();
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    await expect(corner).toHaveAttribute('aria-label', 'C(-3, -2.5)');
+    await corner.press('Shift+ArrowUp');
+    await corner.press('Shift+ArrowRight');
+    await card.getByTestId('sandbox-point-B').press('Shift+ArrowRight');
+    await card.getByTestId('sandbox-point-C').press('Shift+ArrowRight');
+    await expect(card.getByTestId('sandbox-point-B')).toHaveAttribute('aria-label', 'B(-1, 1.6)');
+    await expect(card.getByTestId('sandbox-point-A')).toHaveAttribute('aria-label', 'A(3, -1.5)');
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    await card.getByTestId('sandbox-leg-b').press('Home');
+    await expect(sum).toHaveText('9.61 + 1 = 10.61');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await card.getByTestId('sandbox-reset').click();
+    await expect(sum).toHaveText('9 + 16 = 25');
+    await expect(card.getByTestId('sandbox-ask')).toBeDisabled();
+  });
+
+  test.describe('touch', () => {
+    test.use({ hasTouch: true });
+    test('a long touch drag on a right triangle handle is not cancelled by page scrolling', async ({ page }) => {
+      await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+      await gotoHome(page);
+      await sendMessage(page, '勾股定理');
+      const card = page.getByTestId('sandbox-card').first();
+      await card.evaluate(el => el.style.width = '320px');
+      const point = card.getByTestId('sandbox-point-B');
+      await point.hover();
+      await point.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await point.scrollIntoViewIfNeeded();
+      const start = await boardPosition(point);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start.x, y: start.y }] });
+      for (let i = 1; i <= 12; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: start.x, y: start.y - i * start.unit / 4 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(card.getByTestId('sandbox-square-sum')).toHaveText('36 + 16 = 52');
+    });
+  });
+
+  test('a free triangle stays free even when its initial angle is 90 degrees', async ({ page }) => {
+    const free = { ...rightTriangle, title: '普通三角形', shape: 'triangle' };
+    await mockChatRun(page, { script: scriptFor(fence(free)) });
+    await gotoHome(page);
+    await sendMessage(page, '自由探索');
+    const card = page.getByTestId('sandbox-card').first();
+    await card.getByTestId('sandbox-point-A').press('Shift+ArrowUp');
+    await expect(card.getByTestId('sandbox-point-A')).toHaveAttribute('aria-label', 'A(2, -0.5)');
+    await expect(card.getByTestId('sandbox-pythagoras')).toHaveCount(0);
+  });
+
   test('plane triangle updates from a pointer drag, compares and asks with both positions', async ({ page }) => {
     await mockChatRun(page, { script: scriptFor(fence(plane)) });
     await gotoHome(page);
@@ -221,10 +334,7 @@ test.describe('Rule sandbox interaction block', () => {
     await card.getByTestId('sandbox-compare').click();
     await expect(card.getByTestId('sandbox-baseline')).toBeVisible();
     await point.hover();
-    const start = await point.evaluate(node => {
-      const m = (node as unknown as SVGGElement).getScreenCTM()!;
-      return { x: m.e, y: m.f, unit: m.a * 30 };
-    });
+    const start = await boardPosition(point);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(start.x + start.unit, start.y + 2 * start.unit, { steps: 8 });
