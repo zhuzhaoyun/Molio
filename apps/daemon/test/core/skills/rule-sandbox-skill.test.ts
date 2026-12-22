@@ -35,6 +35,10 @@ describe('bundled rule-sandbox skill', () => {
     assert.match(skill.description, /调参/);
     const examples = [...skill.instructions.matchAll(/^```rule-sandbox\r?\n([\s\S]*?)\r?\n```/gm)]
       .map(match => JSON.parse(match[1]!));
+    const calculation = examples.find(example => example.template === 'calculation');
+    assert.ok(calculation.sources[0].path);
+    assert.deepEqual(calculation.steps[0].args, calculation.params.map((p: { id: string }) => p.id));
+    assert.match(skill.description, /多参数试算/);
     const graph = examples.find(example => example.template === 'geometry-2d');
     assert.ok(graph?.sources[0].path);
     assert.equal(graph.vars.c, graph.params[0].id);

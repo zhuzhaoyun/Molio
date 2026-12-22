@@ -59,6 +59,7 @@ export interface SandboxParam {
   value: number;
   unit?: string;
   step?: number;
+  options?: { label: string; value: number }[];
 }
 
 export interface SandboxFixed {
@@ -127,13 +128,35 @@ export interface PlaneSandbox {
   sources: SandboxSource[];
 }
 
+const operations = ['add', 'sub', 'mul', 'div', 'min', 'max'] as const;
+export interface CalculationStep {
+  id: string;
+  label: string;
+  unit?: string;
+  op: typeof operations[number];
+  args: [string | number, string | number];
+  condition?: { op: SandboxOp; value: number | string; yes: string; no: string };
+}
+
+export interface CalculationSandbox {
+  version: 1;
+  kind: 'rule-sandbox';
+  template: 'calculation';
+  title: string;
+  params: SandboxParam[];
+  steps: CalculationStep[];
+  sources: SandboxSource[];
+}
+
+export type Sandbox = RuleSandbox | GeometrySandbox | PlaneSandbox | CalculationSandbox;
+
 export interface InvalidSandboxVerdict {
   index: number;
   reason: string;
 }
 
 export type ParseRuleSandboxResult =
-  | { ok: true; sandbox: RuleSandbox | GeometrySandbox | PlaneSandbox; invalidVerdicts: InvalidSandboxVerdict[] }
+  | { ok: true; sandbox: Sandbox; invalidVerdicts: InvalidSandboxVerdict[] }
   | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,14 +183,18 @@ function parseSources(value: unknown): SandboxSource[] | null {
   for (const item of value) {
     if (!isRecord(item) || !nonEmptyString(item.path)) return null;
     if (item.path.trim().length > MAX_SANDBOX_PATH_CHARS) return null;
-    const source: SandboxSource = { path: item.path.trim() };
+    const path = item.path.trim();
+    // Only vault-relative paths can be used for a source. A saved card is
+    // parsed under the same restrictions as a newly generated one.
+    if (/^(?:[a-z]+:|[\\/])|[\u0000-\u001f]|\]\]/i.test(path) || path.split(/[\\/]/).includes('..')) continue;
+    const source: SandboxSource = { path };
     if (nonEmptyString(item.quote)) {
       if (item.quote.trim().length > MAX_SANDBOX_QUOTE_CHARS) return null;
       source.quote = item.quote.trim();
     }
     out.push(source);
   }
-  return out;
+  return out.length ? out : null;
 }
 
 function parseParam(value: unknown): SandboxParam | null {
@@ -335,6 +362,60 @@ function parseGeometry(data: Record<string, unknown>, title: string): ParseRuleS
   } };
 }
 
+// A bounded, ordered list of binary operations. References can point only
+// backwards, so cycles, recursive expressions and executable text are impossible.
+function parseCalculation(data: Record<string, unknown>, title: string): ParseRuleSandboxResult {
+  const bad = { ok: false, error: 'invalid calculation, references or sources' } as const;
+  const sources = parseSources(data.sources);
+  if (!sources || !Array.isArray(data.params) || !data.params.length || data.params.length > 6
+    || !Array.isArray(data.steps) || !data.steps.length || data.steps.length > 12) return bad;
+  const ids = new Set<string>();
+  const idOK = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(id)
+    && !ids.has(id) && !Object.hasOwn(Object.prototype, id);
+  const text = (v: unknown): v is string => nonEmptyString(v) && v.length <= MAX_SANDBOX_LABEL_CHARS;
+  const scalar = (v: unknown): v is number => isFiniteNumber(v) && Math.abs(v) <= MAX_SANDBOX_RANGE;
+  const operand = (v: unknown): v is string | number => scalar(v) || (typeof v === 'string' && ids.has(v));
+  const params: SandboxParam[] = [];
+  for (const raw of data.params) {
+    const p = parseParam(raw);
+    if (!isRecord(raw) || !p || !idOK(p.id) || !scalar(p.min) || !scalar(p.max)
+      || (raw.unit !== undefined && !text(raw.unit)) || (p.step !== undefined && (p.step < 1e-8 || p.step > p.max - p.min))) return bad;
+    if (raw.options !== undefined) {
+      if (!Array.isArray(raw.options) || raw.options.length < 2 || raw.options.length > 8) return bad;
+      p.options = [];
+      for (const option of raw.options) {
+        if (!isRecord(option) || !text(option.label) || !scalar(option.value)
+          || option.value < p.min || option.value > p.max || p.options.some(o => o.value === option.value)) return bad;
+        p.options.push({ label: option.label, value: option.value });
+      }
+      if (!p.options.some(o => o.value === p.value)) return bad;
+    }
+    params.push(p);
+    ids.add(p.id);
+  }
+  const steps: CalculationStep[] = [];
+  for (const raw of data.steps) {
+    if (!isRecord(raw) || !idOK(raw.id) || !text(raw.label) || (raw.unit !== undefined && !text(raw.unit))
+      || !Array.isArray(raw.args) || raw.args.length !== 2 || !raw.args.every(operand)) return bad;
+    const op = operations.find(o => o === raw.op);
+    if (!op) return bad;
+    const step: CalculationStep = { id: raw.id, label: raw.label, op, args: [raw.args[0], raw.args[1]] };
+    if (text(raw.unit)) step.unit = raw.unit;
+    const c = raw.condition;
+    if (c !== undefined) {
+      if (!isRecord(c) || !operand(c.value) || !text(c.yes) || !text(c.no)) return bad;
+      const test = SANDBOX_OPS.find(o => o === c.op);
+      if (!test) return bad;
+      step.condition = { op: test, value: c.value, yes: c.yes, no: c.no };
+    }
+    ids.add(step.id);
+    steps.push(step);
+  }
+  return { ok: true, invalidVerdicts: [], sandbox: {
+    version: 1, kind: 'rule-sandbox', template: 'calculation', title, params, steps, sources,
+  } };
+}
+
 /**
  * 解析一段 rule-sandbox JSON。
  *
@@ -364,6 +445,7 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
     return { ok: false, error: 'sandbox title is invalid' };
   }
 
+  if (data.template === 'calculation') return parseCalculation(data, data.title.trim());
   if (data.template === 'plane-geometry') {
     const { shape, points } = data;
     const sources = parseSources(data.sources);

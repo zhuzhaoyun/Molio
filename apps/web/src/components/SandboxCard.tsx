@@ -4,7 +4,10 @@ import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { plainAlgebra } from '../utils/markdown';
 import { disambiguateLabels } from '../utils/workSteps';
 import type { ChatMessage } from '../hooks/useChatCore';
-import { SaveTriangle } from './TriangleExperiment';
+import { SaveSandbox } from './SaveSandbox';
+import { SandboxResults } from './SandboxResults';
+import { calculate, displayAmount, parameterText } from '../utils/sandboxCalculation';
+import { readSnapshot, type Snapshot } from '../utils/sandboxSnapshot';
 import { SandboxPlane, describeFigure } from './SandboxPlane';
 import type { Point } from '../utils/planeGeometry';
 import { SandboxGraph } from './SandboxGraph';
@@ -18,10 +21,8 @@ import {
   type SandboxSource,
   type SandboxFixed,
   type SandboxParam,
-  type GeometrySandbox,
-  type PlaneSandbox,
+  type Sandbox,
   type InvalidSandboxVerdict,
-  type RuleSandbox,
 } from '../utils/ruleSandbox';
 
 // Both chat views share the same immutable message. Keep only local UI state
@@ -231,9 +232,20 @@ function groupSources(sources: SandboxSource[]) {
   return rows;
 }
 
-function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
-  memory: Props['memory'];
-  sandbox: RuleSandbox | GeometrySandbox | PlaneSandbox;
+export function SandboxNote({ content }: { content: string }) {
+  const replay = useMemo(() => readSnapshot(content), [content]);
+  if (!replay) return null;
+  return (
+    <section data-testid="sandbox-replay">
+      <SandboxBody key={content.split('\n', 1)[0]} sandbox={replay.sandbox} invalidVerdicts={[]} replay={replay} />
+    </section>
+  );
+}
+
+function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
+  memory?: Props['memory'];
+  replay?: Snapshot;
+  sandbox: Sandbox;
   invalidVerdicts: InvalidSandboxVerdict[];
   onAsk?: Props['onAsk'];
 }) {
@@ -246,13 +258,14 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
   const controls = useMemo(() => graph && coefficientControls(graph), [graph]);
   const all = controls?.all ?? params;
   const initial = useMemo(() => Object.fromEntries(all.map(p => [p.id, p.value])), [all]);
-  const { message, slot } = memory;
-  const saved = adjustments.get(message)?.get(slot);
+  const { message, slot } = memory ?? {};
+  const saved = replay ?? (message && slot !== undefined ? adjustments.get(message)?.get(slot) : undefined);
   const [values, setValues] = useState(saved?.values ?? initial);
   const [points, setPoints] = useState(saved?.points ?? plane?.points);
   const [compare, setCompare] = useState(saved?.compare ?? false);
   const [expanded, setExpanded] = useState(saved?.expanded ?? false);
   useLayoutEffect(() => {
+    if (!message || slot === undefined) return;
     const blocks = adjustments.get(message) ?? new Map<string, Adjustment>();
     blocks.set(slot, { values, compare, expanded, points });
     adjustments.set(message, blocks);
@@ -268,7 +281,9 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
   const graphControls = expanded ? controls?.all : controls?.focused;
   const visible = graphControls ?? params;
   const verdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, values) : null;
-  const sources = plane?.sources ?? graph?.sources ?? verdict?.sources ?? [];
+  const model = sandbox.template === 'calculation' ? sandbox : null;
+  const readings = model && calculate(model, values);
+  const sources = 'sources' in sandbox ? sandbox.sources : verdict?.sources ?? [];
   const rows = useMemo(() => groupSources(sources), [sources]);
   const param = params[0];
   const current = graph && coefficients(values);
@@ -282,26 +297,40 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
     if (mark.value !== 0 && Math.abs(mark.value) < 1e-8) return [];
     return [{ id: mark.key, label: t('sandbox.' + mark.key), value: mark.value }];
   };
-  const question = t('sandbox.question', {
-    before: plane ? describeFigure(plane.shape, plane.points, t) : original ? equation(original) : String(param.value),
-    after: plane && points ? describeFigure(plane.shape, points, t) : current ? equation(current) : String(values[param.id]),
-  });
+  const describe = (state: Record<string, number>) => {
+    const inputs = params.map(p => p.label + ' = ' + parameterText(p, state[p.id]));
+    if (sandbox.template === 'threshold-axis') inputs.push(evaluateRuleSandbox(sandbox, state).title);
+    if (model) {
+      for (const r of calculate(model, state)) {
+        const output = r.result ? displayAmount(r.result) + (r.step.unit ?? '') : t('sandbox.unavailable');
+        inputs.push(r.step.label + ' = ' + output + (r.verdict ? ' (' + r.verdict + ')' : ''));
+      }
+    }
+    return inputs.join(' · ');
+  };
+  const before = plane ? describeFigure(plane.shape, plane.points, t) : original ? equation(original) : describe(initial);
+  const after = plane && points ? describeFigure(plane.shape, points, t) : current ? equation(current) : describe(values);
+  const question = t('sandbox.question', { before, after });
+  const initialVerdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, initial) : null;
 
   return (
     <div className="sandbox-card" data-testid="sandbox-card">
       <div className="sandbox-heading">
         <div className="sandbox-card-title" data-testid="sandbox-title">
-          {exploring ? t('sandbox.exploreTitle') : sandbox.title}
+          {replay ? t('sandbox.trialReplay') : exploring ? t('sandbox.exploreTitle') : sandbox.title}
         </div>
-        {(graph || plane) && <button type="button" aria-pressed={compare} data-testid="sandbox-compare"
-          onClick={() => setCompare(!compare)}>{t('sandbox.compare')}</button>}
+        <button type="button" aria-pressed={compare} data-testid="sandbox-compare"
+          onClick={() => setCompare(!compare)} >{t(graph || plane ? 'sandbox.compare' : 'sandbox.compareValues')}</button>
+        {replay && <button type="button" data-testid="sandbox-restore" onClick={() => {
+          setValues(replay.values); setPoints(replay.points); setCompare(replay.compare); setExpanded(replay.expanded);
+        }}>{t('sandbox.trialRestore')}</button>}
         <button type="button" data-testid="sandbox-reset" disabled={!changed && !compare}
           onClick={() => { setValues(initial); setPoints(plane?.points); setCompare(false); }}>{t('sandbox.reset')}</button>
       </div>
       {plane && points ? (
         <SandboxPlane shape={plane.shape} points={points} initial={plane.points} compare={compare} onMove={setPoints} />
       ) : (
-        <div className={graph ? 'sandbox-explorer' : undefined}>
+        <div className={graph || model ? 'sandbox-explorer' : undefined}>
           {graph && current && original && (
             <SandboxGraph graph={graph} current={current} initial={original} compare={compare} />
           )}
@@ -316,7 +345,15 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
               </div>
             )}
             <div id={controlsId} className={expanded ? 'sandbox-expanded' : undefined}>
-              {visible.map((p, index) => (
+              {visible.map((p, index) => p.options ? (
+                <label key={p.id} className="sandbox-parameter sandbox-option">
+                  <span>{p.label}</span>
+                  <select data-testid="sandbox-option" value={values[p.id]}
+                    onChange={event => setValues({ ...values, [p.id]: Number(event.currentTarget.value) })}>
+                    {p.options.map(o => <option value={o.value} key={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+              ) : (
                 <ParameterControl
                   key={p.id}
                   param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
@@ -336,6 +373,8 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
               ))}
             </div>
           </div>
+          {model && readings && <SandboxResults model={model} readings={readings} values={values}
+            initial={compare ? initial : undefined} onChange={setValues} />}
         </div>
       )}
       {verdict && (
@@ -352,6 +391,9 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
           </div>
           <div className="sandbox-current-value" data-testid="sandbox-current-value">
             {param.label}：{values[param.id]}{param.unit}
+            {compare && initialVerdict && <div data-testid="sandbox-initial-verdict">
+              {t('sandbox.initial')} · {parameterText(param, param.value)} · {initialVerdict.title}
+            </div>}
           </div>
         </div>
       )}
@@ -390,7 +432,9 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
             ))}
           </div>
         )}
-        {plane?.shape === 'right-triangle' && points && <SaveTriangle plane={plane} points={points} />}
+        {!replay && <SaveSandbox snapshot={{ sandbox, values, points, compare, expanded }} before={before} after={after}
+          sources={[...sources, ...(initialVerdict?.sources ?? [])]}
+          valid={!invalidVerdicts.length && !readings?.some(r => !r.result)} />}
         {onAsk && (
           <button type="button" className="sandbox-ask" data-testid="sandbox-ask" disabled={!changed} title={question}
             onClick={() => onAsk(question)}>{t('sandbox.ask')}</button>

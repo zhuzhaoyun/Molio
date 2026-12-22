@@ -26,6 +26,7 @@
     "d3-force": "^3.0.0",
     "d3-selection": "^3.0.0",
     "d3-zoom": "^3.0.0",
+    "decimal.js": "10.6.0",
     "es-toolkit": "^1.47.0",
     "fflate": "^0.8.3",
     "front-matter": "^4.0.2",
