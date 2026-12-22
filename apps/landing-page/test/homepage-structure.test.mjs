@@ -28,8 +28,8 @@ function tagFor(htmlSrc, attr) {
   return htmlSrc.match(re) ?? [];
 }
 
-test('首页结构：六屏顺序固定 hero→workflow→graph→assistants→resources→download，随后页脚', () => {
-  const order = ['id="hero"', 'id="workflow"', 'id="graph"', 'id="assistants"', 'id="resources"', 'id="download"', '<footer class="site-footer">'];
+test('首页结构：七屏顺序固定 hero→workflow→graph→assistants→resources→pricing→download，随后页脚', () => {
+  const order = ['id="hero"', 'id="workflow"', 'id="graph"', 'id="assistants"', 'id="resources"', 'id="pricing"', 'id="download"', '<footer class="site-footer">'];
   let cursor = -1;
   for (const marker of order) {
     const at = body.indexOf(marker);
@@ -164,4 +164,23 @@ test('脚本装载顺序：styles.css → home.css → auth.js → shared.js →
   assert.ok(homeAt > stylesAt, 'home.css 必须在 styles.css 之后加载');
   assert.ok(sharedAt > homeAt, 'shared.js 带新查询串');
   assert.ok(dlAt > sharedAt, 'home-download.js 必须在 shared.js 之后、</body> 之前同步加载');
+});
+
+test('版本与价格区分免费、自愿反馈和定制询价，未开售的会员不展示试验价', () => {
+  const plans = section('pricing');
+  assert.match(section('hero'), /href="#pricing"/);
+  assert.match(plans, /个人与组织内部使用 Molio 免费/);
+  assert.match(plans, /规划中[\s\S]+价格待定[\s\S]+暂未开放购买/);
+  assert.match(plans, /第三方模型费用/);
+  assert.match(plans, /单独购买/);
+  assert.doesNotMatch(plans, /[¥￥]\s*[1-9]|\d+\s*元|立即开通|立即购买/);
+  assert.match(plans, /enterprise\.html#services/);
+  const enterprise = readFileSync(path.join(here, '..', 'enterprise.html'), 'utf8');
+  for (const source of [html, enterprise]) {
+    assert.match(source, /href="plans\.css\?v=\w+"/);
+    assert.match(source, /href="index\.html#pricing"/);
+  }
+  assert.match(enterprise, /定制服务与参考价/);
+  assert.match(enterprise, /自行部署无需购买定制服务/);
+  assert.doesNotMatch(enterprise, /客户名保密|你的数据或样例/);
 });
