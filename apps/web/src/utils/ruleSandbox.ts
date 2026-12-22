@@ -9,6 +9,7 @@
 
 export const SANDBOX_PROTOCOL_VERSION = 1;
 
+import { validPoints, type PlaneShape, type Point } from './planeGeometry.ts';
 import {
   intersect, isSubsetOf, measure, union,
   type Interval, type IntervalSet,
@@ -116,13 +117,23 @@ export interface GeometrySandbox {
   sources: SandboxSource[];
 }
 
+export interface PlaneSandbox {
+  version: 1;
+  kind: 'rule-sandbox';
+  template: 'plane-geometry';
+  title: string;
+  shape: PlaneShape;
+  points: Point[];
+  sources: SandboxSource[];
+}
+
 export interface InvalidSandboxVerdict {
   index: number;
   reason: string;
 }
 
 export type ParseRuleSandboxResult =
-  | { ok: true; sandbox: RuleSandbox | GeometrySandbox; invalidVerdicts: InvalidSandboxVerdict[] }
+  | { ok: true; sandbox: RuleSandbox | GeometrySandbox | PlaneSandbox; invalidVerdicts: InvalidSandboxVerdict[] }
   | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -353,6 +364,16 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
     return { ok: false, error: 'sandbox title is invalid' };
   }
 
+  if (data.template === 'plane-geometry') {
+    const { shape, points } = data;
+    const sources = parseSources(data.sources);
+    if ((shape !== 'triangle' && shape !== 'circle') || !validPoints(shape, points) || !sources) {
+      return { ok: false, error: 'invalid plane figure, coordinates or sources' };
+    }
+    return { ok: true, invalidVerdicts: [], sandbox: {
+      version: 1, kind: 'rule-sandbox', template: 'plane-geometry', title: data.title.trim(), shape, points, sources,
+    } };
+  }
   if (data.template === 'geometry-2d') return parseGeometry(data, data.title.trim());
   if (data.template !== 'threshold-axis') {
     return { ok: false, error: 'unsupported sandbox template' };
