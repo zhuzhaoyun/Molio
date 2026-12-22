@@ -1,4 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { cleanupTempVault, createTempVault } from './helpers/cleanup';
 import { gotoHome, sendMessage } from './helpers/navigation';
 import { mockChatRun, unmockAll } from './helpers/mock-sse';
 
@@ -221,6 +224,50 @@ test.describe('Rule sandbox interaction block', () => {
     ...plane, title: '勾股定理', shape: 'right-triangle', points: [[2, -1.5], [-2, 1.5], [-2, -1.5]],
     sources: [{ path: 'wiki/勾股定理.md' }],
   };
+
+  test('attached squares follow the prediction and grid toggle without sending another message', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '面积实验');
+    const card = page.getByTestId('sandbox-card').first();
+    const part = (id: string) => card.getByTestId('sandbox-' + id);
+    for (const [name, value] of [['a', '9'], ['b', '16'], ['c', '25']]) {
+      await expect(part('square-' + name)).toHaveText(value);
+    }
+    await part('predict-larger').click();
+    await expect(part('feedback')).toContainText('3² − 4² = −7');
+    await expect(part('square-c')).toHaveText('18');
+    await expect(part('leg-b')).toHaveValue('3');
+    await part('grid').click();
+    await expect(part('square-c')).toHaveCount(0);
+    await part('leg-a').press('ArrowUp');
+    await expect(part('feedback')).toHaveCount(0);
+    await part('areas').click();
+    await expect(part('square-c')).toHaveText('18.61');
+    await part('reset').click();
+    await expect(part('square-c')).toHaveText('25');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
+  test('failed experiment saves can be retried and success only applies to the saved values', async ({ page }) => {
+    let attempts = 0;
+    await page.route('**/api/knowledge/vaults/vault-1/files/**', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      attempts++;
+      await route.fulfill({ status: attempts === 1 ? 500 : 200, body: '{}' });
+    });
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '实验');
+    const save = page.getByTestId('sandbox-save-trial').first();
+    await save.click();
+    await expect(save).toContainText('重试');
+    await save.click();
+    await expect(save).toHaveAttribute('title', /[.]md$/);
+    await page.getByTestId('sandbox-leg-a').first().press('ArrowUp');
+    await expect(save).not.toHaveAttribute('title', /[.]md$/);
+    expect(attempts).toBe(2);
+  });
 
   test('right triangle projects off-axis drags, updates squares and includes both checks in a follow-up', async ({ page }) => {
     await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
@@ -794,4 +841,47 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(page.locator('[data-testid="sandbox-incomplete"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="sandbox-card"]')).toHaveCount(0);
   });
+});
+
+test('an experiment saved to an actual vault reopens independently and replay leaves the note unchanged', async ({ page }) => {
+  const vault = await createTempVault('triangle-experiment');
+  try {
+    await page.addInitScript(id => localStorage.setItem('molio.activeVaultId', id), vault.id);
+    await mockChatRun(page, { script: scriptFor(fence({
+      version: 1, kind: 'rule-sandbox', template: 'plane-geometry', title: '面积实验',
+      shape: 'right-triangle', points: [[2, -1.5], [-2, 1.5], [-2, -1.5]],
+      sources: [{ path: 'test.md' }, { path: '../hidden.md' }, { path: 'a]]![img](example)' }],
+    })) });
+    await gotoHome(page);
+    await sendMessage(page, '验证勾股定理');
+    const part = (id: string) => page.getByTestId('sandbox-' + id).first();
+    await part('predict-smaller').click();
+    await expect(part('feedback')).toContainText('3² − 4² = −7');
+    expect(readdirSync(vault.path).filter(f => f.endsWith('.md') && f.includes('×'))).toHaveLength(0);
+    await part('save-trial').click();
+    await expect(part('save-trial')).toHaveAttribute('title', /[.]md$/);
+    const filename = (await part('save-trial').getAttribute('title'))!;
+    const file = join(vault.path, filename);
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('[[test.md]]');
+    expect(text).not.toContain('hidden');
+    expect(text).not.toContain('![img]');
+    expect(text).toContain('9 + 16 = 25');
+    expect(text).toContain('9 + 9 = 18');
+    await part('save-trial').click();
+    const replay = page.getByTestId('sandbox-replay');
+    await expect(replay).toBeVisible();
+    await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(filename));
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9 + 9 = 18');
+    await replay.getByTestId('sandbox-leg-a').press('ArrowUp');
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9.61 + 9 = 18.61');
+    await replay.getByTestId('sandbox-restore').click();
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9 + 9 = 18');
+    await replay.getByTestId('sandbox-compare').click();
+    await expect(replay.getByTestId('sandbox-baseline')).toBeVisible();
+    expect(readFileSync(file, 'utf8')).toBe(text);
+  } finally {
+    await unmockAll(page);
+    await cleanupTempVault(vault);
+  }
 });

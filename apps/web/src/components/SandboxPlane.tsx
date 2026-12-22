@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type PointerEvent } from 'react';
-import { describeRightTriangle, Pythagoras, RightTriangleGuides } from './RightTriangle';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
+import { areaFrame, areaSquares } from '../utils/triangleExperiment';
+import { AreaSquares, PredictArea, describeRightTriangle, Pythagoras, RightTriangleGuides } from './RightTriangle';
 import { useI18n, type I18nContextValue } from '../i18n';
 import {
   bounds, circleMetrics, distance, movePoint, triangleMetrics, type PlaneShape, type Point,
@@ -62,9 +63,23 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
     return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
   };
   const endDrag = (event: PointerEvent<SVGGElement>) => {
-    if (drag.current?.id === event.pointerId) drag.current = null;
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    setFrozen(null);
   };
   const right = shape === 'right-triangle';
+  const [gridMode, setGridMode] = useState(false);
+  const [frozen, setFrozen] = useState<ReturnType<typeof areaFrame> | null>(null);
+  const squares = right && !gridMode ? areaSquares(points) : null;
+  // Freeze the transform until release. Re-fitting during pointermove would
+  // move the board under the pointer and feed that shift into the next move.
+  const frame = squares && (frozen ?? areaFrame(squares, initial, compare));
+  const view = frame
+    ? [(frame.x - frame.size / 2) * unit, (-frame.y - frame.size / 2) * unit, frame.size * unit, frame.size * unit]
+    : [-width, -height, 2 * width, 2 * height];
+  const scale = frame ? frame.size * unit / 390 : 1;
+  const handleScale = frame ? Math.min(scale, distance(points[0], points[2]) * unit / 22,
+    distance(points[1], points[2]) * unit / 22) : 1;
   const measure = shape === 'circle' ? circleMetrics : triangleMetrics;
   const current = measure(points);
   const original = compare ? measure(initial) : null;
@@ -84,17 +99,18 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
   return (
     <div className="sandbox-explorer sandbox-plane" data-testid="sandbox-plane">
       <div className="sandbox-graph">
-        <svg ref={board} viewBox={[-width, -height, 2 * width, 2 * height].join(' ')} width="100%" role="group"
+        <svg ref={board} className={frame ? 'pyth-areas' : undefined} viewBox={view.join(' ')} width="100%" role="group"
           aria-label={t('sandbox.' + shape)} aria-describedby={hint} data-testid="sandbox-board">
           <defs>
             <pattern id={grid} width={unit} height={unit} patternUnits="userSpaceOnUse">
               <path className="grid" d={'M0 ' + unit + 'V0H' + unit} fill="none" strokeWidth="2" />
             </pattern>
           </defs>
-          <rect x={-width} y={-height} width={2 * width} height={2 * height} fill={'url(#' + grid + ')'} />
+          {squares ? <AreaSquares squares={squares} unit={unit} scale={scale} /> :
+            <rect x={-width} y={-height} width={2 * width} height={2 * height} fill={'url(#' + grid + ')'} />}
           {compare && <g className="plane-original" data-testid="sandbox-baseline">{outline(initial)}</g>}
           <g className="plane-outline">{outline(points)}</g>
-          {right ? <RightTriangleGuides points={points} unit={unit} /> : triangle ? (
+          {right ? <RightTriangleGuides points={points} unit={unit} areaScale={frame ? scale : undefined} /> : triangle ? (
             <g className="plane-guide" data-testid="sandbox-altitude">
               <path d={'M' + xy(points[2]) + 'L' + xy(triangle.foot) + (triangle.extension ? 'L' + xy(triangle.extension) : '')} />
               {triangle.marker && <polyline className="plane-right-angle" points={triangle.marker.map(xy).join(' ')} />}
@@ -114,6 +130,7 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
                   e.preventDefault();
                   e.currentTarget.focus({ preventScroll: true });
                   e.currentTarget.setPointerCapture(e.pointerId);
+                  setFrozen(frame);
                   drag.current = { id: e.pointerId, dx: p.x / unit - x, dy: -p.y / unit - y };
                 }}
                 onPointerMove={e => {
@@ -131,10 +148,12 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
                   const step = e.shiftKey ? 1 : .1;
                   onMove(movePoint(shape, points, i, [x + d[0] * step, y + d[1] * step]));
                 }}>
-                <circle r="20" fill="transparent" />
-                <circle className="plane-halo" r="14" />
-                <circle className="plane-handle" r="8" />
-                <text x={24 * Math.cos(angle)} y={-24 * Math.sin(angle)} textAnchor="middle" dominantBaseline="central">{name}</text>
+                <g transform={'scale(' + handleScale + ')'}>
+                  <circle r="20" fill="transparent" />
+                  <circle className="plane-halo" r="14" />
+                  <circle className="plane-handle" r="8" />
+                  <text x={24 * Math.cos(angle)} y={-24 * Math.sin(angle)} textAnchor="middle" dominantBaseline="central">{name}</text>
+                </g>
               </g>
             );
           })}
@@ -142,7 +161,16 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
       </div>
       <div className="plane-readings" data-testid="sandbox-readings" aria-live="polite">
         {right ? (
-          <Pythagoras points={points} original={compare ? initial : undefined} onMove={onMove} />
+          <>
+            <div className="pyth-mode">
+              <button type="button" data-testid="sandbox-areas" aria-pressed={!gridMode}
+                onClick={() => setGridMode(false)}>{t('sandbox.areas')}</button>
+              <button type="button" data-testid="sandbox-grid" aria-pressed={gridMode}
+                onClick={() => setGridMode(true)}>{t('sandbox.grid')}</button>
+            </div>
+            <Pythagoras points={points} original={compare ? initial : undefined} onMove={onMove} />
+            <PredictArea points={points} onMove={onMove} />
+          </>
         ) : <>
           <div className="plane-result">
             <span>{t('sandbox.area')} · {triangle ? '½ × AB × h' : 'πr²'}</span>

@@ -66,6 +66,8 @@
         "apps/web/src/components/SandboxGraph.*",
         "apps/web/src/components/SandboxPlane.*",
         "apps/web/src/components/RightTriangle.*",
+        "apps/web/src/components/TriangleExperiment.*",
+        "apps/web/src/utils/triangleExperiment.*",
         "apps/web/src/utils/planeGeometry.*",
         "apps/web/src/utils/sandboxGeometry.*",
         "apps/web/src/styles/chat.css",

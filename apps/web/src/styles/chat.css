@@ -2630,27 +2630,34 @@
 }
 .pyth-title strong { font-size: 15px; }
 .pyth-title span { font-weight: 500; color: var(--text-muted); }
-.pyth-squares {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr auto 1fr;
-  column-gap: 8px;
-  max-width: 288px;
-  margin: 14px auto 6px;
-  align-items: end;
+.pyth-mode { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--border); margin-bottom: 12px; }
+.pyth-mode button, .pyth-predict button {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
 }
-.pyth-squares > span { text-align: center; font-size: 16px; color: var(--text-muted); }
-.pyth-square { display: grid; justify-items: center; color: var(--side); gap: 4px; }
-.pyth-square span {
-  aspect-ratio: 1;
-  border: 1.5px solid;
-  --line: color-mix(in srgb, currentColor 35%, transparent);
-  background-color: color-mix(in srgb, currentColor 13%, transparent);
-  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
-}
-.pyth-equation { text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 15px; }
+.pyth-mode button { flex: 1; }
+.pyth-mode button[aria-pressed="true"] { background: var(--bg); color: var(--text); font-weight: 600; }
+.pyth-predict { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); line-height: 1.6; }
+.pyth-predict button { background: var(--bg); color: var(--text); margin: 6px 6px 0 0; border-color: var(--border); }
+.pyth-predict button:hover { color: var(--accent); border-color: var(--accent); }
+.pyth-predict strong { color: var(--text); }
+.pyth-areas { aspect-ratio: 1.16; }
+.pyth-areas .pyth-guides path, .pyth-areas .plane-original, .pyth-face polygon, .pyth-face path { vector-effect: non-scaling-stroke; }
+.pyth-areas .pyth-guides path { stroke-width: 2.5; }
+.pyth-areas .plane-outline { stroke: none; fill: var(--text); fill-opacity: .035; }
+.pyth-face { pointer-events: none; }
+.pyth-face polygon { fill: var(--side); fill-opacity: .12; stroke: var(--side); stroke-width: 1.5; }
+.pyth-face path { fill: none; stroke: var(--side); stroke-opacity: .27; }
+.sandbox-plane .pyth-face text { fill: var(--text); font-weight: 600; stroke: var(--bg); paint-order: stroke; stroke-linejoin: round; }
+.pyth-equation { margin-top: 8px; text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 15px; }
 .pyth-equation span, .pyth-leg, .pyth-hypotenuse { color: var(--side); font-weight: 500; }
-.pyth-equation strong { display: block; font-size: 18px; }
+.pyth-equation strong { display: block; font-size: 20px; }
+.pyth-equation strong span { font-weight: 650; }
 .pyth-leg { display: grid; grid-template-columns: 48px 1fr 38px; align-items: center; gap: 8px; margin: 10px 0; }
 .pyth-leg input { accent-color: var(--side); cursor: pointer; width: 100%; min-width: 0; margin: 0; }
 .pyth-leg input:disabled { cursor: default; }
