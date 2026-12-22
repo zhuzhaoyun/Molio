@@ -1,7 +1,7 @@
 ---
 name: wiki-query
 description: "回答库内内容问题，或为相关写作、分析和咨询检索 Wiki 与原始资料。Molio 产品用法优先用 molio-doc。Triggers on: 查知识库, 根据笔记回答, 查询 Wiki, answer from my notes."
-version: 2.7.0
+version: 2.8.1
 ---
 
 # wiki-query: 知识库分层检索与问答

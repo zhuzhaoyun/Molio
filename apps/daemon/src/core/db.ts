@@ -5,6 +5,7 @@
  * Database file: ~/.molio/app.sqlite (WAL mode, foreign keys)
  */
 
+import { createPayloadTables, loadTools, storeTools } from './tool-payloads.js';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -18,6 +19,11 @@ export type SqliteDb = Database.Database;
 
 export const CHANNELS_PROJECT_ID = '__molio_channels__';
 export const DESKTOP_PROJECT_ID = '__molio_desktop__';
+
+const dataRoots = new WeakMap<SqliteDb, string>();
+export function databaseDataRoot(db: SqliteDb): string {
+  return dataRoots.get(db) ?? path.dirname(db.name);
+}
 
 let dbInstance: SqliteDb | null = null;
 let dbFile: string | null = null;
@@ -51,18 +57,30 @@ export function openDatabase(dataDir?: string): SqliteDb {
   if (!dataDir && !process.env['MOLIO_DATA_DIR']?.trim()) migrateLegacyDir();
 
   const dir = dataDir ?? molioDataDir();
-  const file = path.join(dir, 'app.sqlite');
+  const pointer = path.join(dir, 'database-location.json');
+  let file = path.join(dir, 'app.sqlite');
+  const config = fs.lstatSync(pointer, { throwIfNoEntry: false });
+  if (config) {
+    if (!config.isFile()) throw Error('数据库位置配置无效');
+    const location = JSON.parse(fs.readFileSync(pointer, 'utf8')).dir;
+    if (!path.isAbsolute(location) || path.basename(location) !== 'Molio-Database') throw Error('数据库位置配置无效');
+    file = path.join(location, 'app.sqlite');
+    if (!fs.lstatSync(location, {throwIfNoEntry:false})?.isDirectory() ||
+        !fs.lstatSync(file, {throwIfNoEntry:false})?.isFile()) throw Error('找不到迁移后的数据库，请连接存储磁盘。');
+  }
 
   if (dbInstance && dbFile === file) return dbInstance;
   if (dbInstance) closeDatabase();
 
   fs.mkdirSync(dir, { recursive: true });
   const db = new Database(file);
+  if (db.pragma('page_count', { simple: true }) === 0) db.pragma('auto_vacuum = INCREMENTAL');
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 
   assertSqliteVersion(db);
   migrate(db);
+  dataRoots.set(db, dir);
   dbInstance = db;
   dbFile = file;
   syncVaultsSnapshot(db);
@@ -421,6 +439,8 @@ function migrate(db: SqliteDb): void {
       ON quiz_attempts(vault_id, quiz_fingerprint);
   `);
 
+  createPayloadTables(db);
+
   // One-time backfill of pre-existing messages. Guarded by kv flag so repeated
   // openDatabase calls stay O(1). Disaster recovery uses POST /api/maintenance/rebuild-fts.
   if (!getKv(db, 'fts_seeded')) {
@@ -651,7 +671,7 @@ export function listConversationHistory(
   const pinnedRows = db.prepare(
     `${baseSelect} WHERE ${pinnedF.where.join(' AND ')} ORDER BY c.updated_at DESC`
   ).all(...pinnedF.params) as Array<Record<string, unknown>>;
-  const pinnedItems = pinnedRows.map(rowToHistoryItem);
+  const pinnedItems = pinnedRows.map(row => rowToHistoryItem(db, row));
 
   // Regular (unpinned): cursor-paginated as before.
   const regF = buildFilters(true);
@@ -660,7 +680,7 @@ export function listConversationHistory(
     `${baseSelect} WHERE ${regF.where.join(' AND ')} ORDER BY c.updated_at DESC LIMIT ?`
   ).all(...regF.params, limit) as Array<Record<string, unknown>>;
 
-  const items = rows.map(rowToHistoryItem);
+  const items = rows.map(row => rowToHistoryItem(db, row));
   const lastItem = items.at(-1);
   const nextCursor = items.length === limit && lastItem ? lastItem.conversation.updatedAt : null;
 
@@ -683,10 +703,10 @@ function clampHistoryLimit(n: number | undefined): number {
   return Math.min(Math.floor(n), 100);
 }
 
-function rowToHistoryItem(row: Record<string, unknown>): ConversationHistoryItem {
+function rowToHistoryItem(db: SqliteDb, row: Record<string, unknown>): ConversationHistoryItem {
   return {
     conversation: rowToConversation(row),
-    lastMessage: row.last_id ? rowToMessage({
+    lastMessage: row.last_id ? rowToMessage(db, {
       id: row.last_id,
       role: row.last_role,
       content: row.last_content,
@@ -840,7 +860,7 @@ export function listMessages(db: SqliteDb, conversationId: string): ChatMessage[
   const rows = db.prepare(
     'SELECT * FROM messages WHERE conversation_id = ? ORDER BY position ASC'
   ).all(conversationId) as Array<Record<string, unknown>>;
-  return rows.map(rowToMessage);
+  return rows.map(row => rowToMessage(db, row));
 }
 
 /**
@@ -883,7 +903,7 @@ export function listMessagesBefore(
   const rows = db
     .prepare('SELECT * FROM messages WHERE conversation_id = ? AND position < ? ORDER BY position ASC')
     .all(conversationId, position) as Array<Record<string, unknown>>;
-  return rows.map(rowToMessage);
+  return rows.map(row => rowToMessage(db, row));
 }
 
 /** Delete a set of messages by id within a conversation. Returns rows deleted. */
@@ -909,6 +929,10 @@ export function deleteMessagesById(
  * Otherwise, insert with auto-incremented position.
  */
 export function upsertMessage(db: SqliteDb, conversationId: string, msg: ChatMessage): void {
+  storeTools(db, msg, json => writeMessage(db, conversationId, msg, json));
+}
+
+function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, json: string | null): void {
   const existing = db.prepare('SELECT id FROM messages WHERE id = ?').get(msg.id);
 
   if (existing) {
@@ -928,7 +952,7 @@ export function upsertMessage(db: SqliteDb, conversationId: string, msg: ChatMes
       msg.agentId ?? null,
       msg.runId ?? null,
       null, // agent_name
-      msg.tools ? JSON.stringify(msg.tools) : null,
+      json,
       msg.usage ? Date.now() : null,
       Date.now(),
       msg.id,
@@ -950,7 +974,7 @@ export function upsertMessage(db: SqliteDb, conversationId: string, msg: ChatMes
       msg.agentId ?? null,
       msg.runId ?? null,
       null, // agent_name
-      msg.tools ? JSON.stringify(msg.tools) : null,
+      json,
       Date.now(),
       null,
       maxPos.max_pos + 1,
@@ -1033,8 +1057,9 @@ export function deleteVault(db: SqliteDb, id: string): void {
     const delFts = db.prepare('DELETE FROM vault_files_fts WHERE rowid = ?');
     for (const { rid } of rids) delFts.run(rid);
     db.prepare('DELETE FROM vault_files_state WHERE vault_id = ?').run(id);
+    db.prepare('DELETE FROM vault_files_vec WHERE vault_id = ?').run(id);
+    db.prepare('DELETE FROM vaults WHERE id = ?').run(id);
   })();
-  db.prepare('DELETE FROM vaults WHERE id = ?').run(id);
   // Clear active-vault if it pointed at the deleted vault.
   if (getActiveVaultId(db) === id) {
     setActiveVaultId(db, null);
@@ -1090,7 +1115,7 @@ export function syncVaultsSnapshot(db: SqliteDb): void {
   try {
     const dbPath = db.name;
     if (!dbPath || dbPath === ':memory:') return;
-    const snapshotPath = path.join(path.dirname(dbPath), 'vaults.json');
+    const snapshotPath = path.join(databaseDataRoot(db), 'vaults.json');
     const vaults = listVaults(db).map(({ fileCount: _drop, ...meta }) => meta);
     const activeVaultId = getActiveVaultId(db);
     fs.writeFileSync(
@@ -1192,7 +1217,7 @@ function rowToConversation(row: Record<string, unknown>): Conversation {
   };
 }
 
-function rowToMessage(row: Record<string, unknown>): ChatMessage {
+function rowToMessage(db: SqliteDb, row: Record<string, unknown>): ChatMessage {
   return {
     id: row.id as string,
     role: row.role as 'user' | 'assistant' | 'system',
@@ -1200,7 +1225,7 @@ function rowToMessage(row: Record<string, unknown>): ChatMessage {
     timestamp: row.created_at as number,
     agentId: (row.agent_id as string) ?? undefined,
     runId: (row.run_id as string) ?? undefined,
-    tools: row.events_json ? JSON.parse(row.events_json as string) : undefined,
+    tools: row.events_json ? loadTools(db, row.id as string, row.events_json as string) : undefined,
   };
 }
 

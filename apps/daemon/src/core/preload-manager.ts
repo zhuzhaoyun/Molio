@@ -19,6 +19,7 @@
  * annoy the user.
  */
 
+import { freeBytes } from './storage/files.js';
 import { spawn, execSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
@@ -107,6 +108,8 @@ const SKILL_META: Record<PreloadableSkill, SkillMeta> = {
       return computeLocateDocling() !== null;
     },
     async preload(onProgress, signal) {
+      const available = await freeBytes(os.homedir());
+      if (available !== null && available < 1024 ** 3) throw Error('用户目录所在磁盘剩余不足 1 GiB，请释放空间后再下载文档解析工具。');
       const venvPy = venvPythonPath();
       const isWin = process.platform === 'win32';
       // The located path can change as we install; keep the cache honest so the

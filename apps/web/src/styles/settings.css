@@ -1573,3 +1573,62 @@
   padding: 14px 24px;
   border-top: 1px solid var(--border);
 }
+
+.settings-tab-nav { overflow-x: auto; }
+.storage { max-width: 760px; font-size: 14px; }
+.storage h3 { font-size: 14px; margin: 24px 0 10px; }
+.storage .settings-choice-card { padding-block: 14px; }
+.storage-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.storage-line span { overflow-wrap: anywhere; }
+.storage-line b { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
+.storage-line input { width: 18px; height: 18px; accent-color: var(--accent); }
+.storage-line small { display: block; margin: 4px 0; color: var(--text-muted); }
+.storage .settings-choice-hint { line-height: 1.65; }
+.storage-confirm { padding: 6px 14px 14px; background: var(--accent-tint); border-radius: var(--radius); }
+.storage-confirm button { margin-right: 8px; }
+.storage [role="alert"] { color: var(--danger, #bd5017); }
+.storage { margin-inline: auto; }
+.storage .rt-section-title, .storage-heading h3 { margin: 0; }
+.storage > .storage-line { margin-bottom: 12px; }
+.storage-heading { margin-top: 20px; }
+.storage-line, .storage-actions { flex-wrap: wrap; }
+.storage-actions { display: flex; align-items: center; gap: 8px; }
+.storage-summary strong { display: block; font-size: 23px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.storage-summary > div:nth-child(2) strong { color: var(--green); }
+.storage-bar { height: 10px; display: flex; border-radius: var(--radius-pill); overflow: hidden; background: var(--bg-muted); margin: 15px 0 12px; }
+.storage-category + .storage-category { border-top: 1px solid var(--border-soft); }
+.storage-row { display: grid; grid-template-columns: 10px minmax(0,1fr) auto minmax(80px,auto); gap: 12px; align-items: center; padding: 10px 0; }
+.storage-row i { width: 10px; height: 10px; border-radius: 50%; }
+.storage-row span { overflow-wrap: anywhere; }
+.storage-row small, .storage-notice small, .storage-pressure small { display: block; font-size: 12px; color: var(--text-muted); margin-top: 4px; overflow-wrap: anywhere; }
+.storage-row b { font-variant-numeric: tabular-nums; font-weight: 500; }
+.storage-row > div { text-align: right; }
+.storage-list { max-height: 290px; overflow: auto; margin-bottom: 10px; }
+.storage-list .storage-row { grid-template-columns: 18px minmax(0,1fr) auto; }
+.storage-list input { accent-color: var(--accent); }
+.storage-notice, .storage-pressure { padding: 14px 16px; border-radius: var(--radius); background: var(--amber-bg); border: 1px solid var(--amber-border); color: var(--text-strong); font-size: 14px; line-height: 1.5; }
+.storage-pressure { margin-bottom: 12px; }
+.storage-notice { position: fixed; z-index: 1100; bottom: 22px; right: 18px; width: min(355px, calc(100vw - 36px)); box-sizing: border-box; box-shadow: var(--shadow-md); }
+.storage-notice .storage-actions { margin-top: 12px; }
+.storage-notice:not([data-level="low"]) { background: var(--red-bg); border-color: var(--red-border); }
+@media (max-width: 560px) {
+  .storage-row { grid-template-columns: 10px minmax(0,1fr) auto; gap: 8px; }
+  .storage-row > div { grid-column: 2 / -1; }
+  .storage-row > div:empty { display: none; }
+  .storage-summary strong { font-size: 18px; }
+}
+.storage-protection { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.storage-protection strong, .storage-result { color: var(--green); font-weight: 500; }
+.storage-result small { display: block; color: var(--text-muted); margin-top: 4px; }
+.storage-auto { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); cursor: pointer; min-height: 22px; }
+.storage-auto input { margin: 0; cursor: pointer; }
+.storage-auto + .settings-choice-hint { margin-top: 4px; }
+.storage-confirm { margin: 10px 0; font-size: 13px; line-height: 1.55; }
+.storage-row small { line-height: 1.5; }
+.storage-row b { white-space: nowrap; }
+.storage-models { padding: 6px 12px 12px; margin-bottom: 12px; background: var(--bg-muted); border-radius: var(--radius); font-size: 13px; }
+.storage-advanced { margin-top: 18px; }
+.storage-advanced summary { cursor: pointer; font-weight: 500; line-height: 1.6; }
+.storage-advanced > summary { padding: 8px 0; font-weight: 600; }
+.storage-records { margin-top: 6px; }
+.storage-records .storage-line { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); font-size: 13px; }

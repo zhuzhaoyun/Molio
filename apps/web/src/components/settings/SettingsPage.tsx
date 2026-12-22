@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { RuntimesPanel } from './RuntimesPanel';
 import { ChannelsPanel } from './ChannelsPanel';
@@ -8,15 +7,22 @@ import { LanguageSettings } from './LanguageSettings';
 import { VoiceModelSettings } from '../VoiceModelPanel';
 import { ThemeSettings } from './ThemeSettings';
 import { VaultSwitchWindowSettings } from './VaultSwitchWindowSettings';
+import { StorageSettings } from './StorageSettings';
 import { UpdateSettings } from './UpdateSettings';
 
-type Tab = 'general' | 'runtimes' | 'skills' | 'channels';
+type Tab = 'general' | 'runtimes' | 'skills' | 'channels' | 'storage';
 
 export function SettingsPage() {
   const { t } = useI18n();
-  const [searchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<Tab>(initialTab === 'runtimes' ? 'runtimes' : 'general');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab');
+  const activeTab: Tab = tab === 'storage' || tab === 'runtimes' || tab === 'skills' || tab === 'channels' ? tab : 'general';
+  const setActiveTab = (value: Tab) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'general') next.delete('tab');
+    else next.set('tab', value);
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="settings-shell">
@@ -57,6 +63,11 @@ export function SettingsPage() {
         >
           {t('settings.tabChannels')}
         </button>
+        <button type="button" data-testid="settings-tab-storage"
+          className={`settings-tab-btn${activeTab === 'storage' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('storage')}>
+          {t('storage.title')}
+        </button>
       </div>
 
       {/* Content */}
@@ -73,6 +84,7 @@ export function SettingsPage() {
         {activeTab === 'runtimes' && <RuntimesPanel />}
         {activeTab === 'skills' && <SkillsPanel />}
         {activeTab === 'channels' && <ChannelsPanel />}
+        {activeTab === 'storage' && <StorageSettings />}
       </div>
     </div>
   );

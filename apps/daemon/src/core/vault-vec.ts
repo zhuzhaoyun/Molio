@@ -258,6 +258,16 @@ export function queueVecBuild<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+// A job may wait behind several other vaults. Recheck its registration before
+// starting, as well as after each asynchronous embedding inside vecBuildVault.
+export function queueVaultVecBuild(db: SqliteDb, id: string, build: () => Promise<void>): Promise<void> {
+  const registered = getVault(db, id);
+  return queueVecBuild(async () => {
+    if (!db.open || (registered && getVault(db, id)?.path !== registered.path)) return;
+    await build();
+  });
+}
+
 /**
  * 整库重建一个 vault 的向量表。与 reindexVault 同款剪枝与分片；未变文件
  * （mtime/size/model 三者与向量行一致）只 stat 不读不嵌。空内容文件不产生
@@ -273,6 +283,8 @@ export async function vecBuildVault(
   let indexed = 0;
   let processed = 0;
   let removed = 0;
+  // A vault can disappear while the model is processing a batch.
+  const registered = getVault(db, vaultId);
   reportProgress(db, vaultId, true, 0, 0, opts.onProgress, false);
   try {
 
@@ -325,6 +337,7 @@ export async function vecBuildVault(
             } else {
               const chunks = chunkText(content);
               const vec = meanPool(chunks.length ? await embedder.embed(chunks) : []);
+              if (registered && getVault(db, vaultId)?.path !== registered.path) return;
               if (vec) {
                 upsert.run(
                   vaultId, rel, embedder.modelId, Math.floor(stat.mtimeMs), stat.size,
@@ -483,7 +496,7 @@ export function createVecSide(db: SqliteDb, vaultId: string, vaultPath: string, 
         // 过串行队列（切片③）：registerBuild 在队列轮到时才注册——排队期间没有
         // inflight，并发到达的搜索见 空表→诚实降级纯字面（层 1 绝不等队列，红线
         // 不破）；构建仍全 daemon 只付一次（seeded 挡重复入队）。
-        void queueVecBuild(() => registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder)))
+        void queueVaultVecBuild(db, vaultId, () => registerBuild(db, vaultId, 'vec', () => vecBuildVault(db, vaultId, vaultPath, embedder)))
           .catch(() => {});
         return { available: false, results: [] };
       }

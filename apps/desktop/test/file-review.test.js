@@ -281,3 +281,28 @@ test('discarding a closed window invalidates its pending manifest', async (t) =>
     /失效/,
   );
 });
+
+test('idle expiry respects the 30 day window and retains interrupted recovery records', async t => {
+  let now = Date.now();
+  const { file, broker, preview, context, storage } = await setup(t, {now:()=>now});
+  const ids = [];
+  for (const name of ['a.md','b.md']) {
+    context.messageId = name;
+    await writeFile(file(name),'text');
+    const p = await preview([{op:'remove',path:name}]);
+    ids.push((await broker.decide(context,p.id,[0],async()=>true)).id);
+  }
+  const record = path.join(storage,ids[1],'batch.json');
+  const log = JSON.parse(await readFile(record,'utf8'));
+  await writeFile(record,JSON.stringify({...log,state:'applying'}));
+  now += 29*86400000;
+  await broker.pruneExpired();
+  assert.equal((await broker.history()).find(r => r.id===ids[0]).state,'committed');
+  now += 2*86400000;
+  await broker.pruneExpired();
+  assert.equal((await broker.history()).find(r => r.id===ids[0]).state,'expired');
+  now += 60*86400000;
+  await broker.pruneExpired();
+  assert.deepEqual((await broker.history()).map(r => r.state),['needs_review']);
+  assert.equal(await readFile(path.join(storage,ids[1],log.steps[0].backup),'utf8'),'text');
+});

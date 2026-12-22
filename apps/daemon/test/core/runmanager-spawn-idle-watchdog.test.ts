@@ -183,6 +183,7 @@ describe('RunManager spawn-path idle watchdog', () => {
     const runId = await runManager.createRun({ agentId: 'claude', message: 'hi' });
     await waitFor(() => turnEnds(runId).length >= 1, 15_000, 'first turn_end');
 
+    assert.equal(runManager.hasActiveTurn(), false);
     // Between turns the run waits for the NEXT user message (weixin queue /
     // desktop follow-up) — 2× the idle budget of silence must NOT kill it.
     await new Promise((r) => setTimeout(r, 2000));
@@ -191,6 +192,7 @@ describe('RunManager spawn-path idle watchdog', () => {
 
     // sendMessage starts a new turn → watchdog re-armed → reply arrives.
     runManager.sendMessage(runId, 'again');
+    assert.equal(runManager.hasActiveTurn(), true);
     await waitFor(() => textOf(runId).includes('Reply #2'), 15_000, 'second reply');
     assert.equal(runManager.getRunInfo(runId)?.status, 'running');
     assert.deepEqual(errorEvents(runId), []);

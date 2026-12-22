@@ -55,6 +55,7 @@ export interface DiagnosticsDeps {
   listVaults: () => Vault[]; // 抛错 → []（DB 读不出时体检照常出，只是没有库条目）
   pathExists: (p: string) => boolean | null; // 抛错 → null
   pathWritable: (p: string) => boolean | null; // 抛错 → null
+  databaseDir?: string;
   diskUsage: (p: string) => DiskSpace | null; // 抛错 → null
   detectAgents: () => Promise<AgentInfo[]>;
   listSecuritySoftware: () => Promise<string[] | null>;
@@ -109,6 +110,10 @@ export async function runDiagnostics(deps: DiagnosticsDeps): Promise<Diagnostics
   const dataUsage = probe(() => deps.diskUsage(dataDir));
   if (dataUsage !== null) {
     diskUsages.push({ label: 'Molio 数据', freeBytes: dataUsage.freeBytes, totalBytes: dataUsage.totalBytes });
+  }
+  if (deps.databaseDir && deps.databaseDir !== dataDir) {
+    const usage = probe(() => deps.diskUsage(deps.databaseDir!));
+    if (usage) diskUsages.push({ label: 'Molio 数据库', ...usage });
   }
   // vault 清单读不出（DB 锁死/损坏）按空列表处理：体检正是为生病的机器准备的，
   // 报告必须照常出——只是没有库相关条目，其余项不受影响
@@ -272,6 +277,7 @@ export function createDiagnosticsDeps(opts: {
         return false;
       }
     },
+    databaseDir: db.name ? path.dirname(db.name) : undefined,
     diskUsage: statfsUsage,
     detectAgents: () => runManager.detectAgentsAsync(),
     // 安全软件只有 Windows 有 SecurityCenter2；查不到按 null（未能检查）处理

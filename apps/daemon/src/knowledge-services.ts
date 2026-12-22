@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { VaultWatcher, VAULT_TREE_CHANGED_EVENT, VAULT_WATCH_STATE_CHANGED_EVENT } from './core/vault-watcher.js';
 import { VaultIndexSweeper, wireVaultSweeper } from './core/vault-search.js';
-import { ensureVecIndexed, getSharedEmbedder, queueVecBuild, type Embedder } from './core/vault-vec.js';
+import { ensureVecIndexed, getSharedEmbedder, queueVaultVecBuild, type Embedder } from './core/vault-vec.js';
 import { isVecDisabled } from './core/vec-preload.js';
 import { GraphCache } from './core/graph-cache.js';
 import { TreeCache } from './core/tree-cache.js';
@@ -19,7 +19,7 @@ export function makeVecWarmupAdapter(
   const getEmbedder = deps.getEmbedder ?? getSharedEmbedder;
   return (vaultId, vaultPath, shouldStop) => {
     if (isVecDisabled()) return Promise.resolve();
-    return queueVecBuild(() => ensureVecIndexed(db, vaultId, vaultPath, getEmbedder(), { shouldStop }));
+    return queueVaultVecBuild(db, vaultId, () => ensureVecIndexed(db, vaultId, vaultPath, getEmbedder(), { shouldStop }));
   };
 }
 
