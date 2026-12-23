@@ -213,6 +213,9 @@ importers:
       d3-zoom:
         specifier: ^3.0.0
         version: 3.0.1
+      decimal.js:
+        specifier: 10.6.0
+        version: 10.6.0
       es-toolkit:
         specifier: ^1.47.0
         version: 1.47.0

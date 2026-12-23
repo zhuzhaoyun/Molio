@@ -62,6 +62,21 @@ const GRAPH = {
   sources: [{ path: 'notes/函数.md' }],
 };
 
+const CALC = {
+  version: 1, kind: 'rule-sandbox', template: 'calculation', title: '单件毛利',
+  params: [
+    { id: 'price', label: '售价', min: 50, max: 200, step: 1, value: 100, unit: '元' },
+    { id: 'factor', label: '折扣系数', min: 0.5, max: 1, step: 0.1, value: 0.8 },
+    { id: 'cost', label: '成本', min: 10, max: 100, step: 1, value: 60, unit: '元' },
+  ],
+  steps: [
+    { id: 'paid', label: '成交价', op: 'mul', args: ['price', 'factor'], unit: '元' },
+    { id: 'profit', label: '毛利', op: 'sub', args: ['paid', 'cost'], unit: '元',
+      condition: { op: '<', value: 0, yes: '亏损', no: '未亏损' } },
+  ],
+  sources: [{ path: 'test.md' }],
+};
+
 function boardPosition(point: Locator) {
   return point.evaluate(node => {
     const m = (node as unknown as SVGGElement).getScreenCTM()!;
@@ -267,6 +282,51 @@ test.describe('Rule sandbox interaction block', () => {
     await page.getByTestId('sandbox-leg-a').first().press('ArrowUp');
     await expect(save).not.toHaveAttribute('title', /[.]md$/);
     expect(attempts).toBe(2);
+  });
+
+  test('one calculation drives prediction, a precise boundary, comparison and follow-up', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(CALC)) });
+    await gotoHome(page);
+    await sendMessage(page, '试算');
+    const card = page.getByTestId('sandbox-card').first();
+    const part = (id: string) => card.getByTestId('sandbox-' + id);
+    await expect(part('output')).toHaveText(['80元', '20元']);
+    await part('predict-larger').click();
+    await expect(part('feedback')).toContainText('20.8');
+    await part('reset').click();
+    await part('compare').click();
+    await part('input').nth(1).fill('0.6');
+    await part('input').nth(1).press('Enter');
+    await expect(part('output').last()).toHaveText('0元');
+    await expect(part('condition')).toHaveText('未亏损');
+    await part('handle').nth(1).press('ArrowLeft');
+    await expect(part('condition')).toHaveText('亏损');
+    await expect(part('delta').last()).toContainText('Δ -30元');
+    await card.evaluate(el => el.style.width = '310px');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await part('ask').click();
+    const sent = page.getByTestId('user-message').last();
+    await expect(sent).toContainText('毛利 = 20元');
+    await expect(sent).toContainText('毛利 = -10元');
+    await expect(sent).toContainText('折扣系数 = 0.5');
+  });
+
+  test('options change local inputs and invalid results never turn into a verdict or saved note', async ({ page }) => {
+    const model = { ...CALC, params: [CALC.params[0], {
+      id: 'count', label: '组数', min: 0, max: 2, value: 2,
+      options: [{ label: '两组', value: 2 }, { label: '无', value: 0 }],
+    }], steps: [{ ...CALC.steps[1], op: 'div', args: ['price', 'count'] }] };
+    await mockChatRun(page, { script: scriptFor(fence(model)) });
+    await gotoHome(page);
+    await sendMessage(page, '平均');
+    await expect(page.getByTestId('sandbox-output')).toHaveText('50元');
+    await page.getByTestId('sandbox-option').selectOption('0');
+    await expect(page.getByTestId('sandbox-output')).toHaveText('—');
+    await expect(page.getByTestId('sandbox-condition')).toHaveCount(0);
+    await expect(page.getByTestId('sandbox-save-trial')).toBeDisabled();
+    await page.getByTestId('sandbox-reset').click();
+    await expect(page.getByTestId('sandbox-output')).toHaveText('50元');
   });
 
   test('right triangle projects off-axis drags, updates squares and includes both checks in a follow-up', async ({ page }) => {
@@ -857,7 +917,7 @@ test('an experiment saved to an actual vault reopens independently and replay le
     const part = (id: string) => page.getByTestId('sandbox-' + id).first();
     await part('predict-smaller').click();
     await expect(part('feedback')).toContainText('3² − 4² = −7');
-    expect(readdirSync(vault.path).filter(f => f.endsWith('.md') && f.includes('×'))).toHaveLength(0);
+    expect(readdirSync(vault.path).filter(f => f.endsWith('.md') && f.includes('面积实验'))).toHaveLength(0);
     await part('save-trial').click();
     await expect(part('save-trial')).toHaveAttribute('title', /[.]md$/);
     const filename = (await part('save-trial').getAttribute('title'))!;
@@ -873,6 +933,7 @@ test('an experiment saved to an actual vault reopens independently and replay le
     await expect(replay).toBeVisible();
     await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(filename));
     await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9 + 9 = 18');
+    await expect(replay.getByTestId('sandbox-source')).toHaveCount(1);
     await replay.getByTestId('sandbox-leg-a').press('ArrowUp');
     await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9.61 + 9 = 18.61');
     await replay.getByTestId('sandbox-restore').click();
@@ -885,3 +946,40 @@ test('an experiment saved to an actual vault reopens independently and replay le
     await cleanupTempVault(vault);
   }
 });
+
+for (const [name, data, changed, original] of [
+  ['calculation', CALC, '20.8元', '20元'],
+  ['threshold', SANDBOX_JSON, '负载过高', '负载正常'],
+  ['graph', GRAPH, 'y = 1.1x² − 6x + 8', 'y = x² − 6x + 8'],
+] as const) {
+  test(name + ' replay restores the saved values and keeps the original baseline', async ({ page }) => {
+    const vault = await createTempVault('sandbox-replay');
+    try {
+      await page.addInitScript(id => localStorage.setItem('molio.activeVaultId', id), vault.id);
+      await mockChatRun(page, { script: scriptFor(fence(data)) });
+      await gotoHome(page);
+      await sendMessage(page, '交互实验');
+      const part = (id: string) => page.getByTestId('sandbox-' + id).first();
+      await part('compare').click();
+      if (name === 'graph') await part('expand').click();
+      await part('handle').press(name === 'threshold' ? 'End' : 'ArrowRight');
+      await part('save-trial').click();
+      await expect(part('save-trial')).toHaveAttribute('title', /[.]md$/);
+      const filename = (await part('save-trial').getAttribute('title'))!;
+      await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(filename));
+      const replay = page.getByTestId('sandbox-replay');
+      const result = replay.getByTestId('sandbox-' + (name === 'calculation' ? 'output'
+        : name === 'threshold' ? 'verdict-title' : 'equation')).last();
+      await expect(result).toHaveText(changed);
+      await expect(replay.getByTestId('sandbox-compare')).toHaveAttribute('aria-pressed', 'true');
+      await expect(replay.getByTestId('sandbox-save-trial')).toHaveCount(0);
+      await replay.getByTestId('sandbox-reset').click();
+      await expect(result).toHaveText(original);
+      await replay.getByTestId('sandbox-restore').click();
+      await expect(result).toHaveText(changed);
+    } finally {
+      await unmockAll(page);
+      await cleanupTempVault(vault);
+    }
+  });
+}

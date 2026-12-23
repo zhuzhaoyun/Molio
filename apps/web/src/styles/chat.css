@@ -2631,7 +2631,7 @@
 .pyth-title strong { font-size: 15px; }
 .pyth-title span { font-weight: 500; color: var(--text-muted); }
 .pyth-mode { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--border); margin-bottom: 12px; }
-.pyth-mode button, .pyth-predict button {
+.pyth-mode button, .sandbox-predict button {
   padding: 5px 10px;
   border: 1px solid transparent;
   background: transparent;
@@ -2642,10 +2642,10 @@
 }
 .pyth-mode button { flex: 1; }
 .pyth-mode button[aria-pressed="true"] { background: var(--bg); color: var(--text); font-weight: 600; }
-.pyth-predict { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); line-height: 1.6; }
-.pyth-predict button { background: var(--bg); color: var(--text); margin: 6px 6px 0 0; border-color: var(--border); }
-.pyth-predict button:hover { color: var(--accent); border-color: var(--accent); }
-.pyth-predict strong { color: var(--text); }
+.sandbox-predict { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); line-height: 1.6; }
+.sandbox-predict button { background: var(--bg); color: var(--text); margin: 6px 6px 0 0; border-color: var(--border); }
+.sandbox-predict button:hover { color: var(--accent); border-color: var(--accent); }
+.sandbox-predict strong { color: var(--text); }
 .pyth-areas { aspect-ratio: 1.16; }
 .pyth-areas .pyth-guides path, .pyth-areas .plane-original, .pyth-face polygon, .pyth-face path { vector-effect: non-scaling-stroke; }
 .pyth-areas .pyth-guides path { stroke-width: 2.5; }
@@ -2663,6 +2663,23 @@
 .pyth-leg input:disabled { cursor: default; }
 .pyth-leg strong { text-align: right; }
 .pyth-check .plane-legend { display: block; margin-top: 8px; font-size: 12px; }
+.sandbox-option { margin-bottom: 14px; }
+.sandbox-option select {
+  max-width: 100%; padding: 5px 8px; border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text); background: var(--bg);
+}
+.sandbox-results { min-width: 0; font-size: 13px; }
+.sandbox-result { border-bottom: 1px solid var(--border); padding: 10px 0; }
+.sandbox-result:last-child {
+  background: var(--bg); border: 1px solid var(--border); padding: 12px;
+  border-radius: var(--radius-sm); margin-top: 8px;
+}
+.sandbox-result > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+.sandbox-result small { display: block; color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.sandbox-result strong { font-size: 16px; }
+.sandbox-result:last-child strong { font-size: 21px; color: var(--accent); }
+.sandbox-condition { border-top: 1px solid var(--border); padding-top: 6px; margin-top: 8px; }
+.sandbox-condition b { font-weight: 600; }
 .sandbox-axis-wrap { margin-bottom: 12px; }
 .sandbox-explorer .sandbox-axis-legend { min-height: 30px; }
 .sandbox-explorer .sandbox-controls { min-width: 0; }
