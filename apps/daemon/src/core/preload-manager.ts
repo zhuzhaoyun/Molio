@@ -918,7 +918,7 @@ export class PreloadManager {
    */
   async startPreload(skill: PreloadableSkill): Promise<void> {
     const current = this.statuses.get(skill);
-    if (current?.status === 'preloading') {
+    if (this.runningTasks.has(skill) || current?.status === 'preloading') {
       throw new Error(`${skill} 正在预下载中`);
     }
     // A fresh start must not inherit a stale pause/stop intent from a previous
@@ -1040,6 +1040,9 @@ export class PreloadManager {
    * Persisted to config.json.
    */
   dismissSkill(skill: PreloadableSkill): void {
+    // A different window may still be displaying the pre-install prompt.
+    // Reminder actions must not replace a live transfer's status or controller.
+    if (this.runningTasks.has(skill)) return;
     this.statuses.set(skill, { status: 'dismissed' });
     invalidateDoclingLoc();
     this.emitStatus();
@@ -1059,6 +1062,7 @@ export class PreloadManager {
 
   /** Reset a dismissed skill so it shows as missing again (for settings page). */
   undismissSkill(skill: PreloadableSkill): void {
+    if (this.runningTasks.has(skill)) return;
     const config = loadConfig();
     const preload: { dismissed: string[] } = (config as any).preload ?? { dismissed: [] };
     preload.dismissed = preload.dismissed.filter((s: string) => s !== skill);

@@ -681,6 +681,31 @@ describe('Phase 0 auto-provision hooks (docling 免装 Python)', () => {
     try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
+  it('delayed reminder actions cannot hide an active download or allow a second start', async () => {
+    const { createPreloadManager, __setPreloadPythonHooksForTest } = await import('../../src/core/preload-manager.js');
+    const pm = createPreloadManager();
+    const states: string[] = [];
+    let calls = 0;
+    __setPreloadPythonHooksForTest({
+      findPython: () => ({ bin: null, version: null }),
+      provision: async ({ signal }) => {
+        calls++;
+        pm.dismissSkill('docling');
+        states.push(pm.getStatus('docling').status);
+        pm.undismissSkill('docling');
+        states.push(pm.getStatus('docling').status);
+        if (calls === 1) await assert.rejects(pm.startPreload('docling'), /正在预下载中/);
+        pm.pausePreload('docling');
+        signal.throwIfAborted();
+        throw Error('did not abort');
+      },
+    });
+    await pm.startPreload('docling');
+    assert.deepEqual(states, ['preloading', 'preloading']);
+    assert.equal(calls, 1);
+    assert.equal(pm.getStatus('docling').status, 'paused');
+  });
+
   it('shutdown aborts an active download without deleting files', async () => {
     const { createPreloadManager, __setPreloadPythonHooksForTest } = await import('../../src/core/preload-manager.js');
     const pm = createPreloadManager();
