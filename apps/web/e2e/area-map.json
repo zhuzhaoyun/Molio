@@ -289,6 +289,10 @@
         "apps/web/src/hooks/useSkillHub*",
         "apps/web/src/stores/skillPrefillStore.*",
         "apps/web/src/styles/settings.css",
+        "apps/web/src/styles/preferences.css",
+        "apps/web/src/components/PreloadToast.tsx",
+        "apps/daemon/src/routes/preload.ts",
+        "apps/daemon/src/core/preload-manager.ts",
         "apps/web/e2e/skill-hub.spec.ts",
         "apps/daemon/src/core/skills/*",
         "apps/daemon/src/routes/skills.ts"

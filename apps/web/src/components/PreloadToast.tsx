@@ -17,6 +17,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../api/client';
+import { useLocation } from 'react-router-dom';
 import { useSelectMode } from '../stores/messageSelectionStore';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -63,7 +64,7 @@ const SKILL_LABELS: Record<PreloadableSkill, {
     label: 'docling',
     scenario: '解析 PDF / Word / PPT / Excel、图片 OCR、音视频转写',
     includes: 'Python 运行环境（本机没有时自动准备）+ docling 包（含 PyTorch）+ AI 模型',
-    size: '约 1.5 GB',
+    size: '含依赖和模型，可能占用数 GB',
     time: '5–15 分钟',
   },
 };
@@ -104,6 +105,18 @@ export function PreloadToast() {
     });
   }, [selectMode]);
 
+  // The settings page can take over a paused transfer or dismiss a prompt.
+  // Do not leave an obsolete stop button active over a subsequent installation.
+  const managed = useRef(false);
+  useEffect(() => {
+    function hide() {
+      managed.current = true;
+      setState(prev => ({ ...prev, visible: false }));
+    }
+    window.addEventListener('molio:preload-managed', hide);
+    return () => window.removeEventListener('molio:preload-managed', hide);
+  }, []);
+
   // Fetch preload status on mount
   useEffect(() => {
     mountedRef.current = true;
@@ -122,7 +135,7 @@ export function PreloadToast() {
     const check = async () => {
       try {
         const statuses: Record<string, SkillInfo> = await api.getPreloadStatus();
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || managed.current) return;
 
         const missing: PreloadableSkill[] = [];
         const paths: Record<string, string | null> = {};
@@ -357,7 +370,9 @@ export function PreloadToast() {
     setState((prev) => ({ ...prev, visible: false }));
   }, []);
 
-  if (!state.visible || dismissed) return null;
+  const location = useLocation();
+  const inGeneral = location.pathname === '/settings' && !new URLSearchParams(location.search).has('tab');
+  if (!state.visible || dismissed || inGeneral) return null;
 
   // Minimized pill: a downloading toast the user collapsed. Clicking it
   // re-expands. Completion (handled above) forces minimized=false, so this
@@ -400,7 +415,7 @@ export function PreloadToast() {
       <div className="preload-toast__body" key={state.mode}>
         {state.mode === 'prompt' && <PromptView skills={state.skills} paths={state.paths} onDownload={handleDownload} onDismiss={handleDismiss} />}
         {state.mode === 'downloading' && <DownloadingView skills={state.skills} progress={state.progress} messages={state.messages} onMinimize={handleMinimize} onPause={handlePause} onStop={handleStop} />}
-        {state.mode === 'paused' && <PausedView skills={state.skills} progress={state.progress} paths={state.paths} onResume={handleResume} onStop={handleStop} />}
+        {state.mode === 'paused' && <PausedView skills={state.skills} progress={state.progress} onResume={handleResume} onStop={handleStop} />}
         {state.mode === 'done' && <DoneView skills={state.skills} />}
         {state.mode === 'error' && <ErrorView error={state.error} onRetry={handleRetry} onDismiss={handleDismiss} />}
       </div>
@@ -512,7 +527,7 @@ function DownloadingView({ skills, progress, messages, onMinimize, onPause, onSt
         <button
           className="rt-btn rt-btn--sm"
           onClick={onStop}
-          title="停止并删除本次预下载写入的内容（docling 的 venv+模型）；不会动你手动/全局安装的包"
+          title="停止并清理 Molio 的 Docling 安装环境，保留共享模型缓存和系统安装的包"
         >
           停止
         </button>
@@ -521,10 +536,9 @@ function DownloadingView({ skills, progress, messages, onMinimize, onPause, onSt
   );
 }
 
-function PausedView({ skills, progress, paths, onResume, onStop }: {
+function PausedView({ skills, progress, onResume, onStop }: {
   skills: string[];
   progress: Record<string, number>;
-  paths: Record<string, string | null>;
   onResume: () => void;
   onStop: () => void;
 }) {
@@ -558,9 +572,7 @@ function PausedView({ skills, progress, paths, onResume, onStop }: {
         })}
       </div>
       <p className="preload-toast__elsewhere">
-        停止将删除本次预下载写入的内容
-        {skills.some((sk) => paths[sk]) && `（${skills.filter((sk) => paths[sk]).map((sk) => paths[sk]).join('、')}）`}
-        ，不会动你手动/全局安装的包。
+        停止将清理 Molio 的 Docling 安装环境，保留共享模型缓存和系统安装的包。
       </p>
       <div className="preload-toast__actions">
         <button className="rt-btn rt-btn--sm preload-toast__primary" onClick={onResume}>
@@ -569,7 +581,7 @@ function PausedView({ skills, progress, paths, onResume, onStop }: {
         <button
           className="rt-btn rt-btn--sm"
           onClick={onStop}
-          title="删除本次预下载写入的内容（docling 的 venv+模型）；不会动你手动/全局安装的包"
+          title="清理 Molio 的 Docling 安装环境，保留共享模型缓存和系统安装的包"
         >
           停止并清理预下载
         </button>

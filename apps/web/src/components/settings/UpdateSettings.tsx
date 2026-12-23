@@ -32,6 +32,8 @@ export function UpdateSettings() {
     let disposed = false;
     window.updater.getState().then((state) => {
       if (!disposed) setResult(fromUpdaterState(state));
+    }).catch((err) => {
+      if (!disposed) setResult({ status: 'error', message: String(err) });
     });
 
     const cleanup = window.updater.onStateChanged((state) => {
@@ -47,8 +49,12 @@ export function UpdateSettings() {
   const handleCheck = useCallback(async () => {
     if (!window.updater) return;
     setResult({ status: 'checking' });
-    const res = await window.updater.checkForUpdates();
-    setResult((prev) => onCheckResult(prev, res));
+    try {
+      const res = await window.updater.checkForUpdates();
+      setResult((prev) => onCheckResult(prev, res));
+    } catch (err) {
+      setResult({ status: 'error', message: String(err) });
+    }
   }, []);
 
   // 已知具体版本时把更新日志直接锚到那个 release tag，否则落在索引页
@@ -182,9 +188,11 @@ function UpdateStatus({ result }: { result: CheckResult }) {
       );
     case 'error':
       return (
-        <span className="settings-update-card__status settings-update-card__status--error">
-          ✗ {result.message}
-        </span>
+        <details className="settings-update-error" data-testid="settings-update-error">
+          <summary>{t(/ENOENT.*app-update\.yml/i.test(result.message)
+            ? 'settings.updatesUnavailable' : 'settings.updateProblem')}</summary>
+          <code>{result.message}</code>
+        </details>
       );
   }
 }

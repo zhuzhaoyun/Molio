@@ -1,10 +1,12 @@
+import { BrandLogo } from '../BrandLogo';
+import '../../styles/preferences.css';
 import { useSearchParams } from 'react-router-dom';
 import { RuntimesPanel } from './RuntimesPanel';
 import { ChannelsPanel } from './ChannelsPanel';
 import { SkillsPanel } from './SkillsPanel';
 import { useI18n } from '../../i18n';
 import { LanguageSettings } from './LanguageSettings';
-import { VoiceModelSettings } from '../VoiceModelPanel';
+import { OfflineSettings } from './OfflineSettings';
 import { ThemeSettings } from './ThemeSettings';
 import { VaultSwitchWindowSettings } from './VaultSwitchWindowSettings';
 import { StorageSettings } from './StorageSettings';
@@ -16,7 +18,8 @@ export function SettingsPage() {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get('tab');
-  const activeTab: Tab = tab === 'storage' || tab === 'runtimes' || tab === 'skills' || tab === 'channels' ? tab : 'general';
+  const activeTab: Tab =
+    tab === 'storage' || tab === 'runtimes' || tab === 'skills' || tab === 'channels' ? tab : 'general';
   const setActiveTab = (value: Tab) => {
     const next = new URLSearchParams(searchParams);
     if (value === 'general') next.delete('tab');
@@ -24,67 +27,57 @@ export function SettingsPage() {
     setSearchParams(next, { replace: true });
   };
 
+  const tabs: [Tab, string][] = [
+    ['general', 'settings.tabGeneral'],
+    ['runtimes', 'settings.tabRuntimes'],
+    ['skills', 'settings.tabSkills'],
+    ['channels', 'settings.tabChannels'],
+    ['storage', 'storage.title'],
+  ];
+
   return (
-    <div className="settings-shell">
-      {/* Header */}
-      <div className="settings-header">
-        <h1 className="settings-header__title">{t('settings.title')}</h1>
-      </div>
-
-      {/* Tab Nav */}
-      <div className="settings-tab-nav">
-        <button
-          type="button"
-          className={`settings-tab-btn${activeTab === 'general' ? ' is-active' : ''}`}
-          onClick={() => setActiveTab('general')}
-        >
-          {t('settings.tabGeneral')}
-        </button>
-        <button
-          type="button"
-          className={`settings-tab-btn${activeTab === 'runtimes' ? ' is-active' : ''}`}
-          data-testid="settings-tab-runtimes"
-          onClick={() => setActiveTab('runtimes')}
-        >
-          {t('settings.tabRuntimes')}
-        </button>
-        <button
-          type="button"
-          className={`settings-tab-btn${activeTab === 'skills' ? ' is-active' : ''}`}
-          data-testid="settings-tab-skills"
-          onClick={() => setActiveTab('skills')}
-        >
-          {t('settings.tabSkills')}
-        </button>
-        <button
-          type="button"
-          className={`settings-tab-btn${activeTab === 'channels' ? ' is-active' : ''}`}
-          onClick={() => setActiveTab('channels')}
-        >
-          {t('settings.tabChannels')}
-        </button>
-        <button type="button" data-testid="settings-tab-storage"
-          className={`settings-tab-btn${activeTab === 'storage' ? ' is-active' : ''}`}
-          onClick={() => setActiveTab('storage')}>
-          {t('storage.title')}
-        </button>
-      </div>
-
-      {/* Content */}
-      <div className="settings-content">
-        {activeTab === 'general' && (
-          <>
-            <LanguageSettings />
-            <ThemeSettings />
-            <VaultSwitchWindowSettings />
-            <VoiceModelSettings />
-            <UpdateSettings />
-          </>
-        )}
-        {activeTab === 'runtimes' && <RuntimesPanel />}
-        {activeTab === 'skills' && <SkillsPanel />}
-        {activeTab === 'channels' && <ChannelsPanel />}
-        {activeTab === 'storage' && <StorageSettings />}
+    <div className="settings-shell preferences">
+      <header className="settings-header">
+        <div className="preferences-width preferences-nav">
+          <h1 className="settings-header__title">
+            <BrandLogo alt="" />
+            {t('settings.title')}
+          </h1>
+          <nav className="settings-tab-nav" aria-label={t('settings.title')}>
+            {tabs.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`settings-tab-btn${activeTab === key ? ' is-active' : ''}`}
+                aria-pressed={activeTab === key}
+                data-testid={'settings-tab-' + key}
+                onClick={() => setActiveTab(key)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+      <div className="settings-content" key={activeTab}>
+        <div className="preferences-width">
+          {activeTab === 'general' && (
+            <>
+              <h2 className="rt-section-title">{t('settings.preferences')}</h2>
+              <div className="preferences-group" data-testid="settings-preferences">
+                <LanguageSettings />
+                <ThemeSettings />
+                <VaultSwitchWindowSettings />
+              </div>
+              <OfflineSettings />
+              <UpdateSettings />
+            </>
+          )}
+          {activeTab === 'runtimes' && <RuntimesPanel />}
+          {activeTab === 'skills' && <SkillsPanel />}
+          {activeTab === 'channels' && <ChannelsPanel />}
+          {activeTab === 'storage' && <StorageSettings />}
+        </div>
       </div>
     </div>
   );

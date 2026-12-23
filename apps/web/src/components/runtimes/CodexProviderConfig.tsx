@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import type { ProviderHeader } from './ProviderConfig';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { CODEX_EFFORTS, getCodexPreset, type CodexModel, type CodexPresetId, type CodexSettings } from '@molio/contracts';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
@@ -20,7 +21,8 @@ function draftFor(id: CodexPresetId, current: CodexSettings) {
   };
 }
 
-function Probe({ body, label, disabled }: {
+function Probe({ body, label, disabled, render }: {
+  render?: (button: ReactNode, feedback: ReactNode) => ReactNode;
   body?: Record<string, unknown>;
   label: string;
   disabled?: boolean;
@@ -53,17 +55,20 @@ function Probe({ body, label, disabled }: {
     }
   }
 
-  return <>
-    <button type="button" className="rt-btn rt-btn--sm rt-btn--ghost" data-testid="codex-test"
-      disabled={disabled || running} onClick={test}>
+  const button = (
+    <button type="button" className={render ? 'rt-btn rt-test-button' : 'rt-btn rt-btn--sm rt-btn--ghost'}
+      data-testid="codex-test" disabled={disabled || running} onClick={test}>
       {running ? t('runtimes.testing') : body ? t('codex.infer') : t('runtimes.test')}
     </button>
-    {result && <span className={'rt-provider-form__status rt-provider-form__status--' + (result.ok ? 'ok' : 'err')}
-      role="status" data-testid="codex-test-result">{label} · {result.message}</span>}
-  </>;
+  );
+  const feedback = result && (
+    <span className={'rt-provider-form__status rt-provider-form__status--' + (result.ok ? 'ok' : 'err')}
+      role="status" data-testid="codex-test-result">{label} · {result.message}</span>
+  );
+  return render ? render(button, feedback) : <>{button}{feedback}</>;
 }
 
-export function CodexProviderConfig() {
+export function CodexProviderConfig({ renderHeader }: { renderHeader?: ProviderHeader }) {
   const { t } = useI18n();
   const [current, setCurrent] = useState<CodexSettings>();
   const [expanded, setExpanded] = useState(false);
@@ -77,22 +82,35 @@ export function CodexProviderConfig() {
     return () => { active = false; };
   }, [revision]);
 
-  if (!current) return failed
-    ? <button className="rt-btn rt-btn--sm" onClick={() => setRevision(r => r + 1)}>{t('codex.retry')}</button>
-    : null;
+  if (!current) {
+    const retry = failed && <button className="rt-btn" onClick={() => setRevision(r => r + 1)}>{t('codex.retry')}</button>;
+    return renderHeader ? renderHeader({ configure: retry }) : retry;
+  }
   const model = current.models.find(m => m.id === current.model)?.label ?? current.model;
+  const summary = (
+    <span className="rt-codex-summary" data-testid="codex-summary">
+      <span>{t('codex.provider.' + current.presetHint)}</span>
+      <span>{model || t('codex.follow')}</span>
+      <span>{t('codex.auth.' + current.auth)}</span>
+    </span>
+  );
+  const configure = (
+    <button className="rt-btn rt-btn--ghost rt-provider-toggle" data-testid="codex-expand"
+      onClick={() => setExpanded(true)}>
+      <GearIcon size={15} />{t(renderHeader ? 'settings.configure' : 'codex.configure')}
+    </button>
+  );
+  const label = [t('codex.provider.' + current.presetHint), model].filter(Boolean).join(' · ');
   return (
-    <div className="rt-codex" data-testid="codex-settings" onDoubleClick={e => e.stopPropagation()}>
-      <div className="rt-codex-summary" data-testid="codex-summary">
-        <strong>{model || t('codex.follow')}</strong>
-        <span>{t('codex.provider.' + current.presetHint)}</span>
-        <span>{t('codex.auth.' + current.auth)}</span>
-      </div>
-      {expanded
-        ? <Editor current={current} close={() => setExpanded(false)} saved={setCurrent} />
-        : <><button className="rt-btn rt-btn--sm rt-btn--ghost rt-provider-toggle" data-testid="codex-expand"
-            onClick={() => setExpanded(true)}><GearIcon size={13} />{t('codex.configure')}</button>
-          <Probe label={[t('codex.provider.' + current.presetHint), model].filter(Boolean).join(' · ')} /></>}
+    <div className="rt-codex" data-testid="codex-settings" onDoubleClick={renderHeader ? undefined : e => e.stopPropagation()}>
+      {expanded ? (
+        <>
+          {renderHeader ? renderHeader({ summary, expanded }) : summary}
+          <Editor current={current} close={() => setExpanded(false)} saved={setCurrent} />
+        </>
+      ) : renderHeader ? (
+        <Probe label={label} render={(test, result) => renderHeader({ summary, configure, test, result })} />
+      ) : <>{summary}{configure}<Probe label={label} /></>}
     </div>
   );
 }

@@ -18,26 +18,27 @@ export function VaultSwitchWindowSettings() {
   const [mode, setMode] = useState<VaultSwitchWindowMode>(readVaultSwitchWindowMode);
 
   return (
-    <section className="settings-section">
-      <h2 className="rt-section-title">{t('settings.vaultSwitchWindow')}</h2>
-      <div className="settings-choice-card">
-        <div className="settings-choice-pills" data-testid="setting-vault-switch-window">
-          {MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              data-testid={`setting-vault-switch-${opt.value}`}
-              className={`settings-choice-pill${mode === opt.value ? ' is-active' : ''}`}
-              onClick={() => {
-                setMode(opt.value);
-                setVaultSwitchWindowMode(opt.value);
-              }}
-            >
-              {t(opt.labelKey)}
-            </button>
-          ))}
-        </div>
+    <section className="preference-row">
+      <div>
+        <h3>{t('settings.vaultSwitchWindow')}</h3>
         <p className="settings-choice-hint">{t('settings.vaultSwitchWindowHint')}</p>
+      </div>
+      <div className="settings-choice-pills" data-testid="setting-vault-switch-window">
+        {MODE_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            data-testid={`setting-vault-switch-${opt.value}`}
+            aria-pressed={mode === opt.value}
+            className={`settings-choice-pill${mode === opt.value ? ' is-active' : ''}`}
+            onClick={() => {
+              setMode(opt.value);
+              setVaultSwitchWindowMode(opt.value);
+            }}
+          >
+            {t(opt.labelKey)}
+          </button>
+        ))}
       </div>
     </section>
   );

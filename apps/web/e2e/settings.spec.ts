@@ -626,3 +626,193 @@ test('storage reminder dismissal persists across navigation, stronger warnings c
   await page.reload();
   await expect(notice).toHaveAttribute('data-level', 'urgent');
 });
+
+test('settings align all five panels, group preferences and keep update diagnostics collapsed', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'updater', {
+      configurable: true,
+      value: {
+        getState: async () => ({ ok: false, error: 'ENOENT: /tmp/preview/app-update.yml' }),
+        onStateChanged: () => () => {},
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  const group = page.getByTestId('settings-preferences');
+  await expect(group.getByTestId('lang-zh')).toBeVisible();
+  await expect(group.getByTestId('theme-system')).toBeVisible();
+  await expect(group.getByTestId('setting-vault-switch-window')).toBeVisible();
+  const details = page.getByTestId('settings-update-error');
+  await expect(details.locator('code')).toBeHidden();
+  await details.locator('summary').click();
+  await expect(details.locator('code')).toContainText('app-update.yml');
+  const ref = (await group.boundingBox())!;
+  expect(ref.width).toBeLessThanOrEqual(960);
+  for (const [tab, selector] of [
+    ['runtimes', '.rt-shell'],
+    ['skills', '.sk-shell'],
+    ['channels', '.channels-shell'],
+    ['storage', '.storage'],
+  ] as const) {
+    await page.getByTestId('settings-tab-' + tab).click();
+    const pane = page.locator(selector).first();
+    await expect(pane).toBeVisible();
+    const box = (await pane.boundingBox())!;
+    expect(Math.abs(box.x - ref.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.width - ref.width)).toBeLessThanOrEqual(1);
+  }
+  await expect(page.getByTestId('storage-empty')).toBeVisible();
+  await page.getByTestId('storage-empty').click();
+  await expect(page.getByTestId('storage-empty-row').first()).toBeVisible();
+  await page.getByTestId('storage-manage-tools').click();
+  await expect(page.getByTestId('offline-docling')).toBeInViewport();
+});
+
+test('settings keep controls reachable in narrow windows and expand one channel at a time', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 1210, height: 814 });
+  await openSettings(page);
+  const tab = (key: string) => page.getByTestId('settings-tab-' + key).click();
+  const checkWidth = async () => {
+    const content = page.locator('.settings-content');
+    expect(await content.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  };
+  for (const key of ['general', 'runtimes', 'storage', 'skills', 'channels']) {
+    await tab(key);
+    if (key === 'runtimes') await expect(page.getByTestId('runtime-codex')).toBeAttached();
+    if (key === 'storage') await expect(page.getByTestId('storage-total')).toBeVisible();
+    await checkWidth();
+  }
+  await page.getByTestId('channel-weixin').click();
+  await expect(page.locator('.channels-select').first()).toBeVisible();
+  await page.getByTestId('channel-feishu').click();
+  await expect(page.getByTestId('channel-weixin')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.channels-card--feishu')).toBeVisible();
+  await page.setViewportSize({ width: 490, height: 850 });
+  await checkWidth();
+  await page.getByTestId('channel-feishu').click();
+  await expect(page.locator('.channels-card')).toHaveCount(0);
+  await tab('general');
+  await page.getByTestId('theme-dark').click();
+  await page.getByTestId('lang-en').click();
+  try {
+    await expect(page.getByTestId('lang-en')).toHaveClass(/is-active/);
+    for (const key of ['general', 'runtimes', 'skills', 'channels', 'storage']) {
+      await tab(key);
+      if (key === 'runtimes') await expect(page.getByTestId('runtime-codex')).toBeAttached();
+      if (key === 'storage') await expect(page.getByTestId('storage-total')).toBeVisible();
+      await checkWidth();
+    }
+  } finally {
+    await tab('general');
+    await page.getByTestId('lang-zh').click();
+    await page.getByTestId('theme-system').click();
+  }
+});
+
+test('offline settings show origins and manage downloads without removing files', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__MOLIO_TEST_FORCE_PRELOAD_TOAST__ = true;
+  });
+  let search = 'ready';
+  let tool = 'dismissed';
+  const actions: string[] = [];
+  await page.route('**/api/vec-preload/**', (route) => {
+    const action = route.request().url().split('/').pop()!;
+    if (action === 'status') return route.fulfill({ json: { state: search } });
+    actions.push('search/' + action);
+    search = action === 'dismiss' ? 'dismissed' : 'ready';
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/preload/**', (route) => {
+    const action = route.request().url().split('/').pop()!;
+    if (action === 'status')
+      return route.fulfill({ json: { statuses: { docling: { status: tool, progress: 32 } } } });
+    if (action === 'footprint')
+      return route.fulfill({ json: { environment: 2000000, python: 0, shared: 3000000 } });
+    actions.push('docling/' + action);
+    if (action === 'start') {
+      tool = tool === 'paused' ? 'downloaded' : 'preloading';
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'data: {"skill":"docling","status":"preloading","progress":32}\n\n',
+      });
+    }
+    tool = action === 'pause' ? 'paused' : action === 'dismiss' ? 'dismissed' : 'missing';
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/settings');
+  const row = page.getByTestId('offline-search');
+  await expect(row).toHaveAttribute('data-state', 'ready', { timeout: 2500 });
+  await row.locator('summary').click();
+  await expect(row).toContainText('Xenova/bge-small-zh-v1.5');
+  const doc = page.getByTestId('offline-docling');
+  await doc.locator('summary').click();
+  await expect(doc).toContainText('PyPI');
+  await expect(doc.getByTestId('docling-shared')).toContainText('3 MB');
+  await expect(row.locator('a').first()).toHaveAttribute(
+    'href',
+    'https://huggingface.co/BAAI/bge-small-zh-v1.5',
+  );
+  expect(actions).toEqual([]);
+  await row.getByTestId('search-disable').click();
+  await row.getByTestId('search-enable').click();
+  await expect(row).toHaveAttribute('data-state', 'ready');
+  await doc.getByTestId('docling-remind').click();
+  await expect(page.locator('.preload-toast')).toBeHidden();
+  await doc.getByTestId('docling-dismiss').click();
+  await doc.getByTestId('docling-remind').click();
+  await doc.getByTestId('docling-start').click();
+  await expect(doc.locator('progress')).toHaveJSProperty('value', 32);
+  await doc.getByTestId('docling-pause').click();
+  await expect(doc).toHaveAttribute('data-state', 'paused');
+  await doc.getByTestId('docling-start').click();
+  await expect(doc).toHaveAttribute('data-state', 'downloaded');
+  await expect(doc.getByTestId('docling-start')).toHaveCount(0);
+  expect(actions).toEqual([
+    'search/dismiss',
+    'search/undismiss',
+    'docling/undismiss',
+    'docling/dismiss',
+    'docling/undismiss',
+    'docling/start',
+    'docling/pause',
+    'docling/start',
+  ]);
+});
+
+test('offline settings respect disabled search and an external Docling install on narrow screens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 490, height: 800 });
+  await page.route('**/api/vec-preload/status', (route) => route.fulfill({ json: { state: 'disabled' } }));
+  await page.addInitScript(() => {
+    (window as any).__electron__ = {
+      showItemInFolder: async (path: string) => { (window as any).revealed = path; },
+    };
+  });
+  const path = 'C:/Python/' + 'long'.repeat(40) + '/docling.exe';
+  await page.route('**/api/preload/status', (route) =>
+    route.fulfill({ json: { statuses: { docling: { status: 'installed', path } } } }),
+  );
+  await page.route('**/api/preload/footprint', (route) => route.fulfill({ status: 503 }));
+  await page.goto('/settings');
+  const doc = page.getByTestId('offline-docling');
+  await expect(doc).toHaveAttribute('data-state', 'installed');
+  await expect(page.getByTestId('offline-search')).toHaveAttribute('data-state', 'disabled');
+  await expect(page.getByTestId('search-enable')).toHaveCount(0);
+  await expect(doc.getByTestId('docling-start')).toHaveCount(0);
+  await doc.locator('summary').click();
+  await expect(doc.locator('code')).toHaveText(path);
+  await doc.getByTestId('docling-reveal').click();
+  expect(await page.evaluate(() => (window as any).revealed)).toBe(path);
+  await expect(doc.getByRole('alert')).toBeVisible();
+  expect(
+    await page.locator('.settings-content').evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+});

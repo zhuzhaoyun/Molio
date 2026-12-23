@@ -559,7 +559,7 @@ describe('doclingPipInstallArgv (pip --timeout regression)', () => {
 //   停止 = 彻底清理（deletePartial，回到 missing）
 // 这里钉住「停止」一侧的磁盘语义，防止未来把清理写「过宽」（误删共享 ~/.npm 或别的 HF
 // 模型）或「过窄」（漏删本次产物），从而破坏闭环：
-//   docling : 删 ~/.molio/venv + 仅删 models--docling-project--* ；保留其它 HF 模型 + ~/.npm
+//   docling : 删 ~/.molio/venv，保留所有共享 HF 模型 + ~/.npm
 // 重试侧「复用有效 venv」由 venv 守卫 + 路由测试（failed 必被重启）保证，不在无 pip 的单测里
 // 跑真实安装（若要把它也变成可单测的纯函数，见 skillsNeedingStart 同款的 venv 判定抽取）。
 
@@ -582,7 +582,7 @@ describe('preload cleanup closure (stop keeps shared cache, removes only own art
     try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  it('docling stop: removes venv + docling HF models, keeps other HF models AND ~/.npm', async () => {
+  it('docling stop: removes partial venv but preserves all shared model caches and ~/.npm', async () => {
     const { createPreloadManager } = await import('../../src/core/preload-manager.js');
     const venvRoot = path.join(tmpHome, '.molio', 'venv');
     const hub = path.join(tmpHome, '.cache', 'huggingface', 'hub');
@@ -594,6 +594,7 @@ describe('preload cleanup closure (stop keeps shared cache, removes only own art
     fs.writeFileSync(path.join(venvRoot, 'pyvenv.cfg'), '');
     fs.mkdirSync(doclingModel, { recursive: true });
     fs.writeFileSync(path.join(doclingModel, 'partial.incomplete'), 'x');
+    fs.writeFileSync(path.join(doclingModel, 'existing.bin'), 'shared');
     // 必须保留的：别的工具的 HF 模型 + 共享 npm 缓存
     fs.mkdirSync(otherModel, { recursive: true });
     fs.writeFileSync(path.join(otherModel, 'keep.bin'), 'y');
@@ -605,7 +606,8 @@ describe('preload cleanup closure (stop keeps shared cache, removes only own art
     pm.stopPreload('docling'); // 非运行态 → 走 deletePartial 直接清理
 
     assert.equal(fs.existsSync(venvRoot), false, 'venv (partial pip install) must be removed');
-    assert.equal(fs.existsSync(doclingModel), false, "docling's own HF model dir must be removed");
+    assert.equal(fs.readFileSync(path.join(doclingModel, 'existing.bin'), 'utf8'), 'shared');
+    assert.equal(fs.existsSync(path.join(doclingModel, 'partial.incomplete')), true);
     assert.equal(fs.existsSync(otherModel), true, "other tools' HF models must be preserved");
     assert.equal(fs.existsSync(path.join(otherModel, 'keep.bin')), true, 'preserved model contents must stay intact');
     assert.equal(fs.existsSync(npmCache), true, 'shared ~/.npm must NOT be touched by docling cleanup');
@@ -614,6 +616,19 @@ describe('preload cleanup closure (stop keeps shared cache, removes only own art
     // （installed 仅当宿主机另有全局 docling 时出现，那也是合法终态，与本次清理无关。）
     const st = pm.getStatuses().docling.status;
     assert.ok(st === 'missing' || st === 'installed', `stop must resolve docling to a non-broken state, got ${st}`);
+  });
+
+  it('a stale stop request cannot delete an installed Docling environment', async () => {
+    const { createPreloadManager } = await import('../../src/core/preload-manager.js');
+    const bin = path.join(tmpHome, '.molio', 'venv', isWindows ? 'Scripts' : 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    const exe = path.join(bin, isWindows ? 'docling.exe' : 'docling');
+    fs.writeFileSync(exe, 'installed');
+    const pm = createPreloadManager();
+    pm.checkSkills();
+    pm.stopPreload('docling');
+    assert.equal(fs.existsSync(exe), true);
+    assert.equal(pm.getStatus('docling').status, 'installed');
   });
 
   it('stop on an already-stopped skill is an idempotent, safe escape hatch', async () => {
@@ -664,6 +679,50 @@ describe('Phase 0 auto-provision hooks (docling 免装 Python)', () => {
       else delete process.env['HOME'];
     }
     try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* ignore */ }
+  });
+
+  it('delayed reminder actions cannot hide an active download or allow a second start', async () => {
+    const { createPreloadManager, __setPreloadPythonHooksForTest } = await import('../../src/core/preload-manager.js');
+    const pm = createPreloadManager();
+    const states: string[] = [];
+    let calls = 0;
+    __setPreloadPythonHooksForTest({
+      findPython: () => ({ bin: null, version: null }),
+      provision: async ({ signal }) => {
+        calls++;
+        pm.dismissSkill('docling');
+        states.push(pm.getStatus('docling').status);
+        pm.undismissSkill('docling');
+        states.push(pm.getStatus('docling').status);
+        if (calls === 1) await assert.rejects(pm.startPreload('docling'), /正在预下载中/);
+        pm.pausePreload('docling');
+        signal.throwIfAborted();
+        throw Error('did not abort');
+      },
+    });
+    await pm.startPreload('docling');
+    assert.deepEqual(states, ['preloading', 'preloading']);
+    assert.equal(calls, 1);
+    assert.equal(pm.getStatus('docling').status, 'paused');
+  });
+
+  it('shutdown aborts an active download without deleting files', async () => {
+    const { createPreloadManager, __setPreloadPythonHooksForTest } = await import('../../src/core/preload-manager.js');
+    const pm = createPreloadManager();
+    const dir = path.join(tmpHome, '.molio', 'venv');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'keep'), 'partial');
+    __setPreloadPythonHooksForTest({
+      findPython: () => ({ bin: null, version: null }),
+      provision: async ({ signal }) => {
+        pm.stopAll();
+        signal.throwIfAborted();
+        throw Error('did not abort');
+      },
+    });
+    await pm.startPreload('docling');
+    assert.equal(pm.getStatus('docling').status, 'paused');
+    assert.equal(fs.readFileSync(path.join(dir, 'keep'), 'utf8'), 'partial');
   });
 
   it('no system python → provision hook drives Phase 0 and its exe feeds the venv step', async () => {
