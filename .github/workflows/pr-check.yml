@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
 
+# 仅新提交取代同一 PR 的旧任务。重跑不能取消新提交的检查。
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
 jobs:
   build-and-test:
     strategy:
@@ -11,7 +16,8 @@ jobs:
       matrix:
         # main 按矩阵生成的检查名保护分支。调整这两个标签前需同步必需检查（#480）。
         os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # 保留 main 要求的 macos-latest 检查名，执行机与 release.yml 的 ARM64 镜像对齐。
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}
     # 35：windows 侧含 NSIS 安装器真打包验证（installer.nsh 语法只有真编译才验得
     # 出，本地 mac 打不了 win 包），electron-builder 首次下载 NSIS 工具链需数分钟
     timeout-minutes: 35
@@ -83,11 +89,11 @@ jobs:
         run: pnpm typecheck
 
   e2e-affected:
+    # 本任务自行构建，独立执行，避免 macOS 等待分配时连带跳过浏览器测试。
     # 钉 24.04：2026-10-20 起 ubuntu-latest 升到 26.04，Playwright 1.60 装不上
     # chromium（"does not support chromium on ubuntu26.04-x64"），所有 PR 的本 job
     # 50 秒假红。26.04 支持随 Playwright 升级落地后再解除。
     runs-on: ubuntu-24.04
-    needs: [build-and-test]
     # 40：大面积 PR（如 #438，daemon 诊断 + kb + chat 全被 area-map 选中）affected
     # 集合约 100 条 spec，20 分钟在第 542 条（全 ✓）被掐——超时取消非用例失败。
     timeout-minutes: 40
