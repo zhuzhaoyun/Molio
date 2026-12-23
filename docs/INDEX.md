@@ -78,6 +78,8 @@
 | [2026-12-13-performance.md](2026-12-13-performance.md) | 大库图谱、搜索、文件树和会话性能实测与复测方法 |
 | [2026-12-13-large-graph.md](2026-12-13-large-graph.md) | 12,000 个节点、48,000 条连线的缩放、拖动和布局恢复实测 |
 | [desktop-dev-guide.md](desktop-dev-guide.md) | 桌面开发环境构建与运行指南（活文档） |
+| [server-deployment.md](server-deployment.md) | 自建 server（Docker/NAS）部署、管理员初始化、HTTPS 与存量升级（活文档） |
+| [admin-access.md](admin-access.md) | server 模式访问边界：会话、CSRF、流中断与验收命令 |
 | [user-module-design.md](user-module-design.md) | 云端认证服务设计（auth.molio.cn 已上线） |
 | [hermes-agent-design.md](hermes-agent-design.md) | Hermes/ACP 运行时接入设计（runtime 在产品内） |
 | [article-hermes-agent-integration.md](article-hermes-agent-integration.md) | Hermes 落地笔记（commits bff786c/4365cf7） |

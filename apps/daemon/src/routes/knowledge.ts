@@ -5,6 +5,7 @@
 import { Hono } from 'hono';
 import { stream } from 'hono/streaming';
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -630,7 +631,7 @@ export function knowledgeRoutes(
         const end = rangeMatch[2] ? parseInt(rangeMatch[2], 10) : fileSize - 1;
         const chunkSize = end - start + 1;
         const partial = createReadStream(real, { start, end });
-        return new Response(partial as any, {
+        return new Response(Readable.toWeb(partial), {
           status: 206,
           headers: {
             'Content-Type': mime,
@@ -642,7 +643,7 @@ export function knowledgeRoutes(
       }
 
       const fullStream = createReadStream(real);
-      return new Response(fullStream as any, {
+      return new Response(Readable.toWeb(fullStream), {
         headers: {
           'Content-Type': mime,
           'Content-Length': String(fileSize),
@@ -1165,6 +1166,7 @@ export function knowledgeRoutes(
 
     return stream(c, async (s) => {
       c.req.raw.signal.addEventListener('abort', sseStream.cleanup);
+      s.onAbort(sseStream.cleanup);
       try {
         await s.pipe(sseStream.stream);
       } catch (err) {
@@ -1175,6 +1177,9 @@ export function knowledgeRoutes(
         if ((err as NodeJS.ErrnoException)?.code !== 'ERR_INVALID_STATE') {
           throw err;
         }
+      } finally {
+        c.req.raw.signal.removeEventListener('abort', sseStream.cleanup);
+        sseStream.cleanup();
       }
     });
   });
@@ -1229,6 +1234,7 @@ function createVaultSSEStream(
   const encoder = new TextEncoder();
   let ping: ReturnType<typeof setInterval> | null = null;
   let listener: ((changedId: string) => void) | null = null;
+  let output: ReadableStreamDefaultController<Uint8Array> | undefined;
 
   const doCleanup = () => {
     if (ping) {
@@ -1243,6 +1249,9 @@ function createVaultSSEStream(
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      output = controller;
+      // Flush headers and make a newly connected stream observable immediately.
+      controller.enqueue(encoder.encode('data: ping\n\n'));
       listener = (changedId: string) => {
         if (changedId !== vaultId) return;
         const frame = `data: ${JSON.stringify({ type: 'tree-changed' })}\n\n`;
@@ -1256,7 +1265,7 @@ function createVaultSSEStream(
 
       ping = setInterval(() => {
         try {
-          controller.enqueue(encoder.encode(':ping\n\n'));
+          controller.enqueue(encoder.encode('data: ping\n\n'));
         } catch {
           /* stream closed */
         }
@@ -1270,10 +1279,11 @@ function createVaultSSEStream(
 
   return {
     stream,
-    // cleanup() is the external API for Hono route handlers — triggers cancel()
-    // which does the actual teardown. cancel() resolves silently on closed streams.
+    // The producer is locked while Hono pipes it; stream.cancel() cannot
+    // release its resources then. Close the producer and dispose directly.
     cleanup: () => {
-      stream.cancel().catch(() => {});
+      doCleanup();
+      try { output?.close(); } catch { /* already closed or canceled */ }
     },
   };
 }

@@ -1,3 +1,4 @@
+import { daemonFetch } from '../../api/http';
 /**
  * Knowledge Base page — assembles file panel, main content, wiki chat panel, and modals.
  * Now with: workspace tab system + right-click context menu + inline rename.
@@ -353,7 +354,7 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
         void (async () => {
           let attachment: File | undefined;
           if (mode === 'ask' && context.filePath && !context.isDirectory) {
-            const response = await fetch(api.rawFileUrl(vaultId, context.filePath));
+            const response = await daemonFetch(api.rawFileUrl(vaultId, context.filePath));
             if (!response.ok) throw new Error('无法读取当前笔记');
             const blob = await response.blob();
             attachment = new File([blob], context.filePath.split('/').pop()!, { type: blob.type });
@@ -1634,6 +1635,10 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
 
   return (
     <div className="kb-shell">
+      {kb.transportState !== 'open' && kb.transportState !== 'closed' && <div className="admin-stream-notice admin-kb-stream-notice" data-testid="kb-transport-status" data-state={kb.transportState} role="status">
+        <span>{t(kb.transportState === 'paused' ? 'adminAccess.streamPaused' : 'adminAccess.streamReconnecting')}</span>
+        <button type="button" data-testid="kb-transport-retry" disabled={kb.transportState === 'checking'} onClick={kb.retryTransport}>{t('adminAccess.retryStream')}</button>
+      </div>}
       {/* File Panel */}
       <KbFilePanel
         ref={filePanelRef}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CODEX_EFFORTS, getCodexPreset, type CodexModel, type CodexPresetId, type CodexSettings } from '@molio/contracts';
 import { api } from '../../api/client';
+import { daemonFetch } from '../../api/http';
 import { useI18n } from '../../i18n';
 import { AGENTS_CHANGED_EVENT } from '../../hooks/useAgents';
 import { GearIcon } from '../icons';
@@ -36,7 +37,7 @@ function Probe({ body, label, disabled }: {
     setRunning(true);
     setResult(undefined);
     try {
-      const res = await fetch(endpoint + '/test', {
+      const res = await daemonFetch(endpoint + '/test', {
         method: 'POST', signal: ctrl.signal,
         ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
       });
@@ -177,7 +178,7 @@ function Editor({ current, close, saved }: {
     setLoading(true);
     setCatalogError('');
     const target = endpoint + '/models/' + draft.id;
-    fetch(target, {
+    daemonFetch(target, {
       signal: ctrl.signal,
       ...(catalogBody ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: catalogBody } : {}),

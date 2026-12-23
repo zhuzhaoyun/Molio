@@ -1,3 +1,4 @@
+import { daemonFetch } from '../../../api/http.ts';
 // Only the vault id, a topology fingerprint and packed x/y pairs leave this
 // module. The daemon stores the layout independently of the browser's port.
 interface LayoutPoint { id: string; x?: number; y?: number; radius: number }
@@ -28,18 +29,21 @@ export function layoutFingerprint(nodes: LayoutPoint[], edges: LayoutEdge[], rec
 }
 
 const pendingWrites = new Map<string, Promise<void>>();
+export type LayoutRequest = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
 export class LayoutStore {
   private readonly url: string;
-  constructor(vaultId: string, fingerprint: string) {
+  private readonly request: LayoutRequest;
+  constructor(vaultId: string, fingerprint: string, request: LayoutRequest = daemonFetch) {
     this.url = '/api/graph/' + encodeURIComponent(vaultId) + '/layout/' + fingerprint;
+    this.request = request;
   }
 
   // null = absent/invalid, undefined = unavailable (do not overwrite on error).
   async load(count: number): Promise<Float32Array | null | undefined> {
     try {
       await pendingWrites.get(this.url);
-      const response = await fetch(this.url, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+      const response = await this.request(this.url, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
       if (response.status === 204) return null;
       if (response.status !== 200) return undefined;
       const coords = new Float32Array(await response.arrayBuffer());
@@ -60,7 +64,7 @@ export class LayoutStore {
     // A shorter request must not overtake an earlier drag on the same scene.
     const url = this.url;
     const write = (pendingWrites.get(url) ?? Promise.resolve()).then(async () => {
-      await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+      await this.request(url, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
         body: coords.buffer, signal: AbortSignal.timeout(5000) });
     }).catch(() => { /* A failed cache write never blocks interaction. */ });
     pendingWrites.set(url, write);

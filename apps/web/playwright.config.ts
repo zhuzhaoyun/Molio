@@ -58,6 +58,7 @@ export default (async () => {
   process.env.MOLIO_CODEX_HOME = join(E2E_DATA_DIR, 'codex');
 
   return defineConfig({
+    globalSetup: './e2e/fixtures/admin-web-build.ts',
     testDir: './e2e',
     fullyParallel: false,
     /* All E2E tests share the daemon process — serialise to avoid race conditions
