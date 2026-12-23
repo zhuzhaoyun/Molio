@@ -367,7 +367,7 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
   if (data.template === 'plane-geometry') {
     const { shape, points } = data;
     const sources = parseSources(data.sources);
-    if ((shape !== 'triangle' && shape !== 'circle') || !validPoints(shape, points) || !sources) {
+    if ((shape !== 'triangle' && shape !== 'right-triangle' && shape !== 'circle') || !validPoints(shape, points) || !sources) {
       return { ok: false, error: 'invalid plane figure, coordinates or sources' };
     }
     return { ok: true, invalidVerdicts: [], sandbox: {
