@@ -19,7 +19,7 @@
  * annoy the user.
  */
 
-import { freeBytes } from './storage/files.js';
+import { diskBytes, freeBytes } from './storage/files.js';
 import { spawn, execSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
@@ -444,16 +444,8 @@ function deletePartial(skill: PreloadableSkill): void {
     if (skill === 'docling') {
       // The venv holds the partial pip install (packages + PyTorch).
       fs.rmSync(venvRoot(), { recursive: true, force: true });
-      // Half-downloaded HuggingFace models live here. Only remove docling's
-      // model dirs (models--docling-project--*), not other tools' models.
-      const hub = path.join(os.homedir(), '.cache', 'huggingface', 'hub');
-      if (fs.existsSync(hub)) {
-        for (const entry of fs.readdirSync(hub)) {
-          if (entry.startsWith('models--docling-project--')) {
-            fs.rmSync(path.join(hub, entry), { recursive: true, force: true });
-          }
-        }
-      }
+      // HF caches are shared. Even .incomplete files can belong to another
+      // downloader, and model directory names do not establish ownership.
       // 中断的自动 Python 供给留下的 staging 目录也清掉；**保留**已完成的
       // ~/.molio/python —— 它是可复用基建（重试免下载，未来其他 skill 也可用）。
       const molioDir = path.join(os.homedir(), '.molio');
@@ -666,6 +658,31 @@ export function getPreloadLocations(): { docling: string | null } {
   return {
     docling: computeLocateDocling(),
   };
+}
+
+// Only invoked when a user expands the details. Never walk the Python
+// installation found on PATH or treat the shared HF cache as reclaimable.
+export async function measureDoclingFiles(
+  root = path.join(os.homedir(), '.molio'),
+  hub = process.env.HF_HUB_CACHE ||
+    process.env.HUGGINGFACE_HUB_CACHE ||
+    path.join(
+      process.env.HF_HOME ||
+        path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'huggingface'),
+      'hub',
+    ),
+) {
+  const entries = await fs.promises.readdir(hub, { withFileTypes: true }).catch((err) => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  });
+  const caches = entries.filter((e) => e.isDirectory() && e.name.startsWith('models--docling-project--'));
+  const [environment, python, ...models] = await Promise.all([
+    diskBytes(path.join(root, 'venv')),
+    diskBytes(path.join(root, 'python')),
+    ...caches.map((e) => diskBytes(path.join(hub, e.name))),
+  ]);
+  return { environment, python, shared: models.reduce((total, bytes) => total + bytes, 0) };
 }
 
 // ─── Helper: run a child process with timeout + line callback ────────────────
@@ -981,6 +998,9 @@ export class PreloadManager {
    * (paused skill has no live task, so we clean up directly here).
    */
   stopPreload(skill: PreloadableSkill): void {
+    // A delayed stop from another window may arrive after installation.
+    if (!this.runningTasks.has(skill) && doclingVenvBinaryPresent() &&
+        !['paused', 'failed'].includes(this.getStatus(skill).status)) return;
     this.stopRequested.add(skill);
     const ac = this.runningTasks.get(skill);
     if (ac) {
@@ -1010,7 +1030,8 @@ export class PreloadManager {
    *  don't orphan detached child processes (pip keeps running otherwise). */
   stopAll(): void {
     for (const skill of this.runningTasks.keys()) {
-      this.stopPreload(skill);
+      // Quitting is not a request to discard an installation.
+      this.pausePreload(skill);
     }
   }
 

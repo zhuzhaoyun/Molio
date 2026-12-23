@@ -86,3 +86,57 @@ describe('preload /start — retry (failed skill) regression', () => {
     await res.text();
   });
 });
+
+it('counts only managed Docling dependencies and named shared caches without following links', async () => {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const os = await import('node:os');
+  const { measureDoclingFiles } = await import('../../src/core/preload-manager.js');
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'docling-size-'));
+  const root = path.join(home, '.molio');
+  const hub = path.join(home, 'hub');
+  try {
+    for (const [dir, content] of [
+      [path.join(root, 'venv'), 'venv'],
+      [path.join(root, 'python'), 'py'],
+      [path.join(hub, 'models--docling-project--layout'), 'layout'],
+      [path.join(hub, 'models--docling-project--tables'), 't'],
+      [path.join(hub, 'models--other--stuff'), 'elsewhere'],
+    ] as const) {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'file'), content);
+    }
+    await fs.symlink(
+      path.join(hub, 'models--other--stuff'),
+      path.join(hub, 'models--docling-project--external'),
+      'junction',
+    );
+    assert.deepEqual(await measureDoclingFiles(root, hub), { environment: 4, python: 2, shared: 7 });
+    assert.equal(await fs.readFile(path.join(hub, 'models--other--stuff', 'file'), 'utf8'), 'elsewhere');
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+it('releases the preload listener on cancellation and on completion', async () => {
+  for (const cancel of [true, false]) {
+    const status: SkillStatus = { status: 'missing' };
+    const manager = fakeManager(status, []);
+    let subscriptions = 0;
+    manager.onProgress = (notify) => {
+      subscriptions++;
+      if (!cancel)
+        setTimeout(() => {
+          manager.getStatuses = () => ({ docling: { status: 'downloaded' } });
+          notify({ skill: 'docling', status: 'completed', progress: 100, message: 'done' });
+        }, 0);
+      return () => {
+        subscriptions--;
+      };
+    };
+    const response = await postStart(preloadRoutes(manager), ['docling']);
+    if (cancel) await response.body?.cancel();
+    else await response.text();
+    assert.equal(subscriptions, 0);
+  }
+});

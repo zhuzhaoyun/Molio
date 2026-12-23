@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { LegacyScan, StorageReport, StorageScope, StorageReceipt } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { RefreshIcon } from '../icons';
-import { VoiceModelSettings } from '../VoiceModelPanel';
 import { PressureMessage, size } from './StorageNotice';
 
 type Scope = StorageScope | 'cache' | 'legacy';
@@ -273,6 +273,11 @@ export function StorageSettings() {
                 {t('storage.remove')}
               </button>
             )}
+            {key === 'runtimes' && (
+              <Link className="rt-btn" data-testid="storage-manage-tools" to="/settings#offline-resources">
+                {t('storage.modelManage')}
+              </Link>
+            )}
             {key === 'models' && (
               <button
                 className="rt-btn"
@@ -307,7 +312,9 @@ export function StorageSettings() {
                 <b>{size(data.models - data.voiceModel - data.searchModel)}</b>
               </div>
             )}
-            {window.__electron__?.voice && <VoiceModelSettings />}
+            <Link className="rt-btn" data-testid="storage-offline-link" to="/settings#offline-resources">
+              {t('offline.title')}
+            </Link>
           </div>
         )}
       </div>

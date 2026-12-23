@@ -67,22 +67,11 @@ export function VoiceModelNotice() {
   ) : null;
 }
 
-export function VoiceModelSettings() {
-  const { t } = useI18n();
-  if (!window.__electron__?.voice) return null;
-  return (
-    <section className="settings-section" data-testid="voice-settings">
-      <h2 className="rt-section-title">{t('voice.settings')}</h2>
-      <div className="voice-panel"><VoiceModelPanel /></div>
-    </section>
-  );
-}
-
 function mb(bytes: number) {
   return Math.round(bytes / 100000) / 10;
 }
 
-export function VoiceModelPanel({ onClose }: { onClose?: () => void }) {
+export function VoiceModelPanel({ onClose, inSettings }: { onClose?: () => void; inSettings?: boolean }) {
   const { t } = useI18n();
   const model = useVoiceModel();
   const [confirm, setConfirm] = useState(false);
@@ -137,7 +126,14 @@ export function VoiceModelPanel({ onClose }: { onClose?: () => void }) {
     <div className="voice-model" data-testid="voice-model" data-state={state} data-confirm={confirm}>
       <div className="voice-model-body">
         <div className="voice-model-title" role="status">
-          {t('voice.' + title, { progress: model?.progress ?? 0 })}
+          {inSettings && !confirm ? (
+            <h3>
+              {t('voice.settings')}
+              <span className="offline-state">
+                {t(state === 'missing' ? 'offline.search.idle' : installed ? 'offline.voiceInstalled' : 'voice.' + title, { progress: model?.progress ?? 0 })}
+              </span>
+            </h3>
+          ) : t('voice.' + title, { progress: model?.progress ?? 0 })}
         </div>
         {!confirm && transfer && (
           <>
