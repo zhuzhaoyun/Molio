@@ -37,60 +37,40 @@ const CHANNELS: ChannelItem[] = [
   },
 ];
 
-function PlannedChannelPanel({ channel }: { channel: ChannelItem }) {
-  const { t } = useI18n();
-
-  return (
-    <section className="channels-card channels-card--empty">
-      <div>
-        <h2 className="channels-card__title">{t(channel.titleKey)}</h2>
-        <p className="channels-card__desc">{t(channel.descKey)}</p>
-      </div>
-      <span className="channels-empty-state">{t('channels.comingSoon')}</span>
-    </section>
-  );
-}
-
 export function ChannelsPanel() {
   const { t } = useI18n();
-  const [active, setActive] = useState<ChannelId>('weixin');
-  const activeChannel = CHANNELS.find((channel) => channel.id === active) ?? CHANNELS[0];
+  const [active, setActive] = useState<ChannelId | null>(null);
 
   return (
     <div className="channels-shell">
-      <div className="channels-header">
-        <h1 className="channels-header__title">{t('channels.title')}</h1>
-      </div>
-
-      <div className="channels-layout">
-        <aside className="channels-list" aria-label={t('channels.listLabel')}>
-          {CHANNELS.map((channel) => (
-            <button
-              key={channel.id}
-              type="button"
-              className={`channels-list__item${active === channel.id ? ' is-active' : ''}`}
-              onClick={() => setActive(channel.id)}
-            >
-              <span className="channels-list__item-main">
-                <span className="channels-list__item-title">{t(channel.titleKey)}</span>
-                <span className="channels-list__item-desc">{t(channel.descKey)}</span>
-              </span>
-              <span className={`channels-badge${channel.available ? ' channels-badge--on' : ''}`}>
-                {t(channel.statusKey)}
-              </span>
-            </button>
-          ))}
-        </aside>
-
-        <main className="channels-panel">
-          {activeChannel.id === 'weixin' ? (
-            <WeixinChannelPanel />
-          ) : activeChannel.id === 'feishu' ? (
-            <FeishuChannelPanel />
-          ) : (
-            <PlannedChannelPanel channel={activeChannel} />
-          )}
-        </main>
+      <h2 className="rt-section-title">{t('channels.listLabel')}</h2>
+      <div className="preferences-group" aria-label={t('channels.listLabel')}>
+        {CHANNELS.map((channel) => {
+          const expanded = active === channel.id;
+          return (
+            <section className="channel-item" key={channel.id}>
+              <div className="preference-row">
+                <div>
+                  <h3>{t(channel.titleKey)}</h3>
+                  <p className="settings-choice-hint">{t(channel.descKey)}</p>
+                </div>
+                {channel.available ? (
+                  <button
+                    className="rt-btn"
+                    data-testid={'channel-' + channel.id}
+                    aria-expanded={expanded}
+                    onClick={() => setActive(expanded ? null : channel.id)}
+                  >
+                    {t(expanded ? 'settings.collapse' : 'settings.configure')}
+                  </button>
+                ) : (
+                  <span className="channels-empty-state">{t(channel.statusKey)}</span>
+                )}
+              </div>
+              {expanded && (channel.id === 'weixin' ? <WeixinChannelPanel /> : <FeishuChannelPanel />)}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { LegacyScan, StorageReport, StorageScope, StorageReceipt } from '@molio/contracts';
 import { useI18n } from '../../i18n';
+import { RefreshIcon } from '../icons';
 import { VoiceModelSettings } from '../VoiceModelPanel';
 import { PressureMessage, size } from './StorageNotice';
 
@@ -149,8 +150,9 @@ export function StorageSettings() {
   const free = (n: number | null) => (n === null ? t('storage.unknown') : t('storage.free', { size: size(n) }));
   const header = (
     <div className="storage-line">
-      <h2 className="rt-section-title">{t('storage.title')}</h2>
+      <h2 className="rt-section-title">{t('storage.overview')}</h2>
       <button className="rt-btn" disabled={working} onClick={() => update('refresh')}>
+        <RefreshIcon size={15} />
         {t('storage.refresh')}
       </button>
     </div>
@@ -199,6 +201,15 @@ export function StorageSettings() {
     { key: 'runtimes', bytes: data.runtimes, color: '#b87786' },
     { key: 'recovery', bytes: data.recovery, color: '#7a8c9e' },
   ];
+  rows.sort((a, b) => b.bytes - a.bytes);
+  const visible = rows.filter((row) => row.bytes || row.eligible);
+  const empty = rows.filter(
+    (row) =>
+      !row.bytes &&
+      !row.eligible &&
+      !['downloads', 'recovery'].includes(row.key) &&
+      (row.key !== 'cache' || desktop),
+  );
   const total = rows.reduce((n, row) => n + row.bytes, 0);
   const reviewBytes =
     legacy?.items.reduce((n, item) => (selected.includes(item.token) ? n + item.bytes : n), 0) ?? 0;
@@ -230,6 +241,75 @@ export function StorageSettings() {
             {t('storage.cancel')}
           </button>
         </div>
+      </div>
+    );
+  }
+
+  function renderRow({ key, bytes, color, scope, eligible }: (typeof rows)[number]) {
+    return (
+      <div
+        className="storage-category"
+        key={key}
+        data-testid={bytes ? 'storage-used-row' : 'storage-empty-row'}
+      >
+        <div className="storage-row">
+          <i style={{ background: color }} />
+          <span>
+            {t('storage.' + key)}
+            <small>
+              {t('storage.' + key + 'Hint')}
+              {!!eligible && ' · ' + t('storage.eligible', { size: size(eligible) })}
+            </small>
+          </span>
+          <b>{size(bytes)}</b>
+          <div>
+            {scope && !!eligible && (
+              <button
+                className="rt-btn"
+                data-testid={'storage-clean-' + scope}
+                disabled={working || stale}
+                onClick={() => setConfirm(scope)}
+              >
+                {t('storage.remove')}
+              </button>
+            )}
+            {key === 'models' && (
+              <button
+                className="rt-btn"
+                aria-expanded={models}
+                data-testid="storage-manage-models"
+                onClick={() => setModels(!models)}
+              >
+                {t('storage.modelManage')}
+              </button>
+            )}
+            {key === 'recovery' && desktop && (
+              <button className="rt-btn" disabled={working} onClick={() => update('history')}>
+                {t('storage.view')}
+              </button>
+            )}
+          </div>
+        </div>
+        {scope && confirmation(scope)}
+        {key === 'models' && models && (
+          <div className="storage-models">
+            <div className="storage-line" data-testid="storage-search-model">
+              <span>{t('storage.searchModel')}</span>
+              <b>{size(data.searchModel)}</b>
+            </div>
+            <div className="storage-line">
+              <span>{t('storage.voice')}</span>
+              <b>{size(data.voiceModel)}</b>
+            </div>
+            {data.models > data.voiceModel + data.searchModel && (
+              <div className="storage-line">
+                <span>{t('storage.otherModels')}</span>
+                <b>{size(data.models - data.voiceModel - data.searchModel)}</b>
+              </div>
+            )}
+            {window.__electron__?.voice && <VoiceModelSettings />}
+          </div>
+        )}
       </div>
     );
   }
@@ -278,7 +358,10 @@ export function StorageSettings() {
         {confirmation('all')}
         {status}
         <label className="storage-line storage-auto">
-          {t('storage.auto')}
+          <span>
+            {t('storage.auto')}
+            <small>{t('storage.policy')}</small>
+          </span>
           <input
             type="checkbox"
             data-testid="storage-auto"
@@ -287,79 +370,21 @@ export function StorageSettings() {
             onChange={() => update('auto')}
           />
         </label>
-        <p className="settings-choice-hint">{t('storage.policy')}</p>
         {data.busy && <p>{t('storage.busy')}</p>}
         {data.skipped > 0 && <p role="alert">{t('storage.skipped')}</p>}
         {data.pending > 0 && <p>{t('storage.pending', { count: data.pending })}</p>}
       </div>
       <h3>{t('storage.app')}</h3>
       <div className="settings-choice-card">
-        {rows.map(({ key, bytes, color, scope, eligible }) => {
-          if ((key === 'cache' && !desktop && !bytes) || (!bytes && ['downloads', 'recovery'].includes(key)))
-            return null;
-          return (
-            <div className="storage-category" key={key}>
-              <div className="storage-row">
-                <i style={{ background: color }} />
-                <span>
-                  {t('storage.' + key)}
-                  <small>
-                    {t('storage.' + key + 'Hint')}
-                    {!!eligible && ' · ' + t('storage.eligible', { size: size(eligible) })}
-                  </small>
-                </span>
-                <b>{size(bytes)}</b>
-                <div>
-                  {scope && !!eligible && (
-                    <button
-                      className="rt-btn"
-                      data-testid={'storage-clean-' + scope}
-                      disabled={working || stale}
-                      onClick={() => setConfirm(scope)}
-                    >
-                      {t('storage.remove')}
-                    </button>
-                  )}
-                  {key === 'models' && (
-                    <button
-                      className="rt-btn"
-                      aria-expanded={models}
-                      data-testid="storage-manage-models"
-                      onClick={() => setModels(!models)}
-                    >
-                      {t('storage.modelManage')}
-                    </button>
-                  )}
-                  {key === 'recovery' && desktop && (
-                    <button className="rt-btn" disabled={working} onClick={() => update('history')}>
-                      {t('storage.view')}
-                    </button>
-                  )}
-                </div>
-              </div>
-              {scope && confirmation(scope)}
-              {key === 'models' && models && (
-                <div className="storage-models">
-                  <div className="storage-line" data-testid="storage-search-model">
-                    <span>{t('storage.searchModel')}</span>
-                    <b>{size(data.searchModel)}</b>
-                  </div>
-                  <div className="storage-line">
-                    <span>{t('storage.voice')}</span>
-                    <b>{size(data.voiceModel)}</b>
-                  </div>
-                  {data.models > data.voiceModel + data.searchModel && (
-                    <div className="storage-line">
-                      <span>{t('storage.otherModels')}</span>
-                      <b>{size(data.models - data.voiceModel - data.searchModel)}</b>
-                    </div>
-                  )}
-                  {window.__electron__?.voice && <VoiceModelSettings />}
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {visible.map(renderRow)}
+        {empty.length > 0 && (
+          <details className="storage-empty">
+            <summary data-testid="storage-empty">
+              {t('storage.zero')} <span className="preferences-count">{empty.length}</span>
+            </summary>
+            {empty.map(renderRow)}
+          </details>
+        )}
       </div>
       <details
         className="storage-advanced"

@@ -626,3 +626,89 @@ test('storage reminder dismissal persists across navigation, stronger warnings c
   await page.reload();
   await expect(notice).toHaveAttribute('data-level', 'urgent');
 });
+
+test('settings align all five panels, group preferences and keep update diagnostics collapsed', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'updater', {
+      configurable: true,
+      value: {
+        getState: async () => ({ ok: false, error: 'ENOENT: /tmp/preview/app-update.yml' }),
+        onStateChanged: () => () => {},
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  const group = page.getByTestId('settings-preferences');
+  await expect(group.getByTestId('lang-zh')).toBeVisible();
+  await expect(group.getByTestId('theme-system')).toBeVisible();
+  await expect(group.getByTestId('setting-vault-switch-window')).toBeVisible();
+  const details = page.getByTestId('settings-update-error');
+  await expect(details.locator('code')).toBeHidden();
+  await details.locator('summary').click();
+  await expect(details.locator('code')).toContainText('app-update.yml');
+  const ref = (await group.boundingBox())!;
+  expect(ref.width).toBeLessThanOrEqual(960);
+  for (const [tab, selector] of [
+    ['runtimes', '.rt-shell'],
+    ['skills', '.sk-shell'],
+    ['channels', '.channels-shell'],
+    ['storage', '.storage'],
+  ] as const) {
+    await page.getByTestId('settings-tab-' + tab).click();
+    const pane = page.locator(selector).first();
+    await expect(pane).toBeVisible();
+    const box = (await pane.boundingBox())!;
+    expect(Math.abs(box.x - ref.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.width - ref.width)).toBeLessThanOrEqual(1);
+  }
+  await expect(page.getByTestId('storage-empty')).toBeVisible();
+  await page.getByTestId('storage-empty').click();
+  await expect(page.getByTestId('storage-empty-row').first()).toBeVisible();
+});
+
+test('settings keep controls reachable in narrow windows and expand one channel at a time', async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 1210, height: 814 });
+  await openSettings(page);
+  const tab = (key: string) => page.getByTestId('settings-tab-' + key).click();
+  const checkWidth = async () => {
+    const content = page.locator('.settings-content');
+    expect(await content.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  };
+  for (const key of ['general', 'runtimes', 'storage', 'skills', 'channels']) {
+    await tab(key);
+    if (key === 'runtimes') await expect(page.getByTestId('runtime-codex')).toBeAttached();
+    if (key === 'storage') await expect(page.getByTestId('storage-total')).toBeVisible();
+    await checkWidth();
+  }
+  await page.getByTestId('channel-weixin').click();
+  await expect(page.locator('.channels-select').first()).toBeVisible();
+  await page.getByTestId('channel-feishu').click();
+  await expect(page.getByTestId('channel-weixin')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.channels-card--feishu')).toBeVisible();
+  await page.setViewportSize({ width: 490, height: 850 });
+  await checkWidth();
+  await page.getByTestId('channel-feishu').click();
+  await expect(page.locator('.channels-card')).toHaveCount(0);
+  await tab('general');
+  await page.getByTestId('theme-dark').click();
+  await page.getByTestId('lang-en').click();
+  try {
+    await expect(page.getByTestId('lang-en')).toHaveClass(/is-active/);
+    for (const key of ['general', 'runtimes', 'skills', 'channels', 'storage']) {
+      await tab(key);
+      if (key === 'runtimes') await expect(page.getByTestId('runtime-codex')).toBeAttached();
+      if (key === 'storage') await expect(page.getByTestId('storage-total')).toBeVisible();
+      await checkWidth();
+    }
+  } finally {
+    await tab('general');
+    await page.getByTestId('lang-zh').click();
+    await page.getByTestId('theme-system').click();
+  }
+});
