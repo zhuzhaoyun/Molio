@@ -123,6 +123,8 @@ function isCodexInfoLine(line: string): boolean {
     // Codex falls back to the rollout file and repairs the thread index before a normal turn.
     /^\S+\s+WARN codex_rollout::list: state db discrepancy during find_thread_path_by_id_str_in_subdir: falling_back$/.test(line) ||
     /^\S+\s+WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed \(slow path\)$/.test(line) ||
+    // A stream retry is still in flight. Let turn.failed or process exit report a final failure.
+    /^\S+\s+WARN codex_core::responses_retry: retrying response stream\b/.test(line) ||
     // Telemetry delivery can fail mid-answer independently of the model request.
     /^\S+\s+WARN codex_analytics::client: failed to send events request: /.test(line) ||
     // A denied filesystem access is logged even if Codex recovers with another read.

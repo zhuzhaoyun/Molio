@@ -4,6 +4,7 @@ import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { plainAlgebra } from '../utils/markdown';
 import { disambiguateLabels } from '../utils/workSteps';
 import type { ChatMessage } from '../hooks/useChatCore';
+import { SaveTriangle } from './TriangleExperiment';
 import { SandboxPlane, describeFigure } from './SandboxPlane';
 import type { Point } from '../utils/planeGeometry';
 import { SandboxGraph } from './SandboxGraph';
@@ -389,6 +390,7 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory }: {
             ))}
           </div>
         )}
+        {plane?.shape === 'right-triangle' && points && <SaveTriangle plane={plane} points={points} />}
         {onAsk && (
           <button type="button" className="sandbox-ask" data-testid="sandbox-ask" disabled={!changed} title={question}
             onClick={() => onAsk(question)}>{t('sandbox.ask')}</button>

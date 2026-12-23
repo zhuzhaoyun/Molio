@@ -9,6 +9,7 @@ import { useEffect, useState, useRef, useMemo, useCallback, lazy, Suspense, type
 import { MAX_ASK_SELECTION } from './kb-constants';
 import type { FileContent } from '@molio/contracts';
 import type { ThemeConfig } from './MdStylePanel';
+import { TriangleNote } from '../TriangleExperiment';
 import { MdRenderer } from './MdRenderer';
 import { MdTypesetEditor } from './MdTypesetEditor';
 import { MdEditor } from './MdEditor';
@@ -1373,6 +1374,7 @@ export function KbMainContent({
             />
           )}
           <div className="kb-content-area" ref={contentRef} onContextMenu={handleContextMenu}>
+            {fileContent && <TriangleNote key={selectedFile} content={rawContent} />}
             {fileContent ? (
               // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
               <MdRenderer

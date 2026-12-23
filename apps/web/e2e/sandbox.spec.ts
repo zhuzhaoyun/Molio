@@ -1,4 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { cleanupTempVault, createTempVault } from './helpers/cleanup';
 import { gotoHome, sendMessage } from './helpers/navigation';
 import { mockChatRun, unmockAll } from './helpers/mock-sse';
 
@@ -58,6 +61,13 @@ const GRAPH = {
   vars: { a: 'a', b: -6, c: 'c' },
   sources: [{ path: 'notes/函数.md' }],
 };
+
+function boardPosition(point: Locator) {
+  return point.evaluate(node => {
+    const m = (node as unknown as SVGGElement).getScreenCTM()!;
+    return { x: m.e, y: m.f, unit: m.a * 30 };
+  });
+}
 
 function fence(data: unknown) {
   return ['```rule-sandbox', JSON.stringify(data), '```'].join('\n');
@@ -210,6 +220,156 @@ test.describe('Rule sandbox interaction block', () => {
     shape: 'triangle', points: [[-4, -2], [4, -2], [0, 3]], sources: [{ path: 'notes/三角形.md' }],
   };
 
+  const rightTriangle = {
+    ...plane, title: '勾股定理', shape: 'right-triangle', points: [[2, -1.5], [-2, 1.5], [-2, -1.5]],
+    sources: [{ path: 'wiki/勾股定理.md' }],
+  };
+
+  test('attached squares follow the prediction and grid toggle without sending another message', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '面积实验');
+    const card = page.getByTestId('sandbox-card').first();
+    const part = (id: string) => card.getByTestId('sandbox-' + id);
+    for (const [name, value] of [['a', '9'], ['b', '16'], ['c', '25']]) {
+      await expect(part('square-' + name)).toHaveText(value);
+    }
+    await part('predict-larger').click();
+    await expect(part('feedback')).toContainText('3² − 4² = −7');
+    await expect(part('square-c')).toHaveText('18');
+    await expect(part('leg-b')).toHaveValue('3');
+    await part('grid').click();
+    await expect(part('square-c')).toHaveCount(0);
+    await part('leg-a').press('ArrowUp');
+    await expect(part('feedback')).toHaveCount(0);
+    await part('areas').click();
+    await expect(part('square-c')).toHaveText('18.61');
+    await part('reset').click();
+    await expect(part('square-c')).toHaveText('25');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
+  test('failed experiment saves can be retried and success only applies to the saved values', async ({ page }) => {
+    let attempts = 0;
+    await page.route('**/api/knowledge/vaults/vault-1/files/**', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      attempts++;
+      await route.fulfill({ status: attempts === 1 ? 500 : 200, body: '{}' });
+    });
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '实验');
+    const save = page.getByTestId('sandbox-save-trial').first();
+    await save.click();
+    await expect(save).toContainText('重试');
+    await save.click();
+    await expect(save).toHaveAttribute('title', /[.]md$/);
+    await page.getByTestId('sandbox-leg-a').first().press('ArrowUp');
+    await expect(save).not.toHaveAttribute('title', /[.]md$/);
+    expect(attempts).toBe(2);
+  });
+
+  test('right triangle projects off-axis drags, updates squares and includes both checks in a follow-up', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '拖动直角三角形');
+    const card = page.getByTestId('sandbox-card').first();
+    const sum = card.getByTestId('sandbox-square-sum');
+    const point = card.getByTestId('sandbox-point-A');
+    await expect(card.getByTestId('sandbox-right-angle')).toBeVisible();
+    await expect(sum).toHaveText('9 + 16 = 25');
+    await expect(card.getByTestId('sandbox-hypotenuse')).toHaveText('√25 = 5');
+    await card.getByTestId('sandbox-compare').click();
+    await expect(card.getByTestId('sandbox-baseline')).toBeVisible();
+    await point.hover();
+    const start = await boardPosition(point);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - start.unit, start.y - 2 * start.unit, { steps: 10 });
+    await page.mouse.up();
+    await expect(point).toHaveAttribute('aria-label', 'A(1, -1.5)');
+    await expect(card.getByTestId('sandbox-leg-b')).toHaveValue('3');
+    await expect(sum).toHaveText('9 + 9 = 18');
+    await expect(card.getByTestId('sandbox-hypotenuse')).toHaveText('√18 ≈ 4.24');
+    await expect(card.getByTestId('sandbox-source')).toHaveAttribute('data-file-path', 'wiki/勾股定理.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await card.getByTestId('sandbox-ask').click();
+    const sent = page.getByTestId('user-message').last();
+    await expect(sent).toContainText('9 + 16 = 25');
+    await expect(sent).toContainText('9 + 9 = 18');
+    await expect(sent).toContainText('∠C = 90°');
+  });
+
+  test('right triangle sliders and corner preserve the constraint on a narrow card', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+    await gotoHome(page);
+    await sendMessage(page, '勾股定理');
+    const card = page.getByTestId('sandbox-card').first();
+    await card.evaluate(el => el.style.width = '305px');
+    const sum = card.getByTestId('sandbox-square-sum');
+    await card.getByTestId('sandbox-leg-a').press('ArrowRight');
+    await expect(card.getByTestId('sandbox-point-B')).toHaveAttribute('aria-label', 'B(-2, 1.6)');
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    const corner = card.getByTestId('sandbox-point-C');
+    await corner.hover();
+    const start = await boardPosition(corner);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x - start.unit, start.y + start.unit, { steps: 16 });
+    await page.mouse.up();
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    await expect(corner).toHaveAttribute('aria-label', 'C(-3, -2.5)');
+    await corner.press('Shift+ArrowUp');
+    await corner.press('Shift+ArrowRight');
+    await card.getByTestId('sandbox-point-B').press('Shift+ArrowRight');
+    await card.getByTestId('sandbox-point-C').press('Shift+ArrowRight');
+    await expect(card.getByTestId('sandbox-point-B')).toHaveAttribute('aria-label', 'B(-1, 1.6)');
+    await expect(card.getByTestId('sandbox-point-A')).toHaveAttribute('aria-label', 'A(3, -1.5)');
+    await expect(sum).toHaveText('9.61 + 16 = 25.61');
+    await card.getByTestId('sandbox-leg-b').press('Home');
+    await expect(sum).toHaveText('9.61 + 1 = 10.61');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await card.getByTestId('sandbox-reset').click();
+    await expect(sum).toHaveText('9 + 16 = 25');
+    await expect(card.getByTestId('sandbox-ask')).toBeDisabled();
+  });
+
+  test.describe('touch', () => {
+    test.use({ hasTouch: true });
+    test('a long touch drag on a right triangle handle is not cancelled by page scrolling', async ({ page }) => {
+      await mockChatRun(page, { script: scriptFor(fence(rightTriangle)) });
+      await gotoHome(page);
+      await sendMessage(page, '勾股定理');
+      const card = page.getByTestId('sandbox-card').first();
+      await card.evaluate(el => el.style.width = '320px');
+      const point = card.getByTestId('sandbox-point-B');
+      await point.hover();
+      await point.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await point.scrollIntoViewIfNeeded();
+      const start = await boardPosition(point);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: start.x, y: start.y }] });
+      for (let i = 1; i <= 12; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: start.x, y: start.y - i * start.unit / 4 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(card.getByTestId('sandbox-square-sum')).toHaveText('36 + 16 = 52');
+    });
+  });
+
+  test('a free triangle stays free even when its initial angle is 90 degrees', async ({ page }) => {
+    const free = { ...rightTriangle, title: '普通三角形', shape: 'triangle' };
+    await mockChatRun(page, { script: scriptFor(fence(free)) });
+    await gotoHome(page);
+    await sendMessage(page, '自由探索');
+    const card = page.getByTestId('sandbox-card').first();
+    await card.getByTestId('sandbox-point-A').press('Shift+ArrowUp');
+    await expect(card.getByTestId('sandbox-point-A')).toHaveAttribute('aria-label', 'A(2, -0.5)');
+    await expect(card.getByTestId('sandbox-pythagoras')).toHaveCount(0);
+  });
+
   test('plane triangle updates from a pointer drag, compares and asks with both positions', async ({ page }) => {
     await mockChatRun(page, { script: scriptFor(fence(plane)) });
     await gotoHome(page);
@@ -221,10 +381,7 @@ test.describe('Rule sandbox interaction block', () => {
     await card.getByTestId('sandbox-compare').click();
     await expect(card.getByTestId('sandbox-baseline')).toBeVisible();
     await point.hover();
-    const start = await point.evaluate(node => {
-      const m = (node as unknown as SVGGElement).getScreenCTM()!;
-      return { x: m.e, y: m.f, unit: m.a * 30 };
-    });
+    const start = await boardPosition(point);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(start.x + start.unit, start.y + 2 * start.unit, { steps: 8 });
@@ -684,4 +841,47 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(page.locator('[data-testid="sandbox-incomplete"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="sandbox-card"]')).toHaveCount(0);
   });
+});
+
+test('an experiment saved to an actual vault reopens independently and replay leaves the note unchanged', async ({ page }) => {
+  const vault = await createTempVault('triangle-experiment');
+  try {
+    await page.addInitScript(id => localStorage.setItem('molio.activeVaultId', id), vault.id);
+    await mockChatRun(page, { script: scriptFor(fence({
+      version: 1, kind: 'rule-sandbox', template: 'plane-geometry', title: '面积实验',
+      shape: 'right-triangle', points: [[2, -1.5], [-2, 1.5], [-2, -1.5]],
+      sources: [{ path: 'test.md' }, { path: '../hidden.md' }, { path: 'a]]![img](example)' }],
+    })) });
+    await gotoHome(page);
+    await sendMessage(page, '验证勾股定理');
+    const part = (id: string) => page.getByTestId('sandbox-' + id).first();
+    await part('predict-smaller').click();
+    await expect(part('feedback')).toContainText('3² − 4² = −7');
+    expect(readdirSync(vault.path).filter(f => f.endsWith('.md') && f.includes('×'))).toHaveLength(0);
+    await part('save-trial').click();
+    await expect(part('save-trial')).toHaveAttribute('title', /[.]md$/);
+    const filename = (await part('save-trial').getAttribute('title'))!;
+    const file = join(vault.path, filename);
+    const text = readFileSync(file, 'utf8');
+    expect(text).toContain('[[test.md]]');
+    expect(text).not.toContain('hidden');
+    expect(text).not.toContain('![img]');
+    expect(text).toContain('9 + 16 = 25');
+    expect(text).toContain('9 + 9 = 18');
+    await part('save-trial').click();
+    const replay = page.getByTestId('sandbox-replay');
+    await expect(replay).toBeVisible();
+    await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(filename));
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9 + 9 = 18');
+    await replay.getByTestId('sandbox-leg-a').press('ArrowUp');
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9.61 + 9 = 18.61');
+    await replay.getByTestId('sandbox-restore').click();
+    await expect(replay.getByTestId('sandbox-square-sum')).toHaveText('9 + 9 = 18');
+    await replay.getByTestId('sandbox-compare').click();
+    await expect(replay.getByTestId('sandbox-baseline')).toBeVisible();
+    expect(readFileSync(file, 'utf8')).toBe(text);
+  } finally {
+    await unmockAll(page);
+    await cleanupTempVault(vault);
+  }
 });

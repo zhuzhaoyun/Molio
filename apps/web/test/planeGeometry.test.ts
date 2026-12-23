@@ -1,7 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRuleSandbox } from '../src/utils/ruleSandbox.ts';
-import { circleMetrics, movePoint, triangleMetrics, type Point } from '../src/utils/planeGeometry.ts';
+import { circleMetrics, movePoint, resizeLeg, rightMetrics, triangleMetrics, type Point } from '../src/utils/planeGeometry.ts';
 
 const block = {
   version: 1, kind: 'rule-sandbox', template: 'plane-geometry', title: '三角形面积',
@@ -51,4 +51,63 @@ it('rounds the displayed angles together to preserve 180° and orients the right
   const vertical = triangleMetrics([[0, 4], [0, -4], [3, 1]]);
   assert.ok(vertical.marker![1][0] > 0);
   assert.ok(vertical.marker![1][1] < 1);
+});
+
+const right: Point[] = [[2, -1.5], [-2, 1.5], [-2, -1.5]];
+
+it('only locks a sourced right-triangle with AC horizontal and BC vertical at C', () => {
+  const accepts = (points: unknown, sources = block.sources) =>
+    parseRuleSandbox(JSON.stringify({ ...block, shape: 'right-triangle', points, sources })).ok;
+  assert.ok(accepts(right));
+  assert.ok(accepts([[-6, 2.5], [6, -2.5], [6, 2.5]]));
+  assert.ok(!accepts(right, []));
+  for (const invalid of [
+    block.points, [[1, 1], [-1, 1], [0, 0]], [[4, 0], [0, 3.01], [0, 0]],
+    [[4, 0], [0, 0], [0, 0]], [[4, 0], [0, 0.5], [0, 0]], [[9, 0], [0, 3], [0, 0]],
+  ]) assert.equal(accepts(invalid), false);
+});
+
+it('projects pointer drags onto each leg and clamps the corner without changing lengths', () => {
+  const wider = movePoint('right-triangle', right, 0, [3.08, 5]);
+  assert.deepEqual(wider, [[3.1, -1.5], [-2, 1.5], [-2, -1.5]]);
+  const taller = movePoint('right-triangle', wider, 1, [6, 4.5]);
+  assert.deepEqual(taller[1], [-2, 4.5]);
+  assert.deepEqual(movePoint('right-triangle', taller, 2, [100, 100]), [[8, -1], [2.9, 5], [2.9, -1]]);
+  assert.deepEqual(movePoint('right-triangle', right, 0, [-9, 0])[0], [-1, -1.5]);
+  assert.deepEqual(movePoint('right-triangle', right, 1, [0, -8])[1], [-2, -.5]);
+  assert.deepEqual(right, [[2, -1.5], [-2, 1.5], [-2, -1.5]]);
+});
+
+it('checks actual squares before rounding, including decimal legs and irrational hypotenuses', () => {
+  assert.deepEqual(rightMetrics(right), { a: 3, b: 4, c: 5, a2: 9, b2: 16, c2: 25, equal: true });
+  const small = resizeLeg(resizeLeg(right, 0, 1.1), 1, 1.2);
+  const result = rightMetrics(small);
+  assert.equal(result.c2, 2.65);
+  assert.equal(result.a2, 1.44);
+  assert.equal(result.b2, 1.21);
+  assert.equal(result.equal, true);
+  assert.equal(rightMetrics(block.points as Point[]).equal, false);
+});
+
+it('keeps reflected right triangles square at both board edges', () => {
+  let points: Point[] = [[-6, 2.5], [6, -2.5], [6, 2.5]];
+  assert.equal(rightMetrics(points).c, 13);
+  for (const target of [[-100, -100], [100, 100], [0, 0], [.1, -.1]] as Point[]) {
+    for (const index of [2, 0, 1]) {
+      points = movePoint('right-triangle', points, index, target);
+      const m = rightMetrics(points);
+      assert.ok(m.equal && m.a >= 1 && m.b >= 1);
+      assert.ok(points.every(([x, y]) => Math.abs(x) <= 8 && Math.abs(y) <= 5));
+      assert.ok(points[0][0] < points[2][0] && points[1][1] < points[2][1]);
+    }
+  }
+});
+
+it('snaps corner motion once so half-step rounding cannot change a leg', () => {
+  const points: Point[] = [[3, -1.5], [-2, 2.6], [-2, -1.5]];
+  for (let n = -99; n <= 99; n++) {
+    const target = n / 20;
+    const moved = movePoint('right-triangle', points, 2, [target, -target]);
+    assert.deepEqual(rightMetrics(moved), rightMetrics(points));
+  }
 });

@@ -40,7 +40,10 @@ describe('bundled rule-sandbox skill', () => {
     assert.equal(graph.vars.c, graph.params[0].id);
     const shapes = examples.filter(example => example.template === 'plane-geometry');
     assert.match(skill.description, /三角形/);
-    assert.deepEqual(shapes.map(example => example.shape).sort(), ['circle', 'triangle']);
+    assert.deepEqual(shapes.map(example => example.shape).sort(), ['circle', 'right-triangle', 'triangle']);
+    assert.match(skill.description, /勾股定理/);
+    const right = shapes.find(example => example.shape === 'right-triangle');
+    assert.deepEqual(right.points, [[2, -1.5], [-2, 1.5], [-2, -1.5]]);
     assert.ok(shapes.every(example => example.sources[0].path));
     assert.ok(examples.some(example => example.template === 'threshold-axis'));
   });
