@@ -1,6 +1,6 @@
 // Cartesian coordinates in grid units. One tenth of a unit is the smallest move.
 export type Point = [number, number];
-export type PlaneShape = 'triangle' | 'circle';
+export type PlaneShape = 'triangle' | 'right-triangle' | 'circle';
 export const bounds: Point = [8, 5];
 
 export function distance(a: Point, b: Point) {
@@ -17,13 +17,60 @@ export function validPoints(shape: PlaneShape, points: unknown): points is Point
     p.every((v, i) => typeof v === 'number' && Math.abs(v) <= bounds[i] && Number.isInteger(v * 10)))) return false;
   if (points.some((p, i) => points.slice(0, i).some(q => distance(p, q) < 1 - 1e-9))) return false;
   if (shape === 'circle') return distance(points[0], points[1]) <= room(points[0]) + 1e-9;
+  // C is the right vertex. Minimum separation above also excludes zero-length legs.
+  if (shape === 'right-triangle') return points[0][1] === points[2][1] && points[1][0] === points[2][0];
   return triangleMetrics(points).area > 0;
 }
 
 const snap = (v: number) => Math.round(v * 10) / 10;
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, snap(v)));
 
+// CA is horizontal, CB vertical. Preserve the starting quadrant even when
+// the pointer crosses C or leaves the board, and keep at least one grid unit.
+export function legRange(points: Point[], axis: 0 | 1) {
+  const anchor = points[2][axis];
+  const sign = Math.sign(points[axis][axis] - anchor);
+  return { anchor, sign, max: snap(bounds[axis] - sign * anchor) };
+}
+
+export function resizeLeg(points: Point[], axis: 0 | 1, length: number): Point[] {
+  const { anchor, sign, max } = legRange(points, axis);
+  const next: Point = [...points[axis]];
+  next[axis] = snap(anchor + sign * Math.min(max, Math.max(1, length)));
+  return points.map((p, i) => i === axis ? next : p);
+}
+
+function moveRightTriangle(points: Point[], index: number, target: Point): Point[] {
+  if (index === 0 || index === 1) {
+    const { anchor, sign } = legRange(points, index);
+    return resizeLeg(points, index, (target[index] - anchor) * sign);
+  }
+  const delta = (axis: 0 | 1) => {
+    const anchor = points[2][axis], end = points[axis][axis];
+    const min = -bounds[axis] - Math.min(anchor, end);
+    const max = bounds[axis] - Math.max(anchor, end);
+    // Snap the shared displacement first. Rounding half steps separately
+    // for A, B and C can otherwise change a leg while the figure translates.
+    return snap(Math.max(min, Math.min(max, target[axis] - anchor)));
+  };
+  const dx = delta(0), dy = delta(1);
+  return points.map(([x, y]) => [snap(x + dx), snap(y + dy)]);
+}
+
+// Compute each square directly from its endpoints in integer tenths.
+// In particular, never square a rounded display value of the hypotenuse.
+export function rightMetrics([A, B, C]: Point[]) {
+  const square = (p: Point, q: Point) =>
+    Math.round(10 * (p[0] - q[0])) ** 2 + Math.round(10 * (p[1] - q[1])) ** 2;
+  const aa = square(B, C), bb = square(A, C), cc = square(A, B);
+  return {
+    a: Math.sqrt(aa) / 10, b: Math.sqrt(bb) / 10, c: Math.sqrt(cc) / 10,
+    a2: aa / 100, b2: bb / 100, c2: cc / 100, equal: aa + bb === cc,
+  };
+}
+
 export function movePoint(shape: PlaneShape, points: Point[], index: number, [x, y]: Point): Point[] {
+  if (shape === 'right-triangle') return moveRightTriangle(points, index, [x, y]);
   const [a, b] = points;
   if (shape === 'circle' && index === 0) {
     // Keep the radius vector intact. Round the margin outward to stay inside the grid.
