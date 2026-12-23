@@ -1,0 +1,39 @@
+name: Retry PR macOS capacity failure
+
+on:
+  workflow_run:
+    workflows: [PR Check]
+    types: [completed]
+
+# This workflow has a write token. Never check out the PR or consume its artifacts.
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retry-pr-macos-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # For workflow_run github.sha belongs to the default branch.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/retry-pr-macos.mjs
+
+      - name: Retry only an unassigned macOS job for the current PR commit
+        run: node scripts/retry-pr-macos.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

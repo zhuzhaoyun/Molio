@@ -213,7 +213,8 @@ area 映射在 `apps/web/e2e/area-map.json`，包含 path globs → specs。
 
 | Workflow | 触发 | 作用 |
 |---|---|---|
-| `pr-check.yml` | PR | matrix `[windows-latest, macos-latest]` 跑 build+typecheck+unit；ubuntu job 跑 affected E2E |
+| `pr-check.yml` | PR | 保留 `windows-latest`、`macos-latest` 检查名，实际在 Windows 和 `macos-15` ARM64 上构建和测试，Ubuntu 并行跑 affected E2E。同一 PR 新提交取消旧检查 |
+| `retry-pr-macos.yml` | PR Check 完成 | 仅对同仓库最新 PR 提交、GitHub 确认未分配到 macOS 执行机且未执行任何步骤的任务，最多自动重试两次 |
 | `e2e.yml` | nightly + manual | 全量 web E2E (P0+P1+P2) + desktop GUI E2E（win-unpacked, windows-2022）|
 | `impact-analysis.yml` | PR opened/synchronize/reopened | 分析 diff + 命中 area + 会跑的 E2E 清单 → PR 评论 |
 | `release.yml` | tag `v*` | win + mac 打包 + smoke (启动 exe → 验证 daemon 健康 → 验证 web UI) |
@@ -232,7 +233,7 @@ PR 推送时自动分析改动影响，在 PR 上评论：
 
 ### 发版前 Mac 真机验证
 
-CI 在 `macos-latest` (Apple Silicon) 上验证打包后可启动。Intel Mac 路径需手动验证：
+CI 在 `macos-15` (Apple Silicon) 上验证打包后可启动。Intel Mac 路径需手动验证：
 
 1. 在 2018 Intel Mac 上 `git clone` + `git checkout v0.3.x-beta.N`
 2. `pnpm install && pnpm desktop:run`
@@ -242,7 +243,7 @@ CI 在 `macos-latest` (Apple Silicon) 上验证打包后可启动。Intel Mac �
 ### 平台范围
 
 - **Windows**：主开发平台，CI + 真机全覆盖
-- **macOS**：CI 用 `macos-latest` (Apple Silicon M1)，Intel Mac 真机手动验证
+- **macOS**：CI 用 `macos-15` (Apple Silicon)，Intel Mac 真机手动验证
 - **Linux**：Molio 无 Linux 发布版，跳过 CI 测试
 
 ## 用户偏好处理规则

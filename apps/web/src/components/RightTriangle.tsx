@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { SandboxPrediction } from './SandboxPrediction';
 import { nextTrial, type areaSquares } from '../utils/triangleExperiment';
 import { useI18n } from '../i18n';
 import { legRange, resizeLeg, rightMetrics, type Point } from '../utils/planeGeometry';
@@ -123,32 +123,12 @@ export function Pythagoras({ points, original, onMove }: Props) {
 export function PredictArea({ points, onMove }: Pick<Props, 'points' | 'onMove'>) {
   const { t } = useI18n();
   const trial = nextTrial(points);
-  const [answer, setAnswer] = useState<{ target: Point[]; correct: boolean; explanation: string }>();
-  if (answer && points === answer.target) {
-    return (
-      <div className="pyth-predict" data-testid="sandbox-feedback" role="status">
-        <strong>{t(answer.correct ? 'sandbox.correct' : 'sandbox.review')}</strong> {answer.explanation}
-        <button type="button" onClick={() => setAnswer(undefined)}>{t('sandbox.again')}</button>
-      </div>
-    );
-  }
-  if (!trial) return null;
-  const { leg, from, to, before, after, delta, next } = trial;
-  const choose = (sign: number) => {
-    setAnswer({ target: next, correct: sign === Math.sign(delta),
-      explanation: t('sandbox.explainArea', {
-        leg, from, to, before, after, change: (delta > 0 ? '+' : '−') + Math.abs(delta),
-      }),
-    });
-    onMove(next);
-  };
-  return (
-    <div className="pyth-predict" data-testid="sandbox-predict">
-      <div>{t('sandbox.predict', { leg, from, to })}</div>
-      {['smaller', 'same', 'larger'].map((key, i) => (
-        <button key={key} type="button" data-testid={'sandbox-predict-' + key}
-          onClick={() => choose(i - 1)}>{t('sandbox.' + key)}</button>
-      ))}
-    </div>
-  );
+  return <SandboxPrediction state={points} apply={onMove} trial={trial && {
+    next: trial.next, direction: trial.delta,
+    question: t('sandbox.predict', { leg: trial.leg, from: trial.from, to: trial.to }),
+    explanation: t('sandbox.explainArea', {
+      leg: trial.leg, from: trial.from, to: trial.to, before: trial.before, after: trial.after,
+      change: (trial.delta > 0 ? '+' : '−') + Math.abs(trial.delta),
+    }),
+  }} />;
 }

@@ -18,6 +18,8 @@ const diagnostics = [
   '2026-12-22T03:07:09.827334Z  WARN codex_rollout::list: state db discrepancy during find_thread_path_by_id_str_in_subdir: falling_back',
   '2026-12-22T03:07:09.827803Z  WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed (slow path)',
   '2026-12-22T03:14:59.224758Z  WARN codex_analytics::client: failed to send events request: error sending request for url (https://chatgpt.com/backend-api/codex/analytics-events/events)',
+  '2026-12-22T06:33:04Z WARN codex_core::shell_snapshot: Failed to delete shell snapshot at "/tmp/old.sh": Os { code: 2, kind: NotFound, message: "No such file or directory" }',
+  '2026-12-22T06:33:04Z WARN codex_core::shell_snapshot: Failed to delete shell snapshot at AbsolutePathBuf("/tmp/old.sh"): Os { code: 2, kind: NotFound, message: "No such file or directory" }',
   '2026-12-22T04:54:02.150904Z  WARN codex_core::responses_retry: retrying response stream turn_id=test-turn request=Sampling retries=1 max_retries=5 delay=189ms error_kind="stream"',
   // An individual image tool can fail while Codex still completes the answer.
   '2026-12-21T16:13:18.634930Z ERROR codex_core::tools::router: error=unable to process image: invalid or unsupported image data',
@@ -34,6 +36,7 @@ describe('Codex non-interactive startup diagnostics', () => {
   it('preserves actual errors in the same chunk and leaves other agents alone', () => {
     const errors = [
       'ERROR: approval request rejected',
+      '2026-12-22T06:33:04Z WARN codex_core::shell_snapshot: Failed to delete shell snapshot at "/tmp/old.sh": Os { code: 13, kind: PermissionDenied, message: "Permission denied" }',
       '2026-12-22T04:54:02.150904Z WARN codex_core::responses_retry: response stream retries exhausted',
       '2026-12-22T04:54:02.150904Z ERROR codex_core::responses_retry: retrying response stream turn_id=test-turn',
       '2026-12-22T03:14:59.224758Z  WARN codex_api::client: error sending request for url (https://example.test/responses)',
