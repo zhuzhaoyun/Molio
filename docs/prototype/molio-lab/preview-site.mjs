@@ -31,13 +31,14 @@ const models=read('lab/models.html')
  .replace('../images/home/logo-mark.png',logo)
  .replace('</body>',()=>'<script>'+script+'</script></body>')
 const entries={'index.html':home,'lab/index.html':read('lab/index.html'),'lab/models.html':models}
-for(const file of ['research','writing','decision'])entries['lab/'+file+'.html']=read('lab/'+file+'.html')
-for(const name of ['官网试验.md','v2/paired.json','v2/rerank.json']){
- entries[name.split('/').pop()]=readFileSync(new URL(name,import.meta.url),'utf8')
+for(const file of ['research','writing','decision','compare','stress','trial'])entries['lab/'+file+'.html']=read('lab/'+file+'.html')
+entries['README.md']=readFileSync(new URL('官网试验.md',import.meta.url),'utf8').replaceAll('\r\n','\n')
+for(const name of ['stress/responses.json','v2/paired.json','v2/rerank.json']){
+ entries[name.split('/').pop()]=readFileSync(new URL(name,import.meta.url),'utf8').replaceAll('\r\n','\n')
 }
 for(const name of readdirSync(new URL('lab/reports/',root)).sort()){
  if(name.endsWith('.html'))entries['lab/reports/'+name]=read('lab/reports/'+name)
 }
 mkdirSync(join(output,'lab','reports'),{recursive:true})
 for(const [name,text] of Object.entries(entries))writeFileSync(join(output,name),text)
-writeFileSync(join(output,'Molio-Lab.zip'),zipSync(Object.fromEntries(Object.entries(entries).map(([n,t])=>[n,strToU8(t)])),{mtime:new Date(2026,11,16)}))
+writeFileSync(join(output,'Molio-Lab.zip'),zipSync(Object.fromEntries(Object.entries(entries).map(([n,t])=>[n,strToU8(t)])),{mtime:new Date(2026,11,17)}))
