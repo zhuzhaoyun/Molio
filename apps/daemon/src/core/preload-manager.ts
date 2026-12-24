@@ -19,7 +19,7 @@
  * annoy the user.
  */
 
-import { diskBytes, freeBytes } from './storage/files.js';
+import { diskBytes, freeBytes, measuredBytes } from './storage/files.js';
 import { spawn, execSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
@@ -660,10 +660,8 @@ export function getPreloadLocations(): { docling: string | null } {
   };
 }
 
-// Only invoked when a user expands the details. Never walk the Python
-// installation found on PATH or treat the shared HF cache as reclaimable.
-export async function measureDoclingFiles(
-  root = path.join(os.homedir(), '.molio'),
+// Storage and the offline settings panel use the same read-only cache inventory.
+export async function measureDoclingCache(
   hub = process.env.HF_HUB_CACHE ||
     process.env.HUGGINGFACE_HUB_CACHE ||
     path.join(
@@ -677,12 +675,17 @@ export async function measureDoclingFiles(
     throw err;
   });
   const caches = entries.filter((e) => e.isDirectory() && e.name.startsWith('models--docling-project--'));
-  const [environment, python, ...models] = await Promise.all([
+  const models = await Promise.all(caches.map((e) => measuredBytes(path.join(hub, e.name))));
+  return models.reduce((total, bytes) => total + bytes, 0);
+}
+
+export async function measureDoclingFiles(root = path.join(os.homedir(), '.molio'), hub?: string) {
+  const [environment, python, shared] = await Promise.all([
     diskBytes(path.join(root, 'venv')),
     diskBytes(path.join(root, 'python')),
-    ...caches.map((e) => diskBytes(path.join(hub, e.name))),
+    measureDoclingCache(hub),
   ]);
-  return { environment, python, shared: models.reduce((total, bytes) => total + bytes, 0) };
+  return { environment, python, shared };
 }
 
 // ─── Helper: run a child process with timeout + line callback ────────────────

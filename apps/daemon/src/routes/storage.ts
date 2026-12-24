@@ -18,9 +18,13 @@ export function storageRoutes(service: StorageCleanupService) {
   });
   app.post('/clean', async (c) => {
     const scope = c.req.query('scope');
-    const valid = scopes.find((s) => s === scope);
-    if (!valid || c.req.header('X-Molio-Storage') !== 'clean') return c.body(null, 400);
-    const report = await service.cleanAndReport(valid, undefined, c.req.header('X-Molio-Preview'));
+    const ids = c.req.queries('vaultId') ?? [];
+    const valid = scope === 'vault' ? scope : scopes.find((s) => s === scope);
+    if (!valid || c.req.queries('scope')?.length !== 1 || c.req.header('X-Molio-Storage') !== 'clean')
+      return c.body(null, 400);
+    // A malformed single-library request must never fall back to a global sweep.
+    if (valid === 'vault' ? ids.length !== 1 || !ids[0]?.trim() : ids.length !== 0) return c.body(null, 400);
+    const report = await service.cleanAndReport(valid, undefined, c.req.header('X-Molio-Preview'), ids[0]);
     return report ? c.json(report) : c.body(null, 409);
   });
   app.post('/legacy', async (c) => {

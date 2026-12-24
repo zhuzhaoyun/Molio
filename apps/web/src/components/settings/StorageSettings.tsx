@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { LegacyScan, StorageReport, StorageScope, StorageReceipt } from '@molio/contracts';
+import type { LegacyScan, StorageReport, StorageScope, StorageReceipt, VaultStorage } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { RefreshIcon } from '../icons';
 import { PressureMessage, size } from './StorageNotice';
 
-type Scope = StorageScope | 'cache' | 'legacy';
+type Scope = StorageScope | 'cache' | 'legacy' | VaultStorage;
 type Action = Scope | 'refresh' | 'auto' | 'move' | 'scan' | 'history';
 
 type Receipt = Omit<StorageReceipt, 'total'>;
@@ -83,10 +83,11 @@ export function StorageSettings() {
         return;
       }
       const cleaning = action !== 'refresh' && action !== 'cache' && (action !== 'all' || !!report?.eligible);
+      const query = typeof action === 'object' ? 'vault&vaultId=' + encodeURIComponent(action.id) : action;
       setLegacy(undefined);
       setSelected([]);
       const data = cleaning
-        ? await request<StorageReport>(action === 'legacy' ? '/legacy' : '/clean?scope=' + action, {
+        ? await request<StorageReport>(action === 'legacy' ? '/legacy' : '/clean?scope=' + query, {
             method: 'POST',
             headers: {
               'X-Molio-Storage': action === 'legacy' ? 'legacy' : 'clean',
@@ -102,6 +103,7 @@ export function StorageSettings() {
         try {
           const released = await desktop.clearCache();
           native = {
+            ...result,
             id: result?.id ?? crypto.randomUUID(),
             at: result?.at ?? Date.now(),
             manual: true,
@@ -147,7 +149,16 @@ export function StorageSettings() {
       .filter((key) => details[key])
       .map((key) => t('storage.' + labels[key]) + ' ' + size(details[key]!))
       .join(' · ');
-  const free = (n: number | null) => (n === null ? t('storage.unknown') : t('storage.free', { size: size(n) }));
+  const free = (n: number | null) =>
+    n === null ? t('storage.unknown') : t('storage.free', { size: size(n) });
+  const skipped = (receipt: Receipt) => (
+    <>
+      {receipt.deferred?.map(({ name, reason }, index) => (
+        <small key={index}>{t('storage.deferred', { name, reason: t('storage.reason.' + reason) })}</small>
+      ))}
+      {!!receipt.failed && <small>{t('storage.skipped')}</small>}
+    </>
+  );
   const header = (
     <div className="storage-line">
       <h2 className="rt-section-title">{t('storage.overview')}</h2>
@@ -167,9 +178,10 @@ export function StorageSettings() {
       )}
       {freed !== undefined && (
         <p role="status" className="storage-result" data-testid="storage-freed">
+          {freed.vault && !freed.deferred?.length && <>{freed.vault} · </>}
           {t(freed.bytes ? 'storage.done' : 'storage.noChange', { size: size(freed.bytes) })}
           {freed.bytes > 0 && <small>{describe(freed.details)}</small>}
-          {!!freed.failed && <small>{t('storage.skipped')}</small>}
+          {skipped(freed)}
         </p>
       )}
     </>
@@ -184,7 +196,9 @@ export function StorageSettings() {
   const data = report;
   const stale = error === 'storage.stale';
   const eligibleBytes = data.eligible + cache;
-  const wiki = data.vaults.reduce((total, v) => total + v.bytes, 0);
+  const wiki = data.vaults.reduce((total, v) => total + (v.bytes ?? 0), 0);
+  const unavailable = data.vaults.filter((v) => v.bytes === null).length;
+  const affected = data.vaults.filter((v) => v.eligible > 0);
   const rows: { key: string; bytes: number; color: string; scope?: Scope; eligible?: number }[] = [
     { key: 'wikiFiles', bytes: wiki, color: '#548d80', scope: 'wiki', eligible: data.breakdown.wiki },
     { key: 'logs', bytes: data.logs, color: '#d5993e', scope: 'logs', eligible: data.breakdown.logs },
@@ -207,6 +221,7 @@ export function StorageSettings() {
     (row) =>
       !row.bytes &&
       !row.eligible &&
+      !(row.key === 'wikiFiles' && unavailable) &&
       !['downloads', 'recovery'].includes(row.key) &&
       (row.key !== 'cache' || desktop),
   );
@@ -216,18 +231,35 @@ export function StorageSettings() {
   function confirmation(scope: Scope) {
     if (confirm !== scope) return null;
     const row = rows.find((r) => r.scope === scope);
-    const message =
-      scope === 'legacy'
-        ? t('storage.reviewConfirm', { count: selected.length, size: size(reviewBytes) })
-        : scope === 'all'
-          ? t('storage.confirm', { size: size(eligibleBytes) })
-          : scope === 'database'
-            ? t('storage.organizeConfirm')
-            : t('storage.categoryConfirm', { name: t('storage.' + row?.key), size: size(row?.eligible ?? 0) });
+    let message: string;
+    if (typeof scope === 'object')
+      message = t('storage.vaultConfirm', { name: scope.name, size: size(scope.eligible) });
+    else if (scope === 'wiki') message = t('storage.wikiConfirm', { size: size(data.breakdown.wiki) });
+    else if (scope === 'legacy')
+      message = t('storage.reviewConfirm', { count: selected.length, size: size(reviewBytes) });
+    else if (scope === 'all') message = t('storage.confirm', { size: size(eligibleBytes) });
+    else if (scope === 'database') message = t('storage.organizeConfirm');
+    else
+      message = t('storage.categoryConfirm', {
+        name: t('storage.' + row?.key),
+        size: size(row?.eligible ?? 0),
+      });
     return (
       <div className="storage-confirm" data-testid="storage-confirmation">
         <p>{message}</p>
         {scope === 'all' && <p>{describe({ ...data.breakdown, cache })}</p>}
+        {(scope === 'all' || scope === 'wiki') && affected.length > 0 && (
+          <div className="storage-targets">
+            {affected.map((v) => (
+              <div key={v.id} className="storage-line">
+                <span>
+                  {v.name} · {v.path}
+                </span>
+                <b>{size(v.eligible)}</b>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="storage-actions">
           <button
             className="rt-btn primary"
@@ -352,15 +384,26 @@ export function StorageSettings() {
           {rows.map(
             (row) =>
               row.bytes > 0 && (
-                <span key={row.key} style={{ width: (100 * row.bytes) / total + '%', background: row.color }} />
+                <span
+                  key={row.key}
+                  style={{ width: (100 * row.bytes) / total + '%', background: row.color }}
+                />
               ),
           )}
         </div>
         <p className="storage-protection">
-          {!eligibleBytes && !working && !error && !data.skipped && (
-            <strong data-testid="storage-idle">{t('storage.idle')} </strong>
+          {!eligibleBytes &&
+            !working &&
+            !error &&
+            !data.skipped &&
+            !data.busy &&
+            !data.vaults.some((v) => v.reason) && (
+              <strong data-testid="storage-idle">{t('storage.idle')} </strong>
+            )}
+          {t('storage.global')} {t('storage.protected')}
+          {!!unavailable && (
+            <span className="storage-excluded">{t('storage.excluded', { count: unavailable })}</span>
           )}
-          {t('storage.protected')}
         </p>
         {confirmation('all')}
         {status}
@@ -381,6 +424,44 @@ export function StorageSettings() {
         {data.skipped > 0 && <p role="alert">{t('storage.skipped')}</p>}
         {data.pending > 0 && <p>{t('storage.pending', { count: data.pending })}</p>}
       </div>
+      {data.vaults.length > 0 && (
+        <>
+          <h3>
+            {t('storage.wiki')} <span className="preferences-count">{data.vaults.length}</span>
+          </h3>
+          <div className="settings-choice-card storage-vaults">
+            {data.vaults.map((v) => (
+              <div className="storage-category" key={v.id} data-testid={'storage-vault-' + v.id}>
+                <div className="storage-row">
+                  <i aria-hidden="true" />
+                  <span>
+                    {v.name}
+                    <small>
+                      {v.path}
+                      {v.bytes !== null && ' · ' + free(v.free)}
+                    </small>
+                    {v.reason && <small className="storage-reason">{t('storage.reason.' + v.reason)}</small>}
+                    {v.eligible > 0 && (
+                      <small className="storage-available">
+                        {t('storage.eligible', { size: size(v.eligible) })}
+                      </small>
+                    )}
+                  </span>
+                  <b>{v.bytes === null ? '—' : size(v.bytes)}</b>
+                  <div>
+                    {v.eligible > 0 && (
+                      <button className="rt-btn" disabled={working || stale} onClick={() => setConfirm(v)}>
+                        {t('storage.cleanVault')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {confirmation(v)}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <h3>{t('storage.app')}</h3>
       <div className="settings-choice-card">
         {visible.map(renderRow)}
@@ -393,6 +474,15 @@ export function StorageSettings() {
           </details>
         )}
       </div>
+      {data.doclingShared !== undefined && (
+        <div className="storage-line storage-shared" data-testid="storage-shared">
+          <span>
+            {t('offline.shared')}
+            <small>{t('storage.sharedHint')}</small>
+          </span>
+          <b>{data.doclingShared === null ? t('storage.unknown') : size(data.doclingShared)}</b>
+        </div>
+      )}
       <details
         className="storage-advanced"
         onToggle={(e) => {
@@ -409,9 +499,11 @@ export function StorageSettings() {
           {history.map((row) => (
             <div key={row.id} className="storage-line" data-testid="storage-receipt">
               <span>
-                {t(row.manual ? 'storage.manual' : 'storage.auto')} · {new Date(row.at).toLocaleString(locale)}
+                {t(row.manual ? 'storage.manual' : 'storage.auto')} ·{' '}
+                {new Date(row.at).toLocaleString(locale)}
+                {row.vault && ' · ' + row.vault}
                 <small>{describe(row.details) || t('storage.noChange')}</small>
-                {!!row.failed && <small>{t('storage.skipped')}</small>}
+                {skipped(row)}
               </span>
               <b>{size(row.bytes)}</b>
             </div>
@@ -450,7 +542,7 @@ export function StorageSettings() {
           </div>
         </div>
         <div className="storage-line storage-heading">
-          <h3>{t('storage.wiki')}</h3>
+          <h3>{t('storage.oldCopies')}</h3>
           <button
             className="rt-btn"
             data-testid="storage-scan"
@@ -461,17 +553,6 @@ export function StorageSettings() {
           </button>
         </div>
         <div className="settings-choice-card">
-          {data.vaults.map((v) => (
-            <div className="storage-line" key={v.id}>
-              <span>
-                {v.name}
-                <small>
-                  {v.path} · {free(v.free)}
-                </small>
-              </span>
-              <b>{size(v.bytes)}</b>
-            </div>
-          ))}
           <p className="settings-choice-hint">{t('storage.legacy')}</p>
           {legacy && (
             <div data-testid="storage-review">

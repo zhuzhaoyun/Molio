@@ -28,7 +28,21 @@ export async function hashFile(file: string): Promise<string> {
 }
 
 export async function diskBytes(root: string): Promise<number> {
-  const info = await fs.promises.lstat(root).catch(() => undefined);
+  return countBytes(root, false);
+}
+
+// Missing optional workspace directories are normal. Permission and drive
+// errors must not be presented as an empty library or an empty shared cache.
+export async function measuredBytes(root: string): Promise<number> {
+  return countBytes(root, true);
+}
+
+async function countBytes(root: string, strict: boolean): Promise<number> {
+  const missing = (error: NodeJS.ErrnoException) => {
+    if (strict && error.code !== 'ENOENT') throw error;
+    return undefined;
+  };
+  const info = await fs.promises.lstat(root).catch(missing);
   if (!info) return 0;
   if (info.isFile()) return info.size;
   if (!info.isDirectory()) return 0;
@@ -36,11 +50,11 @@ export async function diskBytes(root: string): Promise<number> {
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop()!;
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const e of entries) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(missing);
+    for (const e of entries ?? []) {
       const file = path.join(dir, e.name);
       if (e.isDirectory()) stack.push(file);
-      else if (e.isFile()) total += (await fs.promises.lstat(file).catch(() => null))?.size ?? 0;
+      else if (e.isFile()) total += (await fs.promises.lstat(file).catch(missing))?.size ?? 0;
     }
   }
   return total;

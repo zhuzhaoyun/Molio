@@ -7,7 +7,13 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { closeDatabase, openDatabase, createVault } from '../../src/core/db.js';
+import {
+  closeDatabase,
+  openDatabase,
+  createVault,
+  setActiveVaultId,
+  updateVaultPath,
+} from '../../src/core/db.js';
 import { StorageCleanupService } from '../../src/core/storage/service.js';
 import { DAY, Sweep } from '../../src/core/storage/files.js';
 import { sweepLogs } from '../../src/core/storage/logs.js';
@@ -408,8 +414,135 @@ test('mixed-case Docling paths never bypass the published image check', async (t
   const manifestHash = createHash('sha256').update(manifest).digest('hex');
   write(path.join(dir, 'job.json'), JSON.stringify({ job: id, started: new Date() }));
   write(path.join(dir, 'generated.jsonl'), manifest);
-  write(path.join(dir, 'complete.json'), JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }));
+  write(
+    path.join(dir, 'complete.json'),
+    JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }),
+  );
   write(path.join(vault, 'wiki/INDEX.md'));
   await service.clean(false, Date.now() + DAY);
   assert.ok(fs.existsSync(image), 'the only extracted copy must survive automatic cleanup');
+});
+
+function multiVault(t: TestContext) {
+  const f = fixture(t);
+  const api = storageRoutes(f.service);
+  const second = createVault(f.db, 'second', path.join(f.root, 'second'));
+  const artifact = (vault: string, content: string) => {
+    const job = randomUUID();
+    const dir = path.join(vault, '.molio/wiki-build/jobs', job);
+    const file = 'docling/book.md';
+    const doc = f.write(path.join(dir, file), content);
+    const past = new Date(Date.now() - DAY);
+    fs.utimesSync(doc, past, past);
+    const hash = createHash('sha256').update(content).digest('hex');
+    const manifest = JSON.stringify({ file, bytes: Buffer.byteLength(content), hash });
+    const manifestHash = createHash('sha256').update(manifest).digest('hex');
+    f.write(path.join(dir, 'job.json'), JSON.stringify({ job, started: past }));
+    f.write(path.join(dir, 'generated.jsonl'), manifest);
+    f.write(path.join(dir, 'complete.json'), JSON.stringify({ job, completedAt: Date.now(), manifestHash }));
+    f.write(path.join(vault, 'wiki/INDEX.md'));
+    return doc;
+  };
+  const firstDoc = artifact(f.vault, 'first');
+  const secondDoc = artifact(second.path, 'second');
+  const post = (preview: string, query = 'scope=vault&vaultId=' + second.id) =>
+    api.request('/clean?' + query, {
+      method: 'POST',
+      headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+    });
+  return { ...f, second, firstDoc, secondDoc, post };
+}
+
+test('single-vault cleanup is bound to the preview and leaves other libraries and shared logs untouched', async (t) => {
+  const { db, service, second, firstDoc, secondDoc, log, post } = multiVault(t);
+  const shared = log(9);
+  const preview = await service.report();
+  assert.equal(preview.breakdown.wiki, 11);
+  assert.equal(preview.vaults.find((v) => v.id === second.id)?.eligible, 6);
+  setActiveVaultId(db, preview.vaults.find((v) => v.id !== second.id)!.id);
+  for (const query of [
+    'scope=vault',
+    'scope=vault&vaultId=',
+    'scope=all&vaultId=x',
+    'scope=wiki&vaultId=x',
+    'scope=vault&vaultId=a&vaultId=b',
+    'scope=all&scope=vault',
+  ]) {
+    assert.equal((await post(preview.preview, query)).status, 400);
+  }
+  assert.equal((await post(preview.preview, 'scope=vault&vaultId=' + randomUUID())).status, 409);
+  assert.equal((await post('stale')).status, 409);
+  const result = (await (await post(preview.preview)).json()) as StorageReport;
+  assert.equal(result.last?.details.wiki, 6);
+  assert.equal(result.history[0]?.vault, second.name);
+  assert.equal(result.breakdown.wiki, 5);
+  assert.equal(result.eligible, 9);
+  assert.equal((await post(preview.preview)).status, 409);
+  assert.ok(!fs.existsSync(secondDoc) && fs.existsSync(firstDoc) && fs.existsSync(shared));
+});
+
+test('vault lock, activity and offline changes are explained and never expand a confirmed cleanup', async (t) => {
+  const { service, second, secondDoc, firstDoc, post, write, setBusy, db, root } = multiVault(t);
+  const preview = await service.report();
+  const lock = write(path.join(second.path, '.molio/wiki-build/LOCK'));
+  const partial = (await (await post(preview.preview, 'scope=all')).json()) as StorageReport;
+  assert.equal(partial.last?.bytes, 5);
+  assert.deepEqual(partial.last?.deferred, [{ name: second.name, reason: 'locked' }]);
+  assert.equal(partial.vaults.find((v) => v.id === second.id)?.reason, 'locked');
+  assert.ok(!fs.existsSync(firstDoc) && fs.existsSync(secondDoc));
+  fs.unlinkSync(lock);
+  assert.equal((await post(partial.preview)).status, 409);
+  const ready = await service.report();
+  setBusy(true);
+  const busy = (await (await post(ready.preview)).json()) as StorageReport;
+  assert.equal(busy.last?.deferred?.[0]?.reason, 'busy');
+  assert.equal(busy.last?.bytes, 0);
+  setBusy(false);
+  const online = await service.report();
+  const moved = path.join(root, 'moved');
+  fs.renameSync(second.path, moved);
+  const offline = (await (await post(online.preview)).json()) as StorageReport;
+  assert.equal(offline.last?.deferred?.[0]?.reason, 'unavailable');
+  const row = offline.vaults.find((v) => v.id === second.id);
+  assert.equal(row?.bytes, null);
+  assert.equal(row?.eligible, 0);
+  assert.equal(row?.reason, 'unavailable');
+  fs.renameSync(moved, second.path);
+  const original = await service.report();
+  updateVaultPath(db, second.id, moved);
+  assert.equal((await post(original.preview)).status, 409);
+  assert.ok(fs.existsSync(secondDoc));
+});
+
+test('a changed Wiki output after preview stays on disk with an explanation in history', async (t) => {
+  const { service, post, secondDoc, firstDoc, second, write } = multiVault(t);
+  const ready = await service.report();
+  write(secondDoc, 'changed by user');
+  const result = (await (await post(ready.preview)).json()) as StorageReport;
+  assert.deepEqual(result.history[0]?.deferred, [{ name: second.name, reason: 'changed' }]);
+  assert.equal(result.last?.bytes, 0);
+  assert.equal(fs.readFileSync(secondDoc, 'utf8'), 'changed by user');
+  assert.ok(fs.existsSync(firstDoc));
+});
+
+test('Docling shared cache is reported separately and survives automatic and manual cleanup', async (t) => {
+  const { service, root, write, log } = fixture(t);
+  const previous = process.env.HF_HUB_CACHE;
+  const hub = path.join(root, 'hub');
+  process.env.HF_HUB_CACHE = hub;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HF_HUB_CACHE;
+    else process.env.HF_HUB_CACHE = previous;
+  });
+  const model = write(path.join(hub, 'models--docling-project--layout', 'weights'), 'shared');
+  write(path.join(hub, 'models--unrelated', 'weights'), 'other');
+  log(9);
+  const preview = await service.report();
+  assert.equal(preview.doclingShared, 6);
+  assert.equal(preview.eligible, 4);
+  const result = await service.cleanAndReport('all', undefined, preview.preview);
+  assert.equal(result?.last?.bytes, 4);
+  assert.equal(result?.doclingShared, 6);
+  await service.clean(false);
+  assert.equal(fs.readFileSync(model, 'utf8'), 'shared');
 });

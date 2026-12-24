@@ -9,12 +9,14 @@ import type {
   StorageReport,
   StoragePressure,
   StorageScope,
+  VaultStorage,
   LegacyScan,
 } from '@molio/contracts';
 import { databaseDataRoot, getKv, getVault, listVaults, setKv, type SqliteDb } from '../db.js';
 import type { RunManager } from '../RunManager.js';
 import { getVecPreload, VEC_MODEL_FILES } from '../vec-preload.js';
-import { DAY, freeBytes, diskBytes, regular, Sweep } from './files.js';
+import { DAY, freeBytes, diskBytes, measuredBytes, regular, stat, Sweep } from './files.js';
+import { measureDoclingCache } from '../preload-manager.js';
 import { sweepLogs } from './logs.js';
 import { scanLegacy } from './legacy.js';
 import { sweepWiki } from './wiki.js';
@@ -24,6 +26,8 @@ const AUTO = 'storage.auto';
 const HISTORY = 'storage.history';
 const LAST = 'storage.last';
 type Runs = Pick<RunManager, 'hasActiveTurn' | 'getRunInfo' | 'onRunFinished'>;
+type VaultRef = Pick<VaultStorage, 'id' | 'name' | 'path' | 'eligible'>;
+type CleanupPlan = { files: Set<string>; vaults: VaultRef[]; singleVault?: string };
 
 export class StorageCleanupService {
   private readonly dir: string;
@@ -39,7 +43,7 @@ export class StorageCleanupService {
   private scope?: StorageScope | 'legacy';
   private manual = false;
   private legacyPreview?: Promise<LegacyScan>;
-  private readonly previews = new Map<string, { expires: number; files: Set<string>; database: boolean }>();
+  private readonly previews = new Map<string, CleanupPlan & { expires: number; database: boolean }>();
   private lastDaily = 0;
 
   constructor(
@@ -121,8 +125,9 @@ export class StorageCleanupService {
     return lowest;
   }
 
-  private async scan(sweep: Sweep, scope: StorageScope = 'all') {
+  private async scan(sweep: Sweep, scope: StorageScope = 'all', plan?: CleanupPlan) {
     const breakdown = { logs: 0, wiki: 0, downloads: 0 };
+    const vaults: VaultStorage[] = [];
     const live = (id: string) => {
       const run = this.runs.getRunInfo(id);
       return !!run && !['succeeded', 'failed', 'canceled'].includes(run.status);
@@ -133,19 +138,36 @@ export class StorageCleanupService {
       sweep.failed++;
     }
     breakdown.logs = sweep.bytes;
-    if (!sweep.enabled()) return breakdown;
+    if (!sweep.enabled()) return { breakdown, vaults };
     if (scope === 'all' || scope === 'wiki')
-      for (const v of listVaults(this.db)) {
-        if (!sweep.enabled()) return breakdown;
+      for (const entry of plan?.vaults ?? listVaults(this.db)) {
+        if (!sweep.enabled()) return { breakdown, vaults };
+        const { id, name, path: root } = entry;
+        const v: VaultStorage = { id, name, path: root, eligible: 0, bytes: null, free: null };
+        vaults.push(v);
+        const before = sweep.bytes;
+        const failed = sweep.failed;
+        const blocked = () => {
+          if (!sweep.enabled()) return true;
+          if (getVault(this.db, id)?.path !== root) v.reason = 'changed';
+          else if (this.busy()) v.reason = 'busy';
+          return !!v.reason;
+        };
         try {
-          await sweepWiki(
-            v.path,
-            sweep,
-            () => !sweep.enabled() || this.busy() || getVault(this.db, v.id)?.path !== v.path,
-          );
+          if (!stat(root)?.isDirectory()) v.reason = 'unavailable';
+          else
+            await sweepWiki(root, sweep, blocked, () => {
+              v.reason = 'locked';
+            });
         } catch {
+          v.reason = 'changed';
           sweep.failed++;
         }
+        v.eligible = sweep.bytes - before;
+        // Revalidation can silently exclude a previously approved file, e.g.
+        // a new reference on a published Wiki page. Account for the difference.
+        if (('eligible' in entry && v.eligible < entry.eligible) || (sweep.failed > failed && !v.eligible))
+          v.reason ??= 'changed';
       }
     breakdown.wiki = sweep.bytes - breakdown.logs;
     if (scope === 'all' || scope === 'downloads')
@@ -165,7 +187,7 @@ export class StorageCleanupService {
         }
       }
     breakdown.downloads = sweep.bytes - breakdown.logs - breakdown.wiki;
-    return breakdown;
+    return { breakdown, vaults };
   }
 
   legacy() {
@@ -196,7 +218,7 @@ export class StorageCleanupService {
     now = Date.now(),
     scope: StorageScope = 'all',
     tokens?: string[],
-    plan?: Set<string>,
+    plan?: CleanupPlan,
   ): Promise<StorageReport['last']> {
     const requested = tokens ? 'legacy' : scope;
     if (this.running) {
@@ -204,11 +226,16 @@ export class StorageCleanupService {
       // A manual category or legacy selection must never be lost behind another sweep.
       return this.running.then(() => this.clean(manual, now, scope, tokens, plan));
     }
-    const sweep = new Sweep(now, () => !this.stopped && this.db.open && (manual || this.enabled), false, plan);
+    const sweep = new Sweep(
+      now,
+      () => !this.stopped && this.db.open && (manual || this.enabled),
+      false,
+      plan?.files,
+    );
     if (!sweep.enabled()) return Promise.resolve(null);
     this.scope = requested;
     this.manual = manual;
-    this.running = this.perform(sweep, manual, scope, tokens).finally(() => {
+    this.running = this.perform(sweep, manual, scope, tokens, plan).finally(() => {
       this.running = undefined;
       this.preview = undefined;
       this.legacyPreview = undefined;
@@ -216,12 +243,25 @@ export class StorageCleanupService {
     return this.running;
   }
 
-  private async perform(sweep: Sweep, manual: boolean, scope: StorageScope, tokens?: string[]) {
+  private async perform(
+    sweep: Sweep,
+    manual: boolean,
+    scope: StorageScope,
+    tokens?: string[],
+    plan?: CleanupPlan,
+  ) {
     const details: StorageReceipt['details'] = {};
+    const deferred: NonNullable<StorageReceipt['deferred']> = [];
     if (tokens) {
       await this.reviewLegacy(sweep, new Set(tokens));
       details.legacy = sweep.bytes;
-    } else Object.assign(details, await this.scan(sweep, scope));
+    } else {
+      const { breakdown, vaults } = await this.scan(sweep, scope, plan);
+      Object.assign(details, breakdown);
+      for (const { name, reason } of vaults) {
+        if (reason) deferred.push({ name, reason });
+      }
+    }
     const fileBytes = sweep.bytes;
     if (!sweep.enabled()) return null;
     if (!tokens && ((!manual && scope === 'all') || scope === 'database'))
@@ -232,7 +272,8 @@ export class StorageCleanupService {
           sweep,
           manual,
           () =>
-            this.busy() || ids.some((id) => getInflight(this.db, id, 'vec') || getInflight(this.db, id, 'fts')),
+            this.busy() ||
+            ids.some((id) => getInflight(this.db, id, 'vec') || getInflight(this.db, id, 'fts')),
         );
       } catch (err) {
         console.warn('[storage] database maintenance skipped', err);
@@ -244,6 +285,8 @@ export class StorageCleanupService {
     const receipt = {
       id: randomUUID(),
       manual,
+      vault: plan?.singleVault,
+      deferred: deferred.length ? deferred : undefined,
       details,
       at: sweep.now,
       bytes: sweep.bytes,
@@ -261,13 +304,24 @@ export class StorageCleanupService {
 
   // A second window can finish a different category during the post-clean scan.
   // Keep this request's own result even if the persisted last entry has changed.
-  async cleanAndReport(scope: StorageScope, tokens?: string[], preview?: string) {
-    const plan = preview ? this.previews.get(preview) : undefined;
+  async cleanAndReport(scope: StorageScope | 'vault', tokens?: string[], preview?: string, vaultId?: string) {
+    const previewPlan = preview ? this.previews.get(preview) : undefined;
+    let plan: CleanupPlan | undefined;
     if (!tokens) {
-      if (!plan || plan.expires <= Date.now() || (scope === 'database' && !plan.database)) return null;
+      if (
+        !previewPlan ||
+        previewPlan.expires <= Date.now() ||
+        (scope === 'database' && !previewPlan.database)
+      )
+        return null;
+      if (scope === 'vault') {
+        const target = previewPlan.vaults.find((v) => v.id === vaultId);
+        if (!target || getVault(this.db, target.id)?.path !== target.path) return null;
+        plan = { files: previewPlan.files, vaults: [target], singleVault: target.name };
+      } else plan = previewPlan;
       this.previews.delete(preview!);
     }
-    const last = await this.clean(true, Date.now(), scope, tokens, plan?.files);
+    const last = await this.clean(true, Date.now(), scope === 'vault' ? 'wiki' : scope, tokens, plan);
     return { ...(await this.report()), last };
   }
 
@@ -281,16 +335,31 @@ export class StorageCleanupService {
     await this.running;
     const files = new Set<string>();
     const sweep = new Sweep(Date.now(), () => !this.stopped && this.db.open, true, files);
-    const breakdown = await this.scan(sweep);
-    const vaults = [];
-    for (const { id, name, path: root } of listVaults(this.db)) {
-      const work = path.join(root, '.molio');
-      const bytes = (await fs.promises.lstat(work).catch(() => null))?.isDirectory()
-        ? (await diskBytes(path.join(work, 'wiki-build'))) + (await diskBytes(path.join(work, 'docling')))
-        : 0;
-      vaults.push({ id, name, path: root, bytes, free: await freeBytes(root) });
+    const { breakdown, vaults } = await this.scan(sweep);
+    for (const v of vaults) {
+      if (v.reason === 'unavailable') continue;
+      const work = path.join(v.path, '.molio');
+      try {
+        const dir = stat(work);
+        if (!stat(v.path)?.isDirectory() || (dir && !dir.isDirectory())) throw Error('Unavailable workspace');
+        v.bytes = dir
+          ? (await measuredBytes(path.join(work, 'wiki-build'))) +
+            (await measuredBytes(path.join(work, 'docling')))
+          : 0;
+        v.free = await freeBytes(v.path);
+        if (v.free === null && !stat(v.path)?.isDirectory()) throw Error('Disconnected library');
+      } catch {
+        v.bytes = null;
+        v.reason = 'unavailable';
+      }
+      if (v.reason && v.eligible) {
+        breakdown.wiki -= v.eligible;
+        sweep.bytes -= v.eligible;
+        v.eligible = 0;
+      }
     }
-    const sum = async (paths: string[]) => (await Promise.all(paths.map(diskBytes))).reduce((a, b) => a + b, 0);
+    const sum = async (paths: string[]) =>
+      (await Promise.all(paths.map(diskBytes))).reduce((a, b) => a + b, 0);
     const runtimes = await sum(
       ['bin', 'node', 'runtimes', 'python', 'venv']
         .map((d) => path.join(this.home, d))
@@ -303,12 +372,16 @@ export class StorageCleanupService {
     }
     this.previews.set(preview, {
       files,
+      vaults: vaults
+        .filter((v) => v.eligible > 0)
+        .map(({ id, name, path, eligible }) => ({ id, name, path, eligible })),
       expires: Date.now() + 600000,
       database: idleBytes > 0 && !this.busy(),
     });
     return {
       preview,
       history: this.history(),
+      doclingShared: await measureDoclingCache().catch(() => null),
       searchModel: Math.max(
         0,
         (await diskBytes(path.join(this.home, 'models/Xenova/bge-small-zh-v1.5'))) - breakdown.downloads,

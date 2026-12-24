@@ -66,14 +66,18 @@ async function references(vault: string, jobs: Set<string>, images: Map<number, 
   }
 }
 
-export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean) {
-  const locked = () => busy() || !!stat(path.join(vault, BASE, 'LOCK'));
-  if (
-    ![vault, path.join(vault, '.molio'), path.join(vault, BASE), path.join(vault, JOBS)].every((dir) =>
-      stat(dir)?.isDirectory(),
-    )
-  )
+export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean, onLock: () => void) {
+  const locked = () => {
+    if (busy()) return true;
+    if (!stat(path.join(vault, BASE, 'LOCK'))) return false;
+    onLock();
+    return true;
+  };
+  if (![vault, path.join(vault, '.molio'), path.join(vault, BASE)].every((dir) => stat(dir)?.isDirectory()))
     return;
+  // Keep counting old unfinished checkpoints while cleanup is paused.
+  const paused = locked();
+  if (!stat(path.join(vault, JOBS))?.isDirectory()) return;
   const candidates = new Map<string, { outputs: Artifact[]; valid: () => boolean }>();
   let inspected = 0;
   for (const id of await fs.promises.readdir(path.join(vault, JOBS))) {
@@ -104,7 +108,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
         seal.completedAt < Date.parse(job.started)
       )
         continue;
-      if (locked()) continue;
+      if (paused || locked()) continue;
       const manifest = regular(vault, prefix + 'generated.jsonl');
       if (!manifest || manifest.info.size > 8 * 1024 * 1024) continue;
       const list = await fs.promises.readFile(manifest.file, 'utf8');
