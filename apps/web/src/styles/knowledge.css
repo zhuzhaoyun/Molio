@@ -4911,22 +4911,22 @@
   outline-offset: 1px;
 }
 
+/* XMind read-only strip — pinned between the header and the content, in the
+   same quiet status-bar language as the source-mode / encoding notices (and
+   on the same 16px side gutter as the header actions). View switching lives
+   in the header's view group for every file type; the strip keeps only the
+   one .xmind-specific escape hatch. */
 .kb-mindmap-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: 780px;
-  margin: 16px auto 0;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background-color: var(--bg-subtle, rgba(128, 128, 128, 0.08));
-  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.16));
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 16px;
   font-size: 12px;
-  color: var(--text-secondary, #666);
-}
-.kb-mindmap-banner-text {
   line-height: 1.5;
+  color: var(--text-muted);
+  background-color: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
 }
 
 .kb-file-conflict {
@@ -4935,4 +4935,58 @@
   font-size: 13px;
   background: color-mix(in srgb, #e39119 16%, transparent);
   border-left: 3px solid #e39119;
+}
+
+.kb-mindmap-banner-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.kb-mindmap-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-mindmap-banner-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.kb-mindmap-banner .kb-mindmap-banner-open {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* ── Mind map view (phase 3 output) ──
+   Full-bleed canvas: drop the reading padding and let the markmap svg fill
+   the remaining space below the toolbar / banner. */
+.kb-mindmap-area {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 16px;
+}
+
+.kb-mindmap-canvas {
+  flex: 1;
+  min-height: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.16));
+  background-color: var(--bg-subtle, rgba(128, 128, 128, 0.04));
+  overflow: hidden;
+}
+
+/* markmap injects its own CSS with fixed light-theme colors (#333 text);
+   re-map them onto Molio tokens or the view is unreadable in dark theme
+   (~1.2:1 contrast on --bg-subtle). */
+.kb-mindmap-canvas .markmap {
+  --markmap-text-color: var(--text);
+  --markmap-circle-open-bg: var(--bg-elevated);
+  --markmap-code-bg: var(--bg-muted);
+  --markmap-code-color: var(--text);
 }
