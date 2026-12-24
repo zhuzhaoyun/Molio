@@ -39,6 +39,10 @@ describe('bundled rule-sandbox skill', () => {
     assert.ok(calculation.sources[0].path);
     assert.deepEqual(calculation.steps[0].args, calculation.params.map((p: { id: string }) => p.id));
     assert.match(skill.description, /多参数试算/);
+    assert.match(skill.description, /多方案对比/);
+    assert.deepEqual(calculation.alternatives, [
+      { values: { length: 5, width: 4 } }, { values: { length: 5, width: 5 } },
+    ]);
     const graph = examples.find(example => example.template === 'geometry-2d');
     assert.ok(graph?.sources[0].path);
     assert.equal(graph.vars.c, graph.params[0].id);

@@ -156,7 +156,7 @@ export interface InvalidSandboxVerdict {
 }
 
 export type ParseRuleSandboxResult =
-  | { ok: true; sandbox: Sandbox; invalidVerdicts: InvalidSandboxVerdict[] }
+  | { ok: true; sandbox: Sandbox; invalidVerdicts: InvalidSandboxVerdict[]; rawAlternatives?: unknown }
   | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -435,6 +435,15 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
   }
   if (!isRecord(data)) return { ok: false, error: 'sandbox payload must be an object' };
 
+  // Optional alternatives are separate from the immutable model. Validate
+  // them against its final controls before admitting any local scenarios.
+  const parsed = parseSandboxModel(data);
+  // A discarded rule could turn an unknown outcome into a default verdict.
+  if (!parsed.ok || parsed.invalidVerdicts.length || data.alternatives === undefined) return parsed;
+  return { ...parsed, rawAlternatives: data.alternatives };
+}
+
+function parseSandboxModel(data: Record<string, unknown>): ParseRuleSandboxResult {
   if (data.version !== SANDBOX_PROTOCOL_VERSION) {
     return { ok: false, error: 'unsupported sandbox version' };
   }
