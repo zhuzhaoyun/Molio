@@ -19,7 +19,7 @@ import { TooLargeCard } from './TooLargeCard';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { KbCodeMirrorViewerHandle } from './KbCodeMirrorViewer';
 import { KbFrontmatterCard } from './KbFrontmatterCard';
-import { exportDocument, ExportError } from './docExport';
+import { exportDocument, ExportError, triggerDownload } from './docExport';
 import {
   countDocWords,
   formatHeaderDate,
@@ -28,6 +28,7 @@ import {
 } from './docExport/header.ts';
 import type { ExportPreset } from './docExport/layout.ts';
 import { formatFileSize } from '../../utils/format';
+import { hasMindmapStructure, isOutlineNote } from '../../utils/mindmapOutline';
 import { preprocessKbMarkdown } from '../../hooks/useKnowledge';
 import { useScrollMemory, type ScrollIntent } from '../../hooks/useScrollMemory';
 import { api } from '../../api/client';
@@ -54,6 +55,23 @@ const KbCodeMirrorViewer = lazy(() =>
 import type { PdfViewerHandle } from './PdfViewer';
 
 const PdfViewer = lazy(() => import('./PdfViewer').then((m) => ({ default: m.PdfViewer })));
+// Mind map view (phase 3 output): lazy so markmap-view's full d3 dependency
+// never lands in the main bundle — the chunk loads on first toggle.
+const MindmapView = lazy(() => import('./MindmapView'));
+
+/** Mind-map glyph shared by the header toggle and the .xmind read-only strip. */
+function MindmapGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="14" height="14" aria-hidden="true">
+      <circle cx="5" cy="6" r="2" />
+      <circle cx="5" cy="18" r="2" />
+      <circle cx="19" cy="12" r="2" />
+      <path d="M7 6h4a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2h2" />
+      <path d="M7 18h4" />
+      <path d="M13 12h4" />
+    </svg>
+  );
+}
 
 /** .md files at or below this size still render via doocs/md. Above → source mode. */
 const MD_RENDER_THRESHOLD = 1 * 1024 * 1024;
@@ -273,6 +291,25 @@ export function KbMainContent({
   const [exportPreset, setExportPreset] = useState<ExportPreset>(readStoredPreset);
   const [exportHeaderOn, setExportHeaderOn] = useState(readStoredHeaderOn);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  // Mind map view toggle (read-only markmap, phase 3): per-file, resets when
+  // the selected file changes — opening a doc always starts in outline view.
+  const [mindmapMode, setMindmapMode] = useState(false);
+  useEffect(() => {
+    setMindmapMode(false);
+  }, [selectedFile]);
+  // 进入导图态前记下阅读位置，回到大纲、MdRenderer 重新上屏后落回（review I3：
+  // canvas 换掉 MdRenderer 会把 scrollTop 钳到 0；useScrollMemory 的 pending 已被
+  // 真实滚动消费、key 不变不会重挂，组件层自愈，不动共享 hook 的落位契约）。
+  const mindmapScrollRef = useRef(0);
+  const toggleMindmap = useCallback(() => {
+    if (!mindmapMode) {
+      mindmapScrollRef.current = contentRef.current?.scrollTop ?? 0;
+      // 作废上屏标记：否则切回大纲的第一帧（容器还空着）stale 相等就会放行落位，
+      // scrollTop 被钳回 0 —— useScrollMemory 约束 5 的同款陷阱。
+      setMdRenderedSource(null);
+    }
+    setMindmapMode((on) => !on);
+  }, [mindmapMode]);
   const activeVault = useActiveVault();
   const vaults = useVaults();
 
@@ -324,6 +361,22 @@ export function KbMainContent({
   // 一起记，另排期）、排版与编辑模式。这些路径 key 为 null，hook 整个让位。
   const isReadingPath = category === 'text' && isSmallMd && !isTypesetMode && !isEditMode && !!selectedFile;
   const isCmMemoryPath = isCmPath && !!selectedFile;
+
+  // 导图入口的准入（utils/mindmapOutline，两把尺子）：
+  // - .md 只对「大纲式笔记」开放——导图只画得出标题和列表项，段落/表格都会丢；文章类
+  //   文档画出来只是目录骨架（「目录」按钮已经干了这件事）。视图切换与「导出为 .xmind」
+  //   共用这一条。
+  // - .xmind 本身就是导图：只要解析出了树就开放，备注再多也不例外。
+  const mdIsOutline = useMemo(
+    () => isSmallMd && isOutlineNote(renderedContent),
+    [isSmallMd, renderedContent],
+  );
+  const xmindContent = category === 'mindmap' ? (fileContent?.content ?? '') : '';
+  const xmindHasStructure = useMemo(() => hasMindmapStructure(xmindContent), [xmindContent]);
+  const canViewMindmap = category === 'mindmap' ? xmindHasStructure : isReadingPath && mdIsOutline;
+  // 实际渲染导图态的条件：内容在导图态中途失去结构（重载/过大）时自动回落大纲，
+  // 不会把人困在没有出口的导图里。
+  const showMindmap = mindmapMode && canViewMindmap;
   const panePrefix = companion ? 'companion' : 'main';
   const scrollMemoryKey = isReadingPath
     ? `${panePrefix}:${vaultId ?? ''}:${selectedFile ?? ''}`
@@ -356,7 +409,8 @@ export function KbMainContent({
   // 源码视图同理，判据换成「CM 量过的那份内容 === 当前内容」（CM 侧不变量见 onMeasured）。
   const scrollMemoryReady = isCmMemoryPath
     ? cmScrollHost != null && cmScrollHost.source === rawContent
-    : fileContent != null &&
+    : !showMindmap && // 导图态挂起记录：canvas 换掉 MdRenderer 会钳位 scrollTop，照记会把记忆污染成顶部（review I3）
+      fileContent != null &&
       fileContent.path === selectedFile &&
       mdRenderedSource != null &&
       mdRenderedSource === renderedContent;
@@ -367,6 +421,22 @@ export function KbMainContent({
     ready: scrollMemoryReady,
     intentRef: scrollIntentRef,
   });
+
+  // 导图 → 大纲：内容重新上屏（就绪判据与 scrollMemoryReady 同源；toggleMindmap
+  // 已作废旧上屏标记，此条件只在 MdRenderer 真的画完那一帧为真）后落回进入导图
+  // 前的位置。rAF 等一帧让容器高度落地，避免空容器钳位。
+  useEffect(() => {
+    if (showMindmap) return;
+    const saved = mindmapScrollRef.current;
+    if (!saved) return;
+    if (!(fileContent?.path === selectedFile && mdRenderedSource === renderedContent)) return;
+    const raf = requestAnimationFrame(() => {
+      const el = contentRef.current;
+      if (el) el.scrollTop = saved;
+      mindmapScrollRef.current = 0;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showMindmap, fileContent, selectedFile, mdRenderedSource, renderedContent]);
 
   // Parse YAML frontmatter from the raw source for the property card.
   // Only meaningful for small .md files (doocs path).
@@ -504,6 +574,37 @@ export function KbMainContent({
     },
     [activeVault?.name, frontmatterData.tags, locale, t],
   );
+
+  // 导出 .xmind（阶段 3 导图输出）：daemon 把当前文档的大纲折叠成标准
+  // .xmind 回下载流。只对 .md 文档渲染入口；导出的是磁盘上的文件内容
+  // （未保存的编辑需先保存再导出）。
+  const handleExportXmind = useCallback(async () => {
+    if (!vaultId || !selectedFile) return;
+    setExporting(true);
+    setExportMenuOpen(false);
+    setExportNotice(t('kb.exporting'));
+    try {
+      const res = await fetch(api.exportXmindUrl(vaultId, selectedFile));
+      if (!res.ok) throw new Error(`export-xmind failed: ${res.status}`);
+      const blob = await res.blob();
+      // RFC 5987 filename* 携带原始（含 CJK）文件名；解析失败退回文件 stem。
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+      const filename = match
+        ? decodeURIComponent(match[1] as string)
+        : `${fileName.replace(/\.[^.]+$/, '')}.xmind`;
+      // 与 docExport/graph 出图同款触发器：延迟 revoke（同步 revoke 在部分
+      // 浏览器会落地 0 字节文件）。
+      triggerDownload(blob, filename);
+      setExportNotice(t('kb.exportXmindDone', { name: filename }));
+    } catch (error) {
+      console.warn('xmind export failed:', error);
+      setExportNotice(t('kb.exportFailed'));
+    } finally {
+      setExporting(false);
+      window.setTimeout(() => setExportNotice(null), 4_000);
+    }
+  }, [vaultId, selectedFile, fileName, t]);
 
   const handleExportImage = useCallback(async () => {
     // 文档出图：把当前渲染出来的 #output 导出成 1080px 宽的长图。
@@ -895,14 +996,26 @@ export function KbMainContent({
                       >
                         {t('kb.exportImage')}
                       </button>
+                      {isMarkdown && mdIsOutline && (
+                        <button
+                          type="button"
+                          className="kb-export-item"
+                          data-testid="kb-export-xmind"
+                          onClick={handleExportXmind}
+                          disabled={exporting || hasUnsavedChanges}
+                          title={hasUnsavedChanges ? t('kb.exportXmindUnsaved') : undefined}
+                        >
+                          {t('kb.exportXmind')}
+                        </button>
+                      )}
                     </div>
                   )}
                   <button
                     type="button"
                     className={`kb-btn kb-btn-ghost${exportMenuOpen ? ' is-active' : ''}`}
                     onClick={() => setExportMenuOpen((open) => !open)}
-                    disabled={exporting}
-                    title={t('kb.exportImage')}
+                    disabled={exporting || showMindmap}
+                    title={showMindmap ? t('kb.exportImageNoMindmap') : t('kb.exportImage')}
                     aria-label={t('kb.exportImage')}
                     aria-expanded={exportMenuOpen}
                     data-testid="kb-btn-export-image"
@@ -1140,8 +1253,10 @@ export function KbMainContent({
           )}
 
           {/* Binary/PDF file: open with system app (Electron only) — icon-only, label 移到 tooltip，
-              避免「用外部程序打开」宽文本把 header action 区顶宽、与居中的文件名重叠。 */}
-          {(category === 'binary' || category === 'pdf' || category === 'mindmap') && isElectron && (
+              避免「用外部程序打开」宽文本把 header action 区顶宽、与居中的文件名重叠。
+              .xmind 不在此列：它下方的只读提示条自带带文字的
+              「在 XMind 中打开」，同一个动作只出现一次。 */}
+          {(category === 'binary' || category === 'pdf') && isElectron && (
             <button
               type="button"
               className="kb-btn"
@@ -1157,8 +1272,10 @@ export function KbMainContent({
             </button>
           )}
 
-          {/* Divider: file actions │ view / command actions */}
-          {selectedFile && category && onOpenOutline && (
+          {/* Divider: file actions │ view / command actions. .xmind has no file
+              actions in the header (its one action lives on the read-only strip),
+              so there is no left side to separate. */}
+          {selectedFile && category && category !== 'mindmap' && (onOpenOutline || canViewMindmap) && (
             <span className="kb-header-actions-divider" />
           )}
 
@@ -1180,6 +1297,24 @@ export function KbMainContent({
                 <line x1="3" y1="12" x2="3.01" y2="12" />
                 <line x1="3" y1="18" x2="3.01" y2="18" />
               </svg>
+            </button>
+          )}
+
+          {/* 导图视图切换（阶段 3 输出）——「怎么看这篇文档」是视图动作，所以与目录
+              按钮同组、放在分隔线右侧，而不是挤进文件/产出动作里与「排版」抢视觉重量。
+              图标按钮（名称在 tooltip）+ ghost 的安静激活态：.md 与 .xmind 共用这一个入口，
+              交互完全一致；没有成图结构的文档不出现（canViewMindmap）。 */}
+          {canViewMindmap && (
+            <button
+              type="button"
+              className={`kb-btn kb-btn-ghost${showMindmap ? ' is-active' : ''}`}
+              onClick={toggleMindmap}
+              title={showMindmap ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+              aria-label={showMindmap ? t('kb.mindmapOutline') : t('kb.mindmapView')}
+              aria-pressed={showMindmap}
+              data-testid="kb-btn-mindmap-toggle"
+            >
+              <MindmapGlyph />
             </button>
           )}
 
@@ -1373,15 +1508,22 @@ export function KbMainContent({
               onCollapse={handleFmCollapse}
             />
           )}
-          <div className="kb-content-area" ref={contentRef} onContextMenu={handleContextMenu}>
-            {fileContent && <SandboxNote key={selectedFile} content={rawContent} />}
+          <div className={`kb-content-area${showMindmap ? ' kb-mindmap-area' : ''}`} ref={contentRef} onContextMenu={handleContextMenu}>
+            {/* 沙盘回放属于阅读内容：导图视图整幅让给画布，不随之上屏。 */}
+            {fileContent && !showMindmap && <SandboxNote key={selectedFile} content={rawContent} />}
             {fileContent ? (
-              // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
-              <MdRenderer
-                content={renderedContent}
-                themeConfig={themeConfig}
-                onRendered={setMdRenderedSource}
-              />
+              showMindmap ? (
+                <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                  <MindmapView content={renderedContent} />
+                </Suspense>
+              ) : (
+                // 优先使用编辑后的内容（未保存的更改），否则使用原始文件内容
+                <MdRenderer
+                  content={renderedContent}
+                  themeConfig={themeConfig}
+                  onRendered={setMdRenderedSource}
+                />
+              )
             ) : (
               <div className="kb-empty-state"><p>Loading...</p></div>
             )}
@@ -1463,37 +1605,55 @@ export function KbMainContent({
           </ViewerErrorBoundary>
         </div>
       ) : category === 'mindmap' ? (
-        <div className="kb-content-area" ref={contentRef}>
+        <>
+          {/* 只读提示条：贴在 header 下方（与「源码模式」「编码提示」同一种状态条语言），
+              不再以浮动卡片挤占阅读区。视图切换与其他文件一样住在 header 的视图组；
+              这里只留导图文件特有的那一个出口——去 XMind 里编辑。 */}
           <div className="kb-mindmap-banner" data-testid="kb-mindmap-banner">
+            <span className="kb-mindmap-banner-icon" aria-hidden="true">
+              <MindmapGlyph />
+            </span>
             <span className="kb-mindmap-banner-text">
-              {t('kb.mindmapBanner')}
+              <strong>{t('kb.mindmapBannerTitle')}</strong>
+              <span>{t('kb.mindmapBannerHint')}</span>
             </span>
             {isElectron && (
               <button
                 type="button"
-                className="kb-btn kb-btn-ghost"
+                className="kb-btn kb-mindmap-banner-open"
                 onClick={handleOpenExternal}
                 data-testid="kb-mindmap-open-external"
               >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="13" height="13" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                  <polyline points="15 3 21 3 21 9" />
+                  <line x1="10" y1="14" x2="21" y2="3" />
+                </svg>
                 {t('kb.mindmapOpen')}
               </button>
             )}
           </div>
-          {fileContent ? (
-            fileContent.tooLarge ? (
-              <div className="kb-empty-state">
-                <p>{t('kb.mindmapTooLarge', { size: formatFileSize(fileContent.size) })}</p>
-              </div>
+          <div className={`kb-content-area${showMindmap ? ' kb-mindmap-area' : ''}`} ref={contentRef}>
+            {fileContent ? (
+              fileContent.tooLarge ? (
+                <div className="kb-empty-state">
+                  <p>{t('kb.mindmapTooLarge', { size: formatFileSize(fileContent.size) })}</p>
+                </div>
+              ) : showMindmap ? (
+                <Suspense fallback={<div className="kb-empty-state"><p>Loading...</p></div>}>
+                  <MindmapView content={fileContent.content} />
+                </Suspense>
+              ) : (
+                <MdRenderer
+                  content={fileContent.content}
+                  themeConfig={themeConfig}
+                />
+              )
             ) : (
-              <MdRenderer
-                content={fileContent.content}
-                themeConfig={themeConfig}
-              />
-            )
-          ) : (
-            <div className="kb-empty-state"><p>Loading...</p></div>
-          )}
-        </div>
+              <div className="kb-empty-state"><p>Loading...</p></div>
+            )}
+          </div>
+        </>
       ) : category === 'binary' ? (
         <div className="kb-content-area">
           <div className="kb-file-card">
