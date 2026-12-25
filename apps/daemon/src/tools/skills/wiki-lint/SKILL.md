@@ -37,7 +37,10 @@ version: 2.8.1
    # 4) CJK 加粗 flanking 渲染失效检查
    node "<wiki_build_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
 
-   # 5) 若存在 wiki/images/，附加图版悬空与歧义检查
+   # 5) 漏链候选辅助巡检（独立输出文件名，避免覆盖 wiki-build 复核清单；只报告不改正文）
+   node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --dry-run --candidates "<vault_path>/.molio/wiki-build/lint-linkpass-candidates.json"
+
+   # 6) 若存在 wiki/images/，附加图版悬空与歧义检查
    node "<wiki_build_dir>/scripts/media.mjs" check --vault "<vault_path>"
    ```
 3. **按需抽样深度检查**：结合脚本报告与目录索引摘要，抽读可疑或核心页面检查内容矛盾、过时信息、frontmatter 完整性与主题盲区。
@@ -53,7 +56,7 @@ version: 2.8.1
 | 1 | 孤立页面 | info | `orphan-audit.mjs` 检出入度=0 的页面（排除 INDEX/log/hot） |
 | 2 | 无出链页面 | info | 正文未引用任何其他页面的 `[[wiki 链接]]` |
 | 3 | 断链 | warning | `deadcheck.mjs` 检出指向不存在页面的 `[[wiki 链接]]` |
-| 4 | 缺失交叉引用 | info | 主题强相关但未互相链接的页面对 |
+| 4 | 缺失交叉引用 | info | 主题强相关但未互相链接的页面对（`linkpass.mjs --dry-run --candidates` 辅助巡检老页面条目，建议补链写进报告） |
 | 5 | INDEX.md 偏差 | warning | `index-audit.mjs check` 检出漏登文件、幽灵链接或根索引页数漂移 |
 | 13 | 旧单索引布局 | warning | `index-audit.mjs check` 报 `legacySingleIndex`（建议跑 `index-audit.mjs migrate` 升级） |
 | 14 | 图版问题 | warning | `media.mjs check` 检出裂图或裸文件名歧义（孤儿图仅提示不算错） |
