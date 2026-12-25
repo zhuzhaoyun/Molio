@@ -257,7 +257,9 @@ export function louvainCommunities(ids: string[], edges: EdgeLike[]): Map<string
     let m2 = 0;
     for (let i = 0; i < size; i++) {
       let d = 0;
-      for (const [j, w] of adj[i]!) d += i === j ? w * 2 : w;
+      // newAdj 聚合时同一无向内部边已从 i→j 和 j→i 双向累加到对角线，
+      // 对角线权重本身即 2×内部边权和，故此处一律直接累加 w（不能再乘 2，否则 m2 膨胀导致多层合并失效）。
+      for (const [, w] of adj[i]!) d += w;
       deg[i] = d;
       m2 += d;
     }

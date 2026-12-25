@@ -1557,6 +1557,8 @@ export class PixiGraphEngine {
         }
       });
     } else if (this.nodes.length > 0 && this.nodes.length < LARGE_GRAPH_NODES) {
+      // 仅在无后端 groups 且规模低于 LARGE_GRAPH_NODES 时跑前端轻量 Louvain；
+      // 大图无后端 groups 时有意回落类型色，避免主线程卡顿。
       const raw = louvainCommunities(
         this.nodes.map((n) => n.id),
         this.links.map((l) => ({ source: l.source.id, target: l.target.id })),

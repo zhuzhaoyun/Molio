@@ -373,6 +373,34 @@ describe('louvainCommunities', () => {
     assert.strictEqual(comm.get('a'), comm.get('b'));
     assert.notStrictEqual(comm.get('a'), comm.get('c'));
   });
+
+  it('keeps planted communities intact across Louvain passes (m2 self-loop invariant)', () => {
+    // 两个各 30 节点的稠密社团（确定性 PRNG，组内边概率 0.35、跨组 0.01）：
+    // 若聚合层对角线权重被重复乘 2，第 1 层 m2 膨胀会使跨子团合并增益恒负，社团会碎裂。
+    let seed = 6;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const ids = Array.from({ length: 60 }, (_, i) => `n${i}`);
+    const edges: { source: string; target: string }[] = [];
+    for (let i = 0; i < 60; i++) {
+      for (let j = i + 1; j < 60; j++) {
+        const sameGroup = (i < 30) === (j < 30);
+        if (rand() < (sameGroup ? 0.35 : 0.01)) {
+          edges.push({ source: ids[i]!, target: ids[j]! });
+        }
+      }
+    }
+    const comm = louvainCommunities(ids, edges);
+    assert.strictEqual(new Set(comm.values()).size, 2, 'planted 2-community graph must converge to 2 communities');
+    const cA = comm.get('n0');
+    const cB = comm.get('n30');
+    assert.notStrictEqual(cA, cB);
+    const sameA = ids.slice(0, 30).filter((id) => comm.get(id) === cA).length;
+    const sameB = ids.slice(30).filter((id) => comm.get(id) === cB).length;
+    assert.ok(sameA >= 28 && sameB >= 28, `expected clean split (>=28/30 each), got ${sameA}, ${sameB}`);
+  });
 });
 
 describe('assignCommunityColors', () => {

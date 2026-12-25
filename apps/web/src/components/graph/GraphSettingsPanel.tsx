@@ -197,6 +197,7 @@ export function GraphSettingsPanel({
               <label className="graph-settings__label">主题</label>
               <select
                 className="graph-settings__select"
+                data-testid="graph-theme-select"
                 value={settings.theme}
                 onChange={(e) => onUpdateSettings({ theme: e.target.value as ThemeMode })}
               >
