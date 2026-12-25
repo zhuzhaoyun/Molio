@@ -562,6 +562,15 @@ describe('下载器写流错误边界', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  test('下载失败不得清空非空 .part 目录', async () => {
+    const dir = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'config.json.part');
+    fs.mkdirSync(dir, { recursive: true });
+    const note = path.join(dir, 'my-note.md');
+    fs.writeFileSync(note,'keep');
+    await assert.rejects(downloadVecModel({mirrors:[{name:'offline',fileUrl:()=>{throw Error('offline');}}]}));
+    assert.equal(fs.readFileSync(note, 'utf8'), 'keep');
+  });
+
   test('写流失败（.part 是目录）→ 换下一镜像补位，不崩不悬挂', async () => {
     const a = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
     const b = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
