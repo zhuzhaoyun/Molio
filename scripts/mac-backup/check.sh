@@ -3,7 +3,9 @@
 set -euo pipefail
 test "$(uname -m)" = arm64
 test "$(sw_vers -productVersion | cut -d. -f1)" = 15
-if /sbin/route -n get default >/dev/null 2>&1; then
+# On macOS "route get" may return success even when no route exists.
+routes=$(/usr/sbin/netstat -rn -f inet)
+if grep -Eq '^default[[:space:]]' <<< "$routes"; then
   echo 'Unexpected default route' >&2
   exit 1
 fi

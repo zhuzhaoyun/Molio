@@ -149,7 +149,6 @@ test('macOS job defaults to hosted, no public self-hosted runner, no release fal
   assert.doesNotMatch(workflow('release.yml'), /mac-backup|self-hosted|MOLIO_MAC_BACKUP/);
 });
 
-
 test('the local watcher ignores unrelated runs and only hands the merged tree to one build', async () => {
   const f = fixture();
   for (const r of [f.run.repository, f.run.head_repository, f.pr.head.repo, f.pr.base.repo]) r.full_name = project;
@@ -370,4 +369,46 @@ for case in ['public', 'test failure', 'already installed', 'success']:
             else:
                 assert not service.PLIST.exists()
 `, installer]);
+  });
+
+test('no default route on macOS can return zero, so inspect the table instead', () => {
+  const sh = readFileSync(new URL('../../../scripts/mac-backup/check.sh', import.meta.url), 'utf8');
+  assert.doesNotMatch(sh, /if .*route -n get/);
+  assert.match(sh, /netstat -rn -f inet/);
+  assert.match(sh, /\^default/);
+});
+
+test('Tart re-sends only the incomplete chunk and verifies the full archive before extraction',
+  { skip: process.platform !== 'darwin' }, () => {
+    const vm = fileURLToPath(new URL('../../../scripts/mac-backup/vm.py', import.meta.url));
+    execFileSync('/usr/bin/python3', ['-IB', '-c', `
+import sys, hashlib, importlib.util, io, subprocess as sp
+from unittest.mock import patch, Mock
+spec = importlib.util.spec_from_file_location('vm',sys.argv[1])
+vm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vm)
+data = b'a' * 4194304 + b'b' * 4194304 + b'end'
+for prepare, outage in [(True, False), (False, False), (False, True)]:
+    chunks = []
+    extracted = []
+    def receiver(*args, **kw):
+        command = args[-1]
+        if '-i' in args:
+            assert len(kw['input']) <= 4194304
+            chunks.append((command, kw['input']))
+            if outage or len(chunks) == 2:
+                raise sp.CalledProcessError(1, 'tart')
+        elif 'tar -xf' in command:
+            assert hashlib.sha256(data).hexdigest() in command
+            assert command.index('shasum') < command.index('tar -xf')
+            extracted.append(True)
+    with patch.object(vm, 'tart', receiver), patch.object(vm.time, 'sleep'):
+        try:
+            vm.transfer('example', Mock(open=lambda *args: io.BytesIO(data)), prepare)
+            assert not outage and extracted == [True]
+            assert chunks[1] == chunks[2] and len(chunks) == 4
+            assert chunks[0][1] + chunks[2][1] + chunks[3][1] == data
+        except sp.CalledProcessError:
+            assert outage and not extracted and len(chunks) == 3
+`, vm]);
   });

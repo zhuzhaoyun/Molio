@@ -1,5 +1,6 @@
 """Run one tar stream inside a clean macOS 15 clone. No NAT or shared folders."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -95,9 +96,34 @@ def wait_ready(name, process):
 
 def transfer(name, archive, prepare):
     target = 'cd "$HOME"' if prepare else 'mkdir "$HOME/source" && cd "$HOME/source"'
+    # The guest agent can drop long stdin streams. Separate bounded transfers
+    # also let us replace an incomplete chunk without appending it twice.
+    digest = hashlib.sha256()
+    payload = '"$HOME/.molio-transfer"'
+    tart("exec", name, "/bin/bash", "-ec", "mkdir " + payload)
     with archive.open("rb") as data:
-        tart("exec", "-i", name, "/bin/bash", "-ec", target + ' && /usr/bin/tar -xf -',
-             stdin=data, timeout=480)
+        for index, block in enumerate(iter(lambda: data.read(4 * 1024 * 1024), b"")):
+            digest.update(block)
+            dest = payload + "/part-%06d" % index
+            for attempt in range(3):
+                try:
+                    tart("exec", "-i", name, "/bin/bash", "-ec", "cat > " + dest,
+                         input=block, timeout=30)
+                    break
+                except sp.CalledProcessError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(1)
+            if index % 64 == 0:
+                print("Transferred part", index, flush=True)
+    receive = target + ''' || exit 1
+payload="$HOME/.molio-transfer"
+cat "$payload"/part-* > "$payload/archive"
+echo "''' + digest.hexdigest() + '''  $payload/archive" | /usr/bin/shasum -a 256 -c -
+/usr/bin/tar -xf "$payload/archive"
+rm -f "$payload"/part-* "$payload/archive"
+rmdir "$payload"'''
+    tart("exec", name, "/bin/bash", "-ec", receive, timeout=300)
     if prepare:
         tart("exec", name, "/bin/bash", "-ec", 'test -x "$HOME/kit/node/bin/node" && test -x "$HOME/kit/bin/pnpm"')
     else:
