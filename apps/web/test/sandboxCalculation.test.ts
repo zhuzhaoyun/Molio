@@ -3,7 +3,8 @@ import { it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { calculate, calculationTrial, displayAmount } from '../src/utils/sandboxCalculation.ts';
 import { parseRuleSandbox, type CalculationSandbox } from '../src/utils/ruleSandbox.ts';
-import { readSnapshot, snapshotMarker, type Snapshot } from '../src/utils/sandboxSnapshot.ts';
+import { scenarioComparison } from '../src/utils/sandboxScenarios.ts';
+import { readAlternatives, readSnapshot, snapshotMarker, type Scenario, type Snapshot } from '../src/utils/sandboxSnapshot.ts';
 
 const model: CalculationSandbox = {
   version: 1, kind: 'rule-sandbox', template: 'calculation', title: '试算',
@@ -86,7 +87,78 @@ it('every example shipped with the skill parses, saves and reopens using the sam
       : 'params' in sandbox ? Object.fromEntries(sandbox.params.map(p => [p.id, p.value])) : {};
     const marker = snapshotMarker({ sandbox, values: vals, compare: false, expanded: sandbox.template === 'geometry-2d',
       points: sandbox.template === 'plane-geometry' ? sandbox.points : undefined });
+    if (sandbox.template === 'calculation') {
+      const scenarios = readAlternatives(sandbox, { values: vals, expanded: false }, parsed.rawAlternatives);
+      assert.ok(scenarios && scenarios.length === 3);
+      assert.deepEqual(scenarios.map(s => calculate(sandbox, s.values)[0].result?.toNumber()), [15, 20, 25]);
+    }
     assert.ok(marker, sandbox.title);
     assert.deepEqual(readSnapshot(marker)?.sandbox, sandbox);
+  }
+});
+
+it('the reference survives reordering, each input is validated and displayed totals are never trusted', () => {
+  const a: Scenario = { id: 'A', expanded: false, values };
+  const b: Scenario = { ...a, id: 'B', values: { ...values, days: 5 } };
+  const c: Scenario = { ...a, id: 'C', values: { ...values, days: 6 } };
+  const saved = { ...snapshot, scenarios: [b, a, c] };
+  const reopened = readSnapshot(snapshotMarker(saved)!)!;
+  assert.deepEqual(reopened.scenarios, saved.scenarios);
+  const { rows, columns } = scenarioComparison(reopened.sandbox, reopened.scenarios!, key => key);
+  assert.deepEqual(columns.map(col => col.id), ['A', 'B', 'C']);
+  assert.deepEqual(rows.at(-1)!.cells.map(cell => [cell.text, cell.delta, cell.verdict]), [
+    ['150件', 'Δ -30件', '未触发'], ['180件', undefined, '触发'], ['210件', 'Δ +30件', '触发'],
+  ]);
+  for (const scenarios of [
+    null, 'A', [null], [a, b, c, a], [a, a], [a, { ...b, id: 'A' }], [{ ...a, id: 'D' }],
+    [a, { ...b, values }], [{ ...a, values: { ...values, days: -1 } }], [{ ...a, result: 9999 }],
+    [{ ...a, expanded: true }], [{ ...a, points: [] }], [{ ...a, values: { days: 5 } }],
+  ]) {
+    const json = JSON.stringify({ ...saved, scenarios });
+    assert.equal(readSnapshot('<!-- molio-sandbox-v1 ' + Buffer.from(json).toString('base64') + ' -->'), null);
+  }
+});
+
+it('only the live column changes during preview, including options, small decimals and percentage points', () => {
+  const choice = { ...model.params[0], unit: undefined,
+    options: [{ label: '小箱', value: 30 }, { label: '大箱', value: 60 }] };
+  const custom: CalculationSandbox = { ...model,
+    params: [choice, { ...model.params[1], unit: '%' }, model.params[2]],
+    steps: [{ ...model.steps[1], op: 'mul', args: ['days', 0.1], condition: undefined }],
+  };
+  const pins: Scenario[] = [{ id: 'A', expanded: false, values: { ...values, days: 1.1 } }];
+  const preview = { expanded: false, values: { ...values, days: 1.2, demand: 60 } };
+  const { rows } = scenarioComparison(custom, pins, key => key === 'sandbox.percentagePoints' ? ' pp' : key, preview);
+  assert.equal(rows[0].cells[1].text, '大箱');
+  assert.equal(rows[0].cells[1].delta, undefined);
+  assert.equal(rows[1].cells[1].delta, 'Δ +0.1 pp');
+  assert.equal(rows.at(-1)!.cells[1].delta, 'Δ +0.01件');
+  assert.equal(scenarioComparison(custom, pins, key => key).columns.length, 1);
+  assert.equal(snapshotMarker({ ...snapshot, sandbox: custom, scenarios: [{ ...pins[0], values: { ...values, demand: 31 } }] }), null);
+});
+
+it('a division by zero in a pinned column invalidates that snapshot even when the current state is valid', () => {
+  const sandbox: CalculationSandbox = { ...model, steps: [{ ...model.steps[0], op: 'div', args: [1, 'demand'] }] };
+  const base = { ...snapshot, sandbox };
+  assert.ok(snapshotMarker(base));
+  assert.equal(snapshotMarker({ ...base, scenarios: [
+    { id: 'A', expanded: false, values: { ...values, demand: 0 } },
+  ] }), null);
+});
+
+it('rejects non-numeric, duplicate and incomplete graph presets without coercing untrusted JSON', () => {
+  const graph = {
+    version: 1, kind: 'rule-sandbox', template: 'geometry-2d', title: 'Graph', sources: model.sources,
+    params: [{ id: 'p', min: 0, max: 3, step: 1, value: 1, label: 'p' }],
+    xRange: [-3, 3], yRange: [-5, 5], vars: { a: 'p', b: 0, c: 0 },
+  };
+  const parsed = parseRuleSandbox(JSON.stringify(graph));
+  assert.ok(parsed.ok);
+  const initial = { values: { a: 1, b: 0, c: 0 }, expanded: false };
+  const valid = { values: { a: 1, b: 0, c: 2 } };
+  assert.equal(readAlternatives(parsed.sandbox, initial, [valid])?.[1].expanded, true);
+  for (const raw of [[], null, [valid, valid], [valid, valid, valid], [{ values: initial.values }],
+    [{ values: { a: 2 } }], [{ values: { a: 1, b: 0, c: { toString: 10 } } }], [{ values: { a: 1e-11, b: 0, c: 2 } }]]) {
+    assert.equal(readAlternatives(parsed.sandbox, initial, raw), null);
   }
 });
