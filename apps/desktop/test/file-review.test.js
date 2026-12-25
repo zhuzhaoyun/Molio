@@ -295,6 +295,8 @@ test('idle expiry respects the 30 day window and retains interrupted recovery re
   const record = path.join(storage,ids[1],'batch.json');
   const log = JSON.parse(await readFile(record,'utf8'));
   await writeFile(record,JSON.stringify({...log,state:'applying'}));
+  // Only an identical original makes the first batch redundant.
+  await writeFile(file('a.md'),'text');
   now += 29*86400000;
   await broker.pruneExpired();
   assert.equal((await broker.history()).find(r => r.id===ids[0]).state,'committed');
@@ -304,5 +306,73 @@ test('idle expiry respects the 30 day window and retains interrupted recovery re
   now += 60*86400000;
   await broker.pruneExpired();
   assert.deepEqual((await broker.history()).map(r => r.state),['needs_review']);
+  const trace = await readFile(path.join(storage,'..','storage-audit','desktop.jsonl'),'utf8');
+  const deleted = trace.trim().split('\n').map(JSON.parse).filter(r=>r.event==='deleted');
+  assert.equal(deleted.length,4);
+  assert.equal(deleted[0].kept,file('a.md'));
+  assert.ok(deleted.every(r=>r.batchId===ids[0]));
   assert.equal(await readFile(path.join(storage,ids[1],log.steps[0].backup),'utf8'),'text');
+});
+
+test('safety: maintenance must not destroy the sole original after a removal or overwrite', async (t) => {
+  let now = Date.now();
+  const { file, broker, preview, context, storage } = await setup(t, { now: () => now });
+  await writeFile(file('one.md'), 'only copy');
+  await writeFile(file('two.md'), 'previous version');
+  const p = await preview([{ op: 'remove', path: 'one.md' }, { op: 'write', path: 'two.md', content: 'new' }]);
+  await broker.decide(context, p.id, [0,1], async () => true);
+  const dir = path.join(storage, p.id);
+  const batch = JSON.parse(await readFile(path.join(dir, 'batch.json'), 'utf8'));
+  now += 100 * 86400000;
+  await broker.pruneExpired();
+  assert.equal(await readFile(path.join(dir,batch.steps[0].backup),'utf8'),'only copy');
+  assert.equal(await readFile(path.join(dir,batch.steps[1].backup),'utf8'),'previous version');
+  assert.equal(await readFile(file('two.md'),'utf8'),'new');
+  const trace = await readFile(path.join(storage,'..','storage-audit','desktop.jsonl'),'utf8');
+  assert.match(trace,/original-or-backup-unverified/);
+  assert.doesNotMatch(trace,/previous version|only copy|"deleted"/);
+});
+
+test('expiry refuses a self-referencing batch and rechecks a restored original after intent',async t=>{
+  let now=Date.now();
+  const {file,broker,preview,context,storage}=await setup(t,{now:()=>now});
+  await writeFile(file('only.md'),'original');
+  const p=await preview([{op:'remove',path:'only.md'}]);
+  await broker.decide(context,p.id,[0],async()=>true);
+  const dir=path.join(storage,p.id);
+  const record=path.join(dir,'batch.json');
+  const data=await readFile(record,'utf8');
+  const log=JSON.parse(data);
+  const backup=path.join(dir,log.steps[0].backup);
+  const fs=await import('node:fs');
+  const root=fs.lstatSync(dir,{bigint:true});
+  log.root=dir;
+  log.rootId=String(root.dev)+':'+root.ino;
+  log.steps[0].name=log.steps[0].backup;
+  await writeFile(record,JSON.stringify(log));
+  now+=31*86400000;
+  await broker.pruneExpired();
+  assert.equal(await readFile(backup,'utf8'),'original');
+  await writeFile(record,data);
+  await writeFile(file('only.md'),'original');
+  const events=[];
+  await assert.rejects(broker.pruneExpired((event,details)=>{
+    events.push(event);
+    if(event==='intent' && details.file===backup) fs.writeFileSync(file('only.md'),'replacement');
+  }),/已变化/);
+  assert.deepEqual(events,['intent','failed']);
+  assert.equal(await readFile(backup,'utf8'),'original');
+});
+
+test('an edited completion journal is retained even after the record expires', async (t) => {
+  let now = Date.now();
+  const { broker, preview, context, storage } = await setup(t, { now: () => now });
+  const p = await preview([{ op: 'write', path: 'new.md', content: 'added' }]);
+  await broker.decide(context, p.id, [0], async () => true);
+  const file = path.join(storage, p.id, 'completed.jsonl');
+  await writeFile(file, 'my notes');
+  now += 91 * 86400000;
+  await broker.pruneExpired();
+  assert.equal(await readFile(file, 'utf8'), 'my notes');
+  assert.equal((await broker.history())[0].state, 'expired');
 });

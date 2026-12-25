@@ -23,7 +23,9 @@ function retention(file: string) {
   return Infinity;
 }
 
-type Artifact = { file: string; hash: string; bytes: number };
+type Proof = { file: string; hash: string };
+type Artifact = Proof & { bytes: number; source?: Proof };
+const pageText = /\.(?:md|markdown|mdx|html?|canvas|txt)$/i;
 function metadata(root: string, name: string, maxBytes = 8192) {
   const item = regular(root, name);
   if (!item || item.info.size > maxBytes) return;
@@ -32,12 +34,19 @@ function metadata(root: string, name: string, maxBytes = 8192) {
 
 // Only inspect Wiki text when there are actually expired outputs. Fail closed
 // if a page cannot be read. No index freshness assumption during a build.
-async function references(vault: string, jobs: Set<string>, images: Map<number, string[]>) {
+async function references(
+  vault: string,
+  jobs: Set<string>,
+  images: Map<number, string[]>,
+  texts: Map<number, string[]>,
+  watched: Map<string, fs.Stats>,
+) {
   const root = path.join(vault, 'wiki');
   if (!stat(root)?.isDirectory()) throw Error('Missing Wiki');
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop()!;
+    watched.set(dir, await fs.promises.lstat(dir));
     for (const item of await fs.promises.readdir(dir, { withFileTypes: true })) {
       if (item.isSymbolicLink()) throw Error('Linked Wiki entry');
       const file = path.join(dir, item.name);
@@ -50,30 +59,40 @@ async function references(vault: string, jobs: Set<string>, images: Map<number, 
       ) {
         const info = await fs.promises.lstat(file);
         images.get(info.size)?.push(path.relative(vault, file).split(path.sep).join('/'));
-      } else if (item.isFile() && /\.(md|html?)$/i.test(item.name)) {
+      } else if (item.isFile() && pageText.test(item.name)) {
+        const info = await fs.promises.lstat(file);
+        if (!info.isFile() || info.nlink !== 1) throw Error('Linked Wiki page');
+        watched.set(file, info);
+        if (/\.md$/i.test(item.name))
+          texts.get(info.size)?.push(path.relative(vault, file).split(path.sep).join('/'));
         // Preserve a partial UUID across buffers, even in a multi-MiB page.
         let tail = '';
         for await (const chunk of fs.createReadStream(file, { encoding: 'utf8' })) {
-          const text = tail + chunk;
+          const raw = tail + chunk;
+          const text = raw.replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
           for (const match of text.matchAll(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi)) {
             jobs.delete(match[0].toLowerCase());
           }
           if (!jobs.size) return;
-          tail = text.slice(-35);
+          tail = raw.slice(-110);
         }
       }
     }
   }
 }
 
-export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean) {
-  const locked = () => busy() || !!stat(path.join(vault, BASE, 'LOCK'));
-  if (
-    ![vault, path.join(vault, '.molio'), path.join(vault, BASE), path.join(vault, JOBS)].every((dir) =>
-      stat(dir)?.isDirectory(),
-    )
-  )
+export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean, onLock: () => void) {
+  const locked = () => {
+    if (busy()) return true;
+    if (!stat(path.join(vault, BASE, 'LOCK'))) return false;
+    onLock();
+    return true;
+  };
+  if (![vault, path.join(vault, '.molio'), path.join(vault, BASE)].every((dir) => stat(dir)?.isDirectory()))
     return;
+  // Keep counting old unfinished checkpoints while cleanup is paused.
+  const paused = locked();
+  if (!stat(path.join(vault, JOBS))?.isDirectory()) return;
   const candidates = new Map<string, { outputs: Artifact[]; valid: () => boolean }>();
   let inspected = 0;
   for (const id of await fs.promises.readdir(path.join(vault, JOBS))) {
@@ -104,7 +123,7 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
         seal.completedAt < Date.parse(job.started)
       )
         continue;
-      if (locked()) continue;
+      if (paused || locked()) continue;
       const manifest = regular(vault, prefix + 'generated.jsonl');
       if (!manifest || manifest.info.size > 8 * 1024 * 1024) continue;
       const list = await fs.promises.readFile(manifest.file, 'utf8');
@@ -140,50 +159,114 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
   }
   if (!candidates.size || locked()) return;
   const safe = new Set(candidates.keys());
-  // A Docling image may be the only extracted copy. Only discard it when
-  // an identical image exists in the published tree.
-  const isImage = (name: string) => name.startsWith('docling/') && !/\.md$/i.test(name);
+  // Captured text can contain manual corrections. The manifest authenticates
+  // a snapshot, never the authorship or the existence of another copy.
   const images = new Map<number, string[]>();
+  const texts = new Map<number, string[]>();
+  const watched = new Map<string, fs.Stats>();
+  const isImage = (name: string) => /\.(png|jpe?g|webp)$/i.test(name);
   for (const { outputs } of candidates.values()) {
-    for (const entry of outputs) if (isImage(entry.file)) images.set(entry.bytes, []);
+    for (const entry of outputs) {
+      if (isImage(entry.file)) images.set(entry.bytes, []);
+      else if (/\.md$/i.test(entry.file)) texts.set(entry.bytes, []);
+    }
   }
-  await references(vault, safe, images);
+  await references(vault, safe, images, texts, watched);
+  // Cache verification of a large PDF used for many rendered pages. Recheck
+  // identity, timestamps and the entire path synchronously at removal.
+  const verified = new Map<string, { hash: string; info: fs.Stats }>();
   const matches = async (name: string, hash: string) => {
     const copy = regular(vault, name);
-    if (!copy || (await hashFile(copy.file)) !== hash) return false;
-    const after = regular(vault, name);
-    return unchanged(copy.info, after?.info);
+    if (!copy) return;
+    let cached = verified.get(name);
+    if (!cached || !unchanged(cached.info, copy.info)) {
+      const digest = await hashFile(copy.file);
+      if (!unchanged(copy.info, regular(vault, name)?.info)) return;
+      cached = { hash: digest, info: copy.info };
+      verified.set(name, cached);
+    }
+    if (cached.hash === hash) return { name, info: cached.info, hash: cached.hash };
   };
+  const ready: (() => void)[] = [];
   for (const id of safe) {
     const prefix = JOBS + '/' + id + '/';
     const { outputs, valid } = candidates.get(id)!;
     for (const entry of outputs) {
       try {
-        if (locked() || !sweep.enabled()) return;
+        if (locked()) return;
         const item = regular(vault, prefix + entry.file);
-        if (!item || (await hashFile(item.file)) !== entry.hash) continue;
-        if (isImage(entry.file)) {
-          let copied = false;
-          for (const name of images.get(entry.bytes) ?? []) {
-            if (await matches(name, entry.hash)) {
-              copied = true;
-              break;
-            }
+        if (!item) continue;
+        let kept;
+        const source = entry.source;
+        if (source && typeof source.file === 'string' && /^[a-f0-9]{64}$/.test(source.hash)) {
+          // Never accept a circular "proof" from another disposable output.
+          const own = source.file.startsWith(prefix) ? source.file.slice(prefix.length) : '';
+          const ordinary = source.file.split('/').every((p) => !p.startsWith('.'));
+          const reproducible =
+            (entry.file.startsWith('pages/') && ordinary && /\.pdf$/i.test(source.file)) ||
+            (/^(transcode|segments|census)-/.test(entry.file) &&
+              (ordinary || /^media-[^/]+\.md$/.test(own))) ||
+            (entry.file.startsWith('batches/') && /^curation-[^/]+\.tsv$/.test(own));
+          if (reproducible) kept = await matches(source.file, source.hash);
+        }
+        if (!kept) {
+          let copies: string[] = [];
+          if (entry.file.startsWith('drafts/')) {
+            const name = path.basename(entry.file);
+            copies = ['wiki/entities/' + name, 'wiki/concepts/' + name];
+          } else if (isImage(entry.file)) copies = images.get(entry.bytes) ?? [];
+          else if (/\.md$/i.test(entry.file)) copies = texts.get(entry.bytes) ?? [];
+          for (const name of copies) {
+            kept = await matches(name, entry.hash);
+            if (kept) break;
           }
-          if (!copied) continue;
         }
-        if (entry.file.startsWith('drafts/')) {
-          const name = path.basename(entry.file);
-          if (
-            !(await matches('wiki/entities/' + name, entry.hash)) &&
-            !(await matches('wiki/concepts/' + name, entry.hash))
-          )
-            continue;
-        }
-        if (!locked() && valid()) sweep.remove(vault, prefix + entry.file, item.info);
+        if (!kept || (await hashFile(item.file)) !== entry.hash) continue;
+        const proof = kept;
+        const recheck = () => !locked() && valid() && unchanged(proof.info, regular(vault, proof.name)?.info);
+        ready.push(() => {
+          if (!recheck()) {
+            sweep.failed++;
+            return;
+          }
+          sweep.remove(vault, prefix + entry.file, item.info, {
+            hash: entry.hash,
+            kept: proof.name,
+            keptHash: proof.hash,
+            reason: proof.hash === entry.hash ? 'duplicate-wiki-output' : 'verified-source',
+            recheck,
+          });
+        });
       } catch {
         sweep.failed++;
       }
+    }
+  }
+  if (!ready.length || locked()) return;
+  // A page may have appeared or started referencing the workspace during
+  // hashing. Invalidate the entire library before touching any output.
+  for (const [file, info] of watched) {
+    if (!unchanged(info, stat(file))) {
+      sweep.failed++;
+      return;
+    }
+  }
+  let count = 0;
+  for (const remove of ready) {
+    if (!sweep.preview && ++count % 32 === 0) {
+      await yieldToLoop();
+      for (const [file, info] of watched) {
+        if (!unchanged(info, stat(file))) {
+          sweep.failed++;
+          return;
+        }
+      }
+    }
+    if (locked()) return;
+    try {
+      remove();
+    } catch {
+      sweep.failed++;
     }
   }
 }
