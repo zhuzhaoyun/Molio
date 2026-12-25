@@ -35,6 +35,7 @@ export function migrateSettings(parsed: Partial<GraphSettings> | null | undefine
     ...base,
     ...parsed,
     globalView: parsed.globalView === 'full' ? 'full' : 'trunk',
+    colorBy: parsed.colorBy === 'type' ? 'type' : 'community',
     forces: { ...base.forces, ...(parsed.forces ?? {}) },
   };
 

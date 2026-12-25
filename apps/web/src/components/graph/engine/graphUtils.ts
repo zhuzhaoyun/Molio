@@ -225,3 +225,210 @@ export const COLLIDE_MAX = GRAPH_LAYOUT_RECIPE.collideMax;
 /** 纯函数形式（引擎侧按 SimNode 取 d.radius 后调用）。
  *  实现自 H3 起在 contracts（daemon 预跑共用）；此处 re-export 保持既有导入点不变。 */
 export { collideRadiusValue } from '@molio/contracts';
+
+// ── Louvain 社区发现（仅无后端 communities 数据时的前端兜底，如局部图 / 小库）──
+
+/**
+ * 确定性 Louvain 社区划分（无向图，纯函数）。
+ * @returns key → 社区编号（0 = 最大社区）；无边时每个节点自成社区。
+ */
+export function louvainCommunities(ids: string[], edges: EdgeLike[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const n = ids.length;
+  if (n === 0) return out;
+  const index = new Map(ids.map((id, i) => [id, i] as const));
+
+  type WAdj = Map<number, number>[];
+  let adj: WAdj = Array.from({ length: n }, () => new Map());
+  for (const e of edges) {
+    const s = index.get(e.source);
+    const t = index.get(e.target);
+    if (s === undefined || t === undefined || s === t) continue;
+    adj[s]!.set(t, (adj[s]!.get(t) ?? 0) + 1);
+    adj[t]!.set(s, (adj[t]!.get(s) ?? 0) + 1);
+  }
+
+  let membership: number[] = Array.from({ length: n }, (_, i) => i);
+  let size = n;
+  let comm: number[] = Array.from({ length: size }, (_, i) => i);
+
+  for (let level = 0; level < 32; level++) {
+    const deg = new Array<number>(size).fill(0);
+    let m2 = 0;
+    for (let i = 0; i < size; i++) {
+      let d = 0;
+      // newAdj 聚合时同一无向内部边已从 i→j 和 j→i 双向累加到对角线，
+      // 对角线权重本身即 2×内部边权和，故此处一律直接累加 w（不能再乘 2，否则 m2 膨胀导致多层合并失效）。
+      for (const [, w] of adj[i]!) d += w;
+      deg[i] = d;
+      m2 += d;
+    }
+    if (m2 === 0) break;
+
+    const commTot = new Map<number, number>();
+    for (let i = 0; i < size; i++) commTot.set(comm[i]!, (commTot.get(comm[i]!) ?? 0) + deg[i]!);
+
+    let moved = false;
+    let movedInPass = true;
+    const MAX_PASSES = 100;
+    let pass = 0;
+    while (movedInPass && pass++ < MAX_PASSES) {
+      movedInPass = false;
+      for (let i = 0; i < size; i++) {
+        const ci = comm[i]!;
+        const ki = deg[i]!;
+        if (ki === 0) continue;
+
+        const neigh = new Map<number, number>();
+        for (const [j, w] of adj[i]!) {
+          if (j === i) continue;
+          neigh.set(comm[j]!, (neigh.get(comm[j]!) ?? 0) + w);
+        }
+
+        commTot.set(ci, (commTot.get(ci) ?? 0) - ki);
+        let bestC = ci;
+        let bestGain = (neigh.get(ci) ?? 0) - (ki * (commTot.get(ci) ?? 0)) / m2;
+        for (const [c, wIn] of neigh) {
+          if (c === ci) continue;
+          const gain = wIn - (ki * (commTot.get(c) ?? 0)) / m2;
+          if (gain > bestGain + 1e-12) {
+            bestGain = gain;
+            bestC = c;
+          }
+        }
+        commTot.set(bestC, (commTot.get(bestC) ?? 0) + ki);
+        if (bestC !== ci) {
+          comm[i] = bestC;
+          moved = true;
+          movedInPass = true;
+        }
+      }
+    }
+
+    if (!moved) break;
+
+    const remap = new Map<number, number>();
+    for (let i = 0; i < size; i++) {
+      const c = comm[i]!;
+      if (!remap.has(c)) remap.set(c, remap.size);
+    }
+    const newSize = remap.size;
+    if (newSize === size) break;
+
+    const newAdj: WAdj = Array.from({ length: newSize }, () => new Map());
+    for (let i = 0; i < size; i++) {
+      const ci = remap.get(comm[i]!)!;
+      for (const [j, w] of adj[i]!) {
+        const cj = remap.get(comm[j]!)!;
+        newAdj[ci]!.set(cj, (newAdj[ci]!.get(cj) ?? 0) + w);
+      }
+    }
+    for (let k = 0; k < n; k++) membership[k] = remap.get(comm[membership[k]!]!)!;
+    adj = newAdj;
+    size = newSize;
+    comm = Array.from({ length: size }, (_, i) => i);
+  }
+
+  const groups = new Map<number, number[]>();
+  membership.forEach((c, i) => {
+    const g = groups.get(c);
+    if (g) g.push(i);
+    else groups.set(c, [i]);
+  });
+  const sorted = [...groups.values()].sort((a, b) => b.length - a.length || a[0]! - b[0]!);
+  sorted.forEach((members, rank) => {
+    for (const i of members) out.set(ids[i]!, rank);
+  });
+  return out;
+}
+
+// ── 社区配色（CIELAB 感知距离贪心避碰）──
+
+function hexToLab(hex: string): readonly [number, number, number] {
+  let raw = hex.trim();
+  if (raw.startsWith('#')) raw = raw.slice(1);
+  if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+    raw = raw[0]! + raw[0]! + raw[1]! + raw[1]! + raw[2]! + raw[2]!;
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(raw)) {
+    return [0, 0, 0];
+  }
+  const chan = (i: number) => {
+    const c = parseInt(raw.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const [r, g, b] = [chan(0), chan(2), chan(4)];
+  const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const [fx, fy, fz] = [f(x), f(y), f(z)];
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+/**
+ * 社区编号 → 调色板下标（规避相邻社区撞色，确定性）。
+ * 支持按跨社区边数折算权重（相邻且连接越强，要求颜色感知距离越远）。
+ */
+export function assignCommunityColors(
+  nodeCommunity: ReadonlyMap<string, number>,
+  edges: ReadonlyArray<{ source: string; target: string; weight?: number }>,
+  palette: readonly string[],
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const ranks = [...new Set(nodeCommunity.values())].filter((c) => c >= 0).sort((a, b) => a - b);
+  if (ranks.length === 0 || palette.length === 0) return out;
+
+  const adjW = new Map<number, Map<number, number>>();
+  for (const e of edges) {
+    const a = nodeCommunity.get(e.source) ?? -1;
+    const b = nodeCommunity.get(e.target) ?? -1;
+    if (a < 0 || b < 0 || a === b) continue;
+    const w = e.weight && e.weight > 0 ? e.weight : 1;
+    for (const [x, y] of [[a, b], [b, a]] as const) {
+      const m = adjW.get(x) ?? new Map<number, number>();
+      m.set(y, (m.get(y) ?? 0) + w);
+      adjW.set(x, m);
+    }
+  }
+
+  const labs = palette.map(hexToLab);
+  const colorDist = (i: number, j: number) => {
+    const p = labs[i]!;
+    const q = labs[j]!;
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  };
+
+  const useCount = new Array<number>(palette.length).fill(0);
+  const REUSE_MIN_RATIO = 0.5;
+  for (const c of ranks) {
+    let best = -1;
+    let bestScore = -Infinity;
+    let bestUnused = -1;
+    let bestUnusedScore = -Infinity;
+    for (let i = 0; i < palette.length; i++) {
+      let score = Infinity;
+      for (const [n, ni] of out) {
+        if (n === c) continue;
+        const w = adjW.get(c)?.get(n) ?? 1;
+        score = Math.min(score, colorDist(i, ni) / w);
+      }
+      const better = (cur: number, curScore: number) =>
+        score > curScore + 1e-9 ||
+        ((score === curScore || Math.abs(score - curScore) <= 1e-9) &&
+          (cur < 0 || useCount[i]! < useCount[cur]!));
+      if (better(best, bestScore)) {
+        best = i;
+        bestScore = score;
+      }
+      if (useCount[i] === 0 && better(bestUnused, bestUnusedScore)) {
+        bestUnused = i;
+        bestUnusedScore = score;
+      }
+    }
+    const pick = bestUnused >= 0 && bestUnusedScore >= bestScore * REUSE_MIN_RATIO ? bestUnused : best;
+    out.set(c, pick);
+    useCount[pick]!++;
+  }
+  return out;
+}

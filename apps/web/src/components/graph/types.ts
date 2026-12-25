@@ -20,6 +20,8 @@ export interface ForceParams {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export type ColorByMode = 'community' | 'type';
+
 /** 持久化结构版本号，语义变更时递增以触发迁移 */
 export const SETTINGS_VERSION = 7;
 
@@ -33,6 +35,8 @@ export interface GraphSettings {
   visibleTypes: string[];   // node types to show, empty = show all
   /** 全局视图模式（trunk 视图 T2）：'trunk'=枝干（默认），'full'=全量。全局生效（非按库），显式选择必须尊重并持久化 */
   globalView: 'trunk' | 'full';
+  /** 详情/全量图节点着色方式：community = 按社区聚类（表达结构）；type = 按节点类型（表达分类） */
+  colorBy: ColorByMode;
   forces: ForceParams;
 }
 
@@ -49,6 +53,8 @@ export interface ThemeColors {
   label: string;
   deadNode: string;
   dimmed: string;
+  /** 社区着色调色板（Louvain / trunk 簇配色共用）；浅色/深色主题各一套 */
+  communityPalette: string[];
 }
 
 // Obsidian 式有机布局配方 v6（在史记等密集库上由离线 harness 标定）：\r
@@ -75,8 +81,21 @@ export const DEFAULT_SETTINGS: GraphSettings = {
   showDeadLinks: true,
   visibleTypes: [],  // empty = all visible
   globalView: 'trunk',
+  colorBy: 'community',
   forces: { ...DEFAULT_FORCE_PARAMS },
 };
+
+// 社区调色板：浅色底用深饱和色（白底小圆点加深一档才有对比度），
+// 深色底用提亮版（同一色相族，主题切换观感一致）。
+// 基于 Tableau/Vega 分类色板，避开选中紫（#8B5CF6）与孤立/死链灰。
+const COMMUNITY_PALETTE_LIGHT = [
+  '#3A5F8A', '#D9760E', '#468A3D', '#C93A3D', '#4E9994', '#D9A812',
+  '#96608A', '#E97A87', '#845F4C', '#5FA39C', '#BC85AF', '#357A76',
+];
+const COMMUNITY_PALETTE_DARK = [
+  '#6BA3D6', '#F5A623', '#7BC96F', '#FF6B6B', '#8FD6D1', '#F5D76E',
+  '#C99AC0', '#FFB3BA', '#B08D76', '#A0DAD3', '#E5C3DA', '#6FBFB8',
+];
 
 /**
  * 出厂设置的全新副本（深到 visibleTypes / forces 一级）。
@@ -106,6 +125,7 @@ export const LIGHT_THEME: ThemeColors = {
   label: '#6B6B6B',
   deadNode: '#D4D4D4',
   dimmed: 'rgba(0,0,0,0.04)',
+  communityPalette: COMMUNITY_PALETTE_LIGHT,
 };
 
 export const DARK_THEME: ThemeColors = {
@@ -121,6 +141,7 @@ export const DARK_THEME: ThemeColors = {
   label: '#9CA3AF',
   deadNode: '#4A5360',
   dimmed: '#1A1D2A',
+  communityPalette: COMMUNITY_PALETTE_DARK,
 };
 
 /** Resolve theme mode to actual colors, following the app chrome theme first. */
@@ -144,40 +165,54 @@ export function getThemeColors(mode: ThemeMode): ThemeColors {
   return resolveTheme(mode) === 'dark' ? DARK_THEME : LIGHT_THEME;
 }
 
-/**
- * 节点类型颜色（单一来源）：引擎渲染、设置面板图例/筛选色点共用。
- * 中性色=文档类，紫色=知识核心，琥珀=观点/对比。
- */
-export const NODE_TYPE_COLORS: Record<string, string> = {
-  // 中性色（文档类）
-  document: '#8899AA',
-  source: '#8899AA',
-  wiki: '#7A8A99',
-  // 知识核心（紫色强调）
-  concept: '#8B5CF6',
-  entity: '#8B5CF6',
-  // 观点/对比（琥珀强调）
-  comparison: '#D97706',
-  question: '#D97706',
-  // Legacy types
-  tag: '#8B5CF6',
-  agent: '#8B5CF6',
-  project: '#8899AA',
-  workflow: '#D97706',
-  aiModel: '#D97706',
+/** 节点类型 → 语义大类（筛选面板按大类聚合，避免自由文本 type 漏出原始 key） */
+export type NodeTypeGroup = 'document' | 'knowledge' | 'opinion' | 'other';
+
+export const NODE_TYPE_GROUP_LABEL: Record<NodeTypeGroup, string> = {
+  document: '文档 / 源文件',
+  knowledge: '概念 / 实体',
+  opinion: '对比 / 问答',
+  other: '其他',
 };
 
-export const NODE_TYPE_LABELS: Record<string, string> = {
-  document: '文档 / 源文件',
-  source: '文档 / 源文件',
-  wiki: '文档 / 源文件',
-  concept: '概念 / 实体',
-  entity: '概念 / 实体',
-  comparison: '对比 / 问答',
-  question: '对比 / 问答',
-  tag: '概念 / 实体',
-  agent: '概念 / 实体',
-  project: '文档 / 源文件',
-  workflow: '对比 / 问答',
-  aiModel: '对比 / 问答',
+export const NODE_TYPE_GROUP_COLORS: Record<NodeTypeGroup, string> = {
+  document: '#8899AA',
+  knowledge: '#8B5CF6',
+  opinion: '#D97706',
+  other: '#8899AA',
 };
+
+const NODE_TYPE_GROUP_OF: Record<string, NodeTypeGroup> = {
+  document: 'document',
+  source: 'document',
+  wiki: 'document',
+  project: 'document',
+  concept: 'knowledge',
+  entity: 'knowledge',
+  tag: 'knowledge',
+  agent: 'knowledge',
+  comparison: 'opinion',
+  question: 'opinion',
+  workflow: 'opinion',
+  aiModel: 'opinion',
+};
+
+/**
+ * 节点类型颜色（由语义大类单一来源派生）：引擎渲染、筛选面板、面板图例、导出卡片图例共用，
+ * 避免子类型色值（如 wiki）与所属大类组色产生漂移。
+ */
+export const NODE_TYPE_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(NODE_TYPE_GROUP_OF).map(([type, group]) => [type, NODE_TYPE_GROUP_COLORS[group]]),
+);
+
+/** 节点类型显示标签（由语义大类单一来源派生） */
+export const NODE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(NODE_TYPE_GROUP_OF).map(([type, group]) => [type, NODE_TYPE_GROUP_LABEL[group]]),
+);
+
+export function nodeTypeGroup(nodeType: string | null | undefined): NodeTypeGroup {
+  if (!nodeType) return 'other';
+  return NODE_TYPE_GROUP_OF[nodeType] ?? 'other';
+}
+
+export const NODE_TYPE_GROUP_ORDER: NodeTypeGroup[] = ['document', 'knowledge', 'opinion', 'other'];

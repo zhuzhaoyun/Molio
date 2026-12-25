@@ -174,10 +174,16 @@ test.describe('Graph Settings Panel', () => {
     await orphans.uncheck();
     await expect.poll(async () => (await readStored())?.showOrphans).toBe(false);
 
-    // ② 改外观：主题换深色
+    // ② 改外观：主题换深色，节点着色切为按类型
     await panel.locator('.graph-settings__tab', { hasText: '外观' }).click();
-    await panel.locator('.graph-settings__select').selectOption('dark');
+    await panel.locator('[data-testid="graph-theme-select"]').selectOption('dark');
     await expect.poll(async () => (await readStored())?.theme).toBe('dark');
+    const colorBySelect = panel.locator('[data-testid="graph-color-by-select"]');
+    await expect(colorBySelect).toHaveValue('community');
+    await colorBySelect.selectOption('type');
+    await expect.poll(async () => (await readStored())?.colorBy).toBe('type');
+    await panel.locator('.graph-settings__tab', { hasText: '图例' }).click();
+    await expect(panel.locator('.graph-legend__item').first()).toBeVisible();
 
     // ③ 改力度：拖动排斥力
     await panel.locator('.graph-settings__tab', { hasText: '力度' }).click();
@@ -195,6 +201,7 @@ test.describe('Graph Settings Panel', () => {
     expect(stored.showOrphans).toBe(true);
     expect(stored.showDeadLinks).toBe(true);
     expect(stored.theme).toBe('system');
+    expect(stored.colorBy).toBe('community');
     expect(stored.nodeScale).toBe(1);
     expect(stored.edgeWidth).toBe(0.8);
     expect(stored.forces.repelStrength).toBe(-120);
