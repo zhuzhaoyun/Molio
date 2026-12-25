@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { AuditError, errorCode, type CleanupAudit } from './audit.js';
 
 export const DAY = 86_400_000;
 export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -10,20 +11,23 @@ export const stat = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false
 // Recheck every component synchronously immediately before unlink.
 export function regular(root: string, relative: string) {
   const parts = relative.split('/');
-  if (!stat(root)?.isDirectory() || parts.some((p) => !p || /[\\:\x00-\x1f]|[. ]$/.test(p))) return;
+  const base = stat(root);
+  if (!base?.isDirectory() || parts.some((p) => !p || /[\\:\x00-\x1f]|[. ]$/.test(p))) return;
   let dir = root;
   for (const part of parts.slice(0, -1)) {
     dir = path.join(dir, part);
-    if (!stat(dir)?.isDirectory()) return;
+    const parent = stat(dir);
+    if (!parent?.isDirectory() || parent.dev !== base.dev) return;
   }
   const file = path.join(dir, parts.at(-1)!);
   const info = stat(file);
-  if (info?.isFile() && info.nlink === 1) return { file, info };
+  if (info?.isFile() && info.dev === base.dev && info.nlink === 1 && info.ino) return { file, info };
 }
 
-export async function hashFile(file: string): Promise<string> {
+export async function hashFile(file: string, prefixBytes?: number): Promise<string> {
   const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  for await (const chunk of fs.createReadStream(file, prefixBytes ? { end: prefixBytes - 1 } : {}))
+    hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -75,14 +79,29 @@ export class Sweep {
   bytes = 0;
   failed = 0;
   pending = 0;
+  vaultId?: string;
   constructor(
     readonly now: number,
     readonly enabled: () => boolean,
     readonly preview = false,
     private readonly plan?: Set<string>,
-  ) {}
+    readonly audit?: CleanupAudit,
+  ) {
+    if (!preview && !audit) throw new AuditError();
+  }
 
-  remove(root: string, relative: string, original: fs.Stats): boolean {
+  remove(
+    root: string,
+    relative: string,
+    original: fs.Stats,
+    evidence?: {
+      hash?: string;
+      kept?: string;
+      keptHash?: string;
+      reason?: string;
+      recheck?: () => boolean;
+    },
+  ): boolean {
     const next = regular(root, relative);
     if (!next || !this.enabled()) return false;
     const { info, file } = next;
@@ -99,11 +118,40 @@ export class Sweep {
         this.plan.add(key);
       } else if (!this.plan.delete(key)) {
         // A new or replaced file must wait for another explicit preview.
+        this.audit?.write('skipped', { file, reason: 'outside-preview', vaultId: this.vaultId });
         this.failed++;
         return false;
       }
     }
-    if (!this.preview) fs.unlinkSync(file);
+    if (!this.preview) {
+      const detail = {
+        vaultId: this.vaultId,
+        file,
+        bytes: info.size,
+        mtimeMs: info.mtimeMs,
+        hash: evidence?.hash,
+        kept: evidence?.kept,
+        keptHash: evidence?.keptHash,
+        reason: evidence?.reason,
+      };
+      this.audit?.write('intent', { action: 'unlink', ...detail });
+      try {
+        if (
+          !this.enabled() ||
+          (evidence?.recheck && !evidence.recheck()) ||
+          !unchanged(info, regular(root, relative)?.info)
+        ) {
+          this.failed++;
+          this.audit?.write('skipped', { file, reason: 'changed-or-busy' });
+          return false;
+        }
+        fs.unlinkSync(file);
+      } catch (err) {
+        this.audit?.write('failed', { file, code: errorCode(err) });
+        throw err;
+      }
+      this.audit?.write('deleted', detail);
+    }
     this.bytes += info.size;
     return true;
   }

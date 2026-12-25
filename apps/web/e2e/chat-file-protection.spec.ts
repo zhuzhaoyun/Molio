@@ -51,6 +51,7 @@ test('a file proposal never applies on render, requires selection and supports r
   await expect(card).toContainText('AI 文件草稿');
   await expect(card).toContainText('完全权限下，AI 仍可直接修改或删除文件');
   await page.getByTestId('file-preview').click();
+  await expect(card).toContainText('应用内可恢复 30 天');
   const apply = page.getByTestId('file-apply');
   await expect(apply).toBeDisabled();
   await expect(page.getByTestId('file-group').first()).not.toBeChecked();

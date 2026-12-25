@@ -115,7 +115,7 @@ app.post('/api/shutdown', async (c) => {
 
 
 // Routes
-app.route('/api/storage', storageRoutes(storage));
+app.route('/api/storage', storageRoutes(storage, authClient));
 app.route('/api/agents', agentsRoutes(runManager));
 app.route('/api/runs', runsRoutes(db, runManager, conversationService));
 app.route('/api/runs', eventsRoutes(runManager));

@@ -317,6 +317,8 @@ export interface StorageReceipt {
   details: Partial<Record<Exclude<StorageScope, 'all'> | 'legacy' | 'cache', number>>;
 }
 export interface StorageReport {
+  auditDir: string;
+  auditWarning: boolean;
   preview: string;
   history: StorageReceipt[];
   searchModel: number;

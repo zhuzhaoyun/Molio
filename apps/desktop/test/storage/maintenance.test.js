@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+const trace = (root) =>
+  fs
+    .readFileSync(path.join(root, 'storage-audit', 'desktop.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
 import { moveDatabase, installedUpdate, registerDatabaseMove } from '../../src/storage.js';
 
 function setup(t) {
@@ -74,6 +81,20 @@ test('cleanup leaves a newer Windows installer and unrelated executables untouch
   await installedUpdate(root, '0.4.13');
   assert.ok(fs.existsSync(installer));
   await installedUpdate(root, '0.4.14');
+  assert.ok(fs.existsSync(installer), 'a name alone cannot verify a pending installer');
+  const sha512 = createHash('sha512').update('installer').digest('base64');
+  fs.writeFileSync(path.join(pending, 'update-info.json'), JSON.stringify({ fileName, sha512 }));
+  fs.writeFileSync(installer, 'different file');
+  await installedUpdate(root, '0.4.14');
+  assert.ok(fs.existsSync(installer));
+  fs.writeFileSync(installer, 'installer');
+  await installedUpdate(root, '0.4.14');
+  assert.deepEqual(
+    trace(root)
+      .filter((r) => r.file === installer && ['intent', 'deleted'].includes(r.event))
+      .map((r) => r.event),
+    ['intent', 'deleted'],
+  );
   assert.ok(!fs.existsSync(installer));
   assert.ok(fs.existsSync(path.join(pending, 'other.exe')));
 });
@@ -103,7 +124,9 @@ test('desktop startup and daily maintenance honor opt-out and recover from a fai
     if (!online) throw new Error('offline');
     return { ok: true, json: async () => ({ enabled }) };
   });
+  const { root } = setup(t);
   scheduleMaintenance({
+    auditRoot: root,
     base: 'http://localhost:3100',
     version: 'test',
     log: () => failures++,
@@ -136,6 +159,8 @@ test('desktop startup and daily maintenance honor opt-out and recover from a fai
   assert.equal(clears, 1);
   await tick(86400000);
   assert.equal(prunes, 2);
+  assert.ok(trace(root).some((r) => r.trigger === 'daily'));
+  assert.ok(trace(root).some((r) => r.event === 'cleared' && r.bytes === 300 * 1024 ** 2));
   assert.equal(clears, 1);
 });
 
@@ -161,7 +186,22 @@ test('desktop storage IPC measures actual cache bytes, restricts actions and pro
   const win = {},
     frame = { url: 'http://localhost:3100/settings' },
     sender = { mainFrame: frame };
+  const { root } = setup(t);
+  win.id = 7;
+  let account = 'test-user';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, 'http://localhost:3100/api/auth/status');
+    return {
+      ok: true,
+      json: async () => ({
+        loggedIn: !!account,
+        user: { id: account, email: 'never.log@example.com' },
+        stale: true,
+      }),
+    };
+  });
   registerStorageActions({
+    auditRoot: root,
     base: 'http://localhost:3100',
     appWindows: new Set([win]),
     ipcMain: { handle: (_, cb) => (handler = cb) },
@@ -180,7 +220,63 @@ test('desktop storage IPC measures actual cache bytes, restricts actions and pro
   await assert.rejects(handler({ sender, senderFrame: { ...frame } }, 'clear'));
   await assert.rejects(run('../delete'));
   assert.equal(await run('size'), 109);
-  assert.equal(await run('clear'), 100);
+  const relatedId = randomUUID();
+  assert.equal(await handler({ sender, senderFrame: frame }, 'clear', relatedId), 100);
+  const events = trace(root);
+  assert.equal(events[0].windowId, 7);
+  assert.equal(events[0].relatedId, relatedId);
+  assert.equal(events[0].sessionUserId, 'test-user');
+  assert.deepEqual(
+    events.map((r) => r.event),
+    ['begin', 'intent', 'cleared', 'completed'],
+  );
+  assert.equal(events[0].sessionStale, true);
+  assert.doesNotMatch(JSON.stringify(events), /never.log/);
+  account = null;
+  cache = 109;
+  const released = await Promise.all([run('clear'), run('clear')]);
+  assert.equal(released[0] + released[1], 100);
+  const manual = trace(root).filter((e) => e.event === 'begin');
+  assert.equal(manual.length, 3);
+  assert.equal(manual[1].sessionUserId, null);
+  assert.notEqual(manual[1].id, manual[2].id);
+  fs.renameSync(path.join(root, 'storage-audit'), path.join(root, 'saved'));
+  fs.writeFileSync(path.join(root, 'storage-audit'), 'keep');
+  cache = 80;
+  await assert.rejects(run('clear'), /STORAGE_AUDIT_UNAVAILABLE/);
+  assert.equal(cache, 80);
   await run('history');
   assert.equal(views, 1);
+});
+
+test('migration records the original, verified destination and result, or stops before a blocked audit', async (t) => {
+  const { root, parent, db } = setup(t);
+  const auditDir = path.join(root, 'storage-audit');
+  fs.writeFileSync(auditDir, 'existing');
+  await assert.rejects(moveDatabase(root, parent), /STORAGE_AUDIT_UNAVAILABLE/);
+  assert.equal(fs.readFileSync(db, 'utf8'), 'fixture data');
+  assert.ok(!fs.existsSync(path.join(root, 'database-location.json')));
+  fs.renameSync(auditDir, auditDir + '.saved');
+  await moveDatabase(root, parent);
+  const events = trace(root);
+  const kept = path.join(parent, 'Molio-Database/app.sqlite');
+  assert.ok(events.some((e) => e.event === 'intent' && e.file === db && e.kept === kept));
+  assert.ok(events.some((e) => e.event === 'deleted' && e.file === db && e.kept === kept));
+  assert.equal(fs.readFileSync(kept, 'utf8'), 'fixture data');
+});
+
+test('an audit failure after database removal still reports the published location as authoritative', async (t) => {
+  const { root, parent, db } = setup(t);
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, ...options) => {
+    if (typeof file === 'number' && data.includes('"event":"deleted"')) throw Error('full');
+    return write(file, data, ...options);
+  });
+  await assert.rejects(moveDatabase(root, parent), { databaseSwitched: true });
+  const { dir } = JSON.parse(fs.readFileSync(path.join(root, 'database-location.json'), 'utf8'));
+  assert.equal(fs.readFileSync(path.join(dir, 'app.sqlite'), 'utf8'), 'fixture data');
+  assert.ok(!fs.existsSync(db));
+  const last = trace(root).at(-1);
+  assert.equal(last.action, 'remove-previous-database');
+  assert.equal(last.event, 'intent');
 });

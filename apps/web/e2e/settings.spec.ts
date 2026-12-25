@@ -397,6 +397,7 @@ test('storage opens from a critical warning and separates category, desktop and 
     voiceModel: 0,
     enabled: true,
     dataDir: pressure.path,
+    auditWarning: true,
     free: pressure.free,
     pressure,
     logs: 1024,
@@ -481,6 +482,7 @@ test('storage opens from a critical warning and separates category, desktop and 
   await expect(notice).toHaveAttribute('data-level', 'critical');
   await notice.locator('button').first().click();
   await expect(page.getByTestId('storage-total')).toHaveText('9 KB');
+  await expect(page.getByTestId('storage-audit-warning')).toContainText('审计日志');
   await expect(page.getByTestId('storage-eligible')).toHaveText('2 KB');
   await expect(notice).toBeHidden();
   await page.getByTestId('storage-manage-models').click();
@@ -549,8 +551,8 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       value: {
         storage: {
           cacheSize: async () => (sessionStorage.getItem('cleared') ? 0 : 1024),
-          clearCache: async () => {
-            sessionStorage.setItem('cleared', 'yes');
+          clearCache: async (receiptId: string) => {
+            sessionStorage.setItem('cleared', receiptId);
             return 1024;
           },
         },
@@ -558,7 +560,7 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       configurable: true,
     });
   });
-  let stale = true;
+  let failure = 409;
   await page.route('**/api/storage**', async (route) => {
     const req = route.request(),
       url = new URL(req.url());
@@ -566,7 +568,7 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       return route.fulfill({ body: 'null', contentType: 'application/json' });
     if (req.method() === 'POST') {
       expect(url.search).toBe('?scope=all');
-      if (stale) return route.fulfill({ status: 409 });
+      if (failure) return route.fulfill({ status: failure });
       const last = {
         id: 'combined',
         at: Date.now(),
@@ -594,13 +596,21 @@ test('storage rejects an expired preview before clearing desktop cache and merge
   await expect(page.getByTestId('storage-error')).toBeVisible();
   await expect(clean).toBeDisabled();
   expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
-  stale = false;
+  failure = 507;
+  await page.reload();
+  await open.click();
+  await clean.click();
+  await page.getByTestId('storage-confirm').click();
+  await expect(page.getByTestId('storage-error')).toContainText('审计日志');
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
+  failure = 0;
   await page.reload();
   await open.click();
   await clean.click();
   await page.getByTestId('storage-confirm').click();
   await expect(page.getByTestId('storage-freed')).toContainText('2 KB');
   await expect(page.getByTestId('storage-total')).toHaveText('4.5 KB');
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBe('combined');
   await page.reload();
   await open.click();
   await page.getByTestId('storage-advanced').click();
@@ -948,6 +958,7 @@ test('storage cleans one real temporary library and preserves the other library 
     const content = Buffer.alloc(2048, 65);
     const doc = join(dir, file);
     fs.writeFileSync(doc, content);
+    fs.writeFileSync(join(path, 'wiki/book.md'), content);
     const past = new Date(Date.now() - 60000);
     fs.utimesSync(doc, past, past);
     const hash = createHash('sha256').update(content).digest('hex');
@@ -977,10 +988,22 @@ test('storage cleans one real temporary library and preserves the other library 
     await expect(a.row.getByRole('button')).toBeEnabled();
     await expect(page.getByTestId('storage-auto')).not.toBeChecked();
     expect(fs.existsSync(b.doc)).toBe(false);
+    expect(fs.readFileSync(join(b.published, '..', 'book.md'))).toEqual(Buffer.alloc(2048, 65));
     expect(fs.readFileSync(a.doc)).toEqual(Buffer.alloc(2048, 65));
     for (const v of [a, b]) expect(fs.readFileSync(v.published, 'utf8')).toBe(v.name);
     const report = await (await request.get('/api/storage')).json();
     expect(report.history[0]).toMatchObject({ vault: b.name, bytes: 2048, manual: true });
+    const { id } = report.history[0];
+    await page.getByTestId('storage-advanced').click();
+    await page.getByTestId('storage-records').click();
+    await expect(page.getByTestId('storage-audit')).toContainText(report.auditDir);
+    await expect(page.getByTestId('storage-receipt').first()).toContainText(id);
+    expect(report.auditDir).toBe(join(report.dataDir, 'storage-audit'));
+    const trace = fs.readFileSync(join(report.auditDir, 'daemon.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line)).filter(entry => entry.id === id);
+    expect(trace[0]).toMatchObject({ trigger: 'manual', scope: 'vault', vaultId: ids[1] });
+    expect(trace.map(entry => entry.event)).toEqual(['begin', 'intent', 'deleted', 'completed']);
+    expect(trace[2]).toMatchObject({ file: b.doc, bytes: 2048 });
   } finally {
     for (const id of ids) await request.delete('/api/knowledge/vaults/' + id);
     await request.put('/api/storage/auto', { data: previous });

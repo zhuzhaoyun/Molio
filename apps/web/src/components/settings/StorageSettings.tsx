@@ -35,9 +35,16 @@ function receipts(data: StorageReport, native?: Receipt) {
   return [...recent.values()].sort((a, b) => b.at - a.at).slice(0, 10);
 }
 
+function errorMessage(error: unknown) {
+  if (error instanceof Error && error.message.includes('STORAGE_AUDIT_UNAVAILABLE'))
+    return 'storage.auditError';
+  return error instanceof Error && error.message === 'stale' ? 'storage.stale' : 'storage.error';
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch('/api/storage' + url, options);
   if (res.status === 409) throw Error('stale');
+  if (res.status === 507) throw Error('STORAGE_AUDIT_UNAVAILABLE');
   if (!res.ok) throw Error('Storage request failed');
   return res.json();
 }
@@ -101,10 +108,11 @@ export function StorageSettings() {
       let native: Receipt | undefined;
       if (desktop && cache > 0 && (action === 'cache' || action === 'all')) {
         try {
-          const released = await desktop.clearCache();
+          const receiptId = result?.id ?? crypto.randomUUID();
+          const released = await desktop.clearCache(receiptId);
           native = {
             ...result,
-            id: result?.id ?? crypto.randomUUID(),
+            id: receiptId,
             at: result?.at ?? Date.now(),
             manual: true,
             bytes: (result?.bytes ?? 0) + released,
@@ -112,8 +120,8 @@ export function StorageSettings() {
             details: { ...result?.details, cache: released },
           };
           result = native;
-        } catch {
-          setError('storage.error');
+        } catch (e) {
+          setError(errorMessage(e));
         }
       }
       let httpBytes = 0;
@@ -131,8 +139,7 @@ export function StorageSettings() {
       setFreed(result);
     } catch (e) {
       if (action === 'auto') setReport(report);
-      if (!signal?.aborted)
-        setError(e instanceof Error && e.message === 'stale' ? 'storage.stale' : 'storage.error');
+      if (!signal?.aborted) setError(errorMessage(e));
     } finally {
       if (!signal?.aborted) setWorking(false);
     }
@@ -171,6 +178,11 @@ export function StorageSettings() {
   const status = (
     <>
       {working && <p role="status">{t('storage.working')}</p>}
+      {!error && report?.auditWarning && (
+        <p role="alert" data-testid="storage-audit-warning">
+          {t('storage.auditWarning')}
+        </p>
+      )}
       {error && (
         <p role="alert" data-testid="storage-error">
           {t(error)}
@@ -194,7 +206,7 @@ export function StorageSettings() {
       </section>
     );
   const data = report;
-  const stale = error === 'storage.stale';
+  const stale = error === 'storage.stale' || error === 'storage.auditError';
   const eligibleBytes = data.eligible + cache;
   const wiki = data.vaults.reduce((total, v) => total + (v.bytes ?? 0), 0);
   const unavailable = data.vaults.filter((v) => v.bytes === null).length;
@@ -495,6 +507,14 @@ export function StorageSettings() {
         <summary data-testid="storage-advanced">{t('storage.advanced')}</summary>
         <details className="settings-choice-card storage-records">
           <summary data-testid="storage-records">{t('storage.records')}</summary>
+          {data.auditDir && (
+            <div className="storage-line" data-testid="storage-audit">
+              <span>
+                {t('storage.auditHint')}
+                <small>{data.auditDir}</small>
+              </span>
+            </div>
+          )}
           {!history.length && <p className="settings-choice-hint">{t('storage.empty')}</p>}
           {history.map((row) => (
             <div key={row.id} className="storage-line" data-testid="storage-receipt">
@@ -503,6 +523,9 @@ export function StorageSettings() {
                 {new Date(row.at).toLocaleString(locale)}
                 {row.vault && ' · ' + row.vault}
                 <small>{describe(row.details) || t('storage.noChange')}</small>
+                <small>
+                  {t('storage.receiptId')} {row.id}
+                </small>
                 {skipped(row)}
               </span>
               <b>{size(row.bytes)}</b>

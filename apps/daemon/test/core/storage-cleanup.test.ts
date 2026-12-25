@@ -1,3 +1,4 @@
+import { CleanupAudit } from '../../src/core/storage/audit.js';
 import type { LegacyScan, StorageReport } from '@molio/contracts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +21,11 @@ import { sweepLogs } from '../../src/core/storage/logs.js';
 import { diagnosticLine } from '../../src/core/run-log-budget.js';
 import { storageRoutes } from '../../src/routes/storage.js';
 
+const logLine = diagnosticLine(
+  { id: 1, event: 'raw', data: { type: 'raw', line: 'test-only private content' }, timestamp: 1 },
+  0,
+);
+const logBytes = Buffer.byteLength(logLine);
 function fixture(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-space-'));
   const vault = path.join(root, 'vault');
@@ -44,7 +50,7 @@ function fixture(t: TestContext) {
     return file;
   };
   const log = (age: number) => {
-    const file = write(path.join(root, 'runs', randomUUID(), 'events.jsonl'));
+    const file = write(path.join(root, 'runs', randomUUID(), 'events.jsonl'), logLine);
     const date = new Date(Date.now() - age * DAY);
     fs.utimesSync(file, date, date);
     return file;
@@ -60,9 +66,11 @@ test('age and budget use log mtime, skip active runs and unknown files', async (
     recent = log(0);
   const other = write(path.join(path.dirname(old), 'notes.txt'));
   const user = write(path.join(root, 'runs', 'personal', 'events.jsonl'));
-  const sweep = new Sweep(Date.now(), () => true);
-  await sweepLogs(root, sweep, (id) => id === path.basename(path.dirname(active)), 8);
-  assert.equal(sweep.bytes, 8);
+  const audit = new CleanupAudit(root, 'logs', { trigger: 'manual' });
+  audit.write('begin');
+  const sweep = new Sweep(Date.now(), () => true, false, undefined, audit);
+  await sweepLogs(root, sweep, (id) => id === path.basename(path.dirname(active)), logBytes * 2);
+  assert.equal(sweep.bytes, logBytes * 2);
   assert.ok([recent, active, other, user].every(fs.existsSync));
   assert.ok(!fs.existsSync(old) && !fs.existsSync(first));
   const record = { id: 1, event: 'raw', data: { type: 'raw', line: 'x'.repeat(80000) }, timestamp: 0 };
@@ -71,7 +79,7 @@ test('age and budget use log mtime, skip active runs and unknown files', async (
 });
 
 test('automatic scans defer to persisted opt-out, coalesce, run on completion and stop', async (t) => {
-  const { log, service, runs } = fixture(t);
+  const { log, service, runs, root } = fixture(t);
   const api = storageRoutes(service);
   const expired = log(9);
   const toggle = (enabled: boolean) =>
@@ -94,6 +102,12 @@ test('automatic scans defer to persisted opt-out, coalesce, run on completion an
   await sleep(40);
   assert.ok(fs.existsSync(second));
   assert.equal(runs.onRunFinished, undefined);
+  const rows = trace(root);
+  const trigger = rows.find((r) => r.trigger === 'run-finished');
+  assert.equal(trigger.runId, 'b');
+  assert.equal(trigger.manual, false);
+  assert.ok(rows.some((r) => r.id === trigger.id && r.event === 'deleted' && r.file === expired));
+  assert.ok(!rows.some((r) => r.runId === 'c'));
 });
 
 test('real Wiki scripts preserve failed checkpoints, then release only registered, unchanged artifacts', async (t) => {
@@ -119,6 +133,7 @@ test('real Wiki scripts preserve failed checkpoints, then release only registere
   assert.ok(fs.existsSync(transcode));
   const original = write(path.join(vault, '.molio/docling/book.md'));
   const doc = write(path.join(wd, 'docling/book.md'));
+  write(path.join(vault, 'wiki/copy.md'), 'data');
   const linked = write(path.join(wd, 'docling/copied.png'), 'image');
   const unique = write(path.join(wd, 'docling/unique.png'), 'only');
   const image = write(path.join(vault, 'wiki/images/book/001.png'), 'image');
@@ -177,6 +192,10 @@ test('real Wiki scripts preserve failed checkpoints, then release only registere
   assert.ok(!fs.existsSync(linked));
   assert.ok([unique, image, edit].every(fs.existsSync));
   assert.ok(fs.existsSync(transcode));
+  write(source, 'updated');
+  await service.clean(false, Date.now() + 2 * DAY);
+  assert.ok(fs.existsSync(transcode), 'never drop the only remaining copy of the earlier source');
+  write(source, 'hello world');
   await service.clean(true, Date.now() + 2 * DAY);
   assert.ok(!fs.existsSync(transcode));
   assert.ok(fs.existsSync(digest));
@@ -217,7 +236,7 @@ test('only expired download fragments for known model files are reclaimed', asyn
   const { root, service, write } = fixture(t);
   const dir = path.join(root, 'models/Xenova/bge-small-zh-v1.5');
   const old = write(path.join(dir, 'config.json.part'));
-  const model = write(path.join(dir, 'config.json'));
+  const model = write(path.join(dir, 'config.json'), 'data'.padEnd(716));
   const unknown = write(path.join(dir, 'other.part'));
   const recent = write(path.join(dir, 'tokenizer.json.part'));
   const past = new Date(Date.now() - 8 * DAY);
@@ -249,6 +268,7 @@ test('scope preview and cleanup agree, reject unknown scopes and separate model 
   const { root, service, log, write } = fixture(t);
   const expired = log(9);
   const fragment = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  write(fragment.slice(0, -5), 'fragment'.padEnd(716));
   const old = new Date(Date.now() - 9 * DAY);
   fs.utimesSync(fragment, old, old);
   const api = storageRoutes(service);
@@ -260,11 +280,11 @@ test('scope preview and cleanup agree, reject unknown scopes and separate model 
   assert.equal((await clean('other')).status, 400);
   assert.ok(fs.existsSync(expired) && fs.existsSync(fragment));
   const preview = (await (await api.request('/')).json()) as StorageReport;
-  assert.equal(preview.breakdown.logs, 4);
+  assert.equal(preview.breakdown.logs, logBytes);
   assert.equal(preview.breakdown.downloads, 8);
-  assert.equal(preview.eligible, 12);
+  assert.equal(preview.eligible, logBytes + 8);
   const result = (await (await clean('logs', preview.preview)).json()) as StorageReport;
-  assert.equal(result.last?.bytes, 4);
+  assert.equal(result.last?.bytes, logBytes);
   assert.equal(result.eligible, 8);
   assert.ok(!fs.existsSync(expired) && fs.existsSync(fragment));
   await clean('downloads', result.preview);
@@ -311,6 +331,11 @@ test('legacy duplicates require a separate selection and revalidation of copy, c
   write(draft, 'edit draft');
   await remove(tokens);
   assert.ok(!fs.existsSync(image));
+  const removed = trace(path.dirname(vault)).filter((r) => r.event === 'deleted');
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0].scope, 'legacy');
+  assert.equal(removed[0].file, image);
+  assert.equal(removed[0].kept, 'wiki/images/book/001.png');
   assert.ok([draft, copy, unique, unknown, published].every(fs.existsSync));
   assert.equal((await remove(['../book.md'])).status, 400);
 });
@@ -359,6 +384,7 @@ test('concurrent category requests only claim bytes released by that operation',
   const { root, service, log, write } = fixture(t);
   log(9);
   const file = write(path.join(root, 'models/Xenova/bge-small-zh-v1.5/config.json.part'), 'fragment');
+  write(file.slice(0, -5), 'fragment'.padEnd(716));
   const past = new Date(Date.now() - 8 * DAY);
   fs.utimesSync(file, past, past);
   const api = storageRoutes(service);
@@ -372,7 +398,7 @@ test('concurrent category requests only claim bytes released by that operation',
       })
     ).json()) as StorageReport;
   const [a, b] = await Promise.all([post('logs', first.preview), post('downloads', second.preview)]);
-  assert.equal(a.last?.bytes, 4);
+  assert.equal(a.last?.bytes, logBytes);
   assert.equal(b.last?.bytes, 8);
 });
 
@@ -396,8 +422,8 @@ test('manual cleanup requires a fresh preview, excludes new or changed files and
   write(changed, 'edited file');
   fs.utimesSync(changed, past, past);
   const result = (await (await post(preview.preview)).json()) as StorageReport;
-  assert.equal(result.last?.bytes, 4);
-  assert.equal(result.history[0]?.details.logs, 4);
+  assert.equal(result.last?.bytes, logBytes);
+  assert.equal(result.history[0]?.details.logs, logBytes);
   assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
   assert.equal((await post(preview.preview)).status, 409);
   assert.ok(!fs.existsSync(approved) && fs.existsSync(added) && fs.existsSync(changed));
@@ -440,7 +466,7 @@ function multiVault(t: TestContext) {
     f.write(path.join(dir, 'job.json'), JSON.stringify({ job, started: past }));
     f.write(path.join(dir, 'generated.jsonl'), manifest);
     f.write(path.join(dir, 'complete.json'), JSON.stringify({ job, completedAt: Date.now(), manifestHash }));
-    f.write(path.join(vault, 'wiki/INDEX.md'));
+    f.write(path.join(vault, 'wiki/INDEX.md'), content);
     return doc;
   };
   const firstDoc = artifact(f.vault, 'first');
@@ -476,7 +502,7 @@ test('single-vault cleanup is bound to the preview and leaves other libraries an
   assert.equal(result.last?.details.wiki, 6);
   assert.equal(result.history[0]?.vault, second.name);
   assert.equal(result.breakdown.wiki, 5);
-  assert.equal(result.eligible, 9);
+  assert.equal(result.eligible, logBytes + 5);
   assert.equal((await post(preview.preview)).status, 409);
   assert.ok(!fs.existsSync(secondDoc) && fs.existsSync(firstDoc) && fs.existsSync(shared));
 });
@@ -539,10 +565,310 @@ test('Docling shared cache is reported separately and survives automatic and man
   log(9);
   const preview = await service.report();
   assert.equal(preview.doclingShared, 6);
-  assert.equal(preview.eligible, 4);
+  assert.equal(preview.eligible, logBytes);
   const result = await service.cleanAndReport('all', undefined, preview.preview);
-  assert.equal(result?.last?.bytes, 4);
+  assert.equal(result?.last?.bytes, logBytes);
   assert.equal(result?.doclingShared, 6);
   await service.clean(false);
   assert.equal(fs.readFileSync(model, 'utf8'), 'shared');
+});
+
+test('safety: unverified text, page render and missing source survive both sweeps', async (t) => {
+  const { vault, service, write } = fixture(t);
+  const job = randomUUID();
+  const dir = path.join(vault, '.molio/wiki-build/jobs', job);
+  const start = new Date(Date.now() - DAY);
+  const files = ['docling/my notes.md', 'digests/R001.md', 'pages/book/page-001.png', 'transcode-book.txt'];
+  const manifest = files
+    .map((file) => {
+      const p = write(path.join(dir, file), 'unique');
+      fs.utimesSync(p, start, start);
+      return JSON.stringify({ file, bytes: 6, hash: createHash('sha256').update('unique').digest('hex') });
+    })
+    .join('\n');
+  const manifestHash = createHash('sha256').update(manifest).digest('hex');
+  write(path.join(dir, 'job.json'), JSON.stringify({ job, started: start }));
+  write(path.join(dir, 'generated.jsonl'), manifest);
+  write(path.join(dir, 'complete.json'), JSON.stringify({ job, completedAt: Date.now(), manifestHash }));
+  write(path.join(vault, 'wiki/INDEX.md'), 'published');
+  await service.clean(false, Date.now() + 9 * DAY);
+  await service.clean(true, Date.now() + 10 * DAY);
+  assert.deepEqual(
+    files.filter((f) => !fs.existsSync(path.join(dir, f))),
+    [],
+  );
+});
+
+test('safety: an unrelated events.jsonl in an old UUID directory is not a Molio diagnostic', async (t) => {
+  const { root, write, service } = fixture(t);
+  const original = write(path.join(root, 'runs', randomUUID(), 'events.jsonl'), 'private diary');
+  await service.clean(false, Date.now() + 10 * DAY);
+  assert.equal(fs.readFileSync(original, 'utf8'), 'private diary');
+});
+
+test('safety: cleanup requires writable audit storage, including when the folder is a link', async (t) => {
+  const { root, service, log } = fixture(t);
+  const old = log(8);
+  const external = path.join(root, 'other');
+  fs.mkdirSync(external);
+  fs.symlinkSync(external, path.join(root, 'storage-audit'), 'junction');
+  const api = storageRoutes(service);
+  const { preview } = await service.report();
+  const res = await api.request('/clean?scope=all', {
+    method: 'POST',
+    headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+  });
+  assert.equal(res.status, 507);
+  await assert.rejects(service.clean(false));
+  assert.ok(fs.existsSync(old));
+  assert.deepEqual(fs.readdirSync(external), []);
+  assert.equal((await service.report()).auditWarning, true);
+});
+
+function trace(root: string) {
+  return fs
+    .readFileSync(path.join(root, 'storage-audit/daemon.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+}
+
+test('audit: receipt identifies initiator and exact files without the diagnostic payload', async (t) => {
+  const { root, log, service } = fixture(t);
+  const old = log(9);
+  const api = storageRoutes(service, {
+    getStatus: async () => ({
+      configured: true,
+      loggedIn: true as const,
+      stale: true,
+      user: { id: 'session-123', email: 'hidden@example.test', createdAt: new Date().toISOString() },
+    }),
+  });
+  const { preview } = await service.report();
+  await service.legacy();
+  assert.ok(!fs.existsSync(path.join(root, 'storage-audit')));
+  const res = await api.request('/clean?scope=logs', {
+    method: 'POST',
+    headers: {
+      'X-Molio-Storage': 'clean',
+      'X-Molio-Preview': preview,
+      'X-User-Id': 'spoofed',
+      'X-Forwarded-For': 'spoofed',
+      Authorization: 'Bearer SECRET',
+    },
+  });
+  assert.equal(res.status, 200);
+  const { last } = (await res.json()) as StorageReport;
+  const events = trace(root);
+  assert.ok(
+    events.every((e, i) => e.id === last!.id && e.seq === i + 1 && Number.isFinite(Date.parse(e.at))),
+  );
+  assert.equal(events[0].trigger, 'manual');
+  assert.equal(events[0].scope, 'logs');
+  assert.equal(events[0].sessionUserId, 'session-123');
+  assert.equal(events[0].sessionStale, true);
+  assert.equal(events[0].osUser, os.userInfo().username);
+  assert.deepEqual(
+    events.map((e) => e.event),
+    ['begin', 'intent', 'deleted', 'intent', 'deleted', 'completed'],
+  );
+  assert.equal(events[2].file, old);
+  assert.equal(events[2].bytes, logBytes);
+  assert.equal(events[4].file, path.dirname(old));
+  assert.doesNotMatch(JSON.stringify(events), /hidden@example|SECRET|test-only private content|spoofed/);
+});
+
+test('audit: a failed intent flush stops the whole sweep, but turning cleanup off still works', async (t) => {
+  const { root, log, service } = fixture(t);
+  const first = log(10),
+    second = log(9);
+  const api = storageRoutes(service);
+  const { preview } = await service.report();
+  let count = 0;
+  const flush = fs.fsyncSync;
+  t.mock.method(fs, 'fsyncSync', (fd: number) => {
+    if (++count >= 2) throw Object.assign(Error('full'), { code: 'ENOSPC' });
+    flush(fd);
+  });
+  const res = await api.request('/clean?scope=logs', {
+    method: 'POST',
+    headers: { 'X-Molio-Storage': 'clean', 'X-Molio-Preview': preview },
+  });
+  assert.equal(res.status, 507);
+  assert.ok(fs.existsSync(first) && fs.existsSync(second));
+  assert.deepEqual(
+    trace(root).map((e) => e.event),
+    ['begin', 'intent'],
+  );
+  const toggle = await api.request('/auto', { method: 'PUT', body: JSON.stringify({ enabled: false }) });
+  assert.equal(toggle.status, 200);
+  assert.equal(service.enabled, false);
+  assert.equal(
+    (await api.request('/auto', { method: 'PUT', body: JSON.stringify({ enabled: true }) })).status,
+    507,
+  );
+  assert.equal(service.enabled, false);
+});
+
+test('audit: failure after unlink leaves an unresolved intent and prevents any further deletion', async (t) => {
+  const { root, log, service } = fixture(t);
+  const first = log(10),
+    second = log(9);
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (target: number, line: string) => {
+    if (typeof target === 'number' && line.includes('"event":"deleted"')) throw Error('out of space');
+    write(target, line);
+  });
+  await assert.rejects(service.clean(false, Date.now(), 'logs'), /audit/i);
+  assert.ok(!fs.existsSync(first) && fs.existsSync(second));
+  assert.deepEqual(
+    trace(root).map((e) => e.event),
+    ['begin', 'intent'],
+  );
+  assert.equal(trace(root)[1].file, first);
+});
+
+test('audit: post-intent revalidation blocks swapped files and records a failed unlink separately', async (t) => {
+  const { root, log, service, write } = fixture(t);
+  const first = log(10),
+    second = log(9);
+  const flush = fs.fsyncSync;
+  let count = 0;
+  t.mock.method(fs, 'fsyncSync', (fd: number) => {
+    flush(fd);
+    if (++count === 2) write(first, 'my replacement');
+  });
+  t.mock.method(fs, 'unlinkSync', (file: string) => {
+    assert.equal(file, second);
+    throw Object.assign(Error('locked'), { code: 'EBUSY' });
+  });
+  const result = await service.clean(false, Date.now(), 'logs');
+  assert.equal(result?.bytes, 0);
+  assert.equal(result?.failed, 2);
+  assert.equal(fs.readFileSync(first, 'utf8'), 'my replacement');
+  assert.ok(fs.existsSync(second));
+  const events = trace(root);
+  assert.ok(events.some((e) => e.event === 'skipped' && e.file === first));
+  assert.ok(events.some((e) => e.event === 'failed' && e.file === second && e.code === 'EBUSY'));
+  assert.ok(!events.some((e) => e.event === 'deleted'));
+});
+
+test('audit: a full or linked audit file blocks automatic cleanup and preserves prior evidence', async (t) => {
+  const { root, log, service, write } = fixture(t);
+  const first = log(9);
+  const file = write(path.join(root, 'storage-audit/daemon.jsonl'), 'previous evidence');
+  const second = path.join(root, 'other.txt');
+  fs.linkSync(file, second);
+  await assert.rejects(service.clean(false), /audit/i);
+  assert.equal(fs.readFileSync(second, 'utf8'), 'previous evidence');
+  fs.unlinkSync(second);
+  fs.truncateSync(file, 64 * 1024 ** 2);
+  await assert.rejects(service.clean(false), /audit/i);
+  assert.ok(fs.existsSync(first));
+});
+
+test('unidentified .part files and resumable fragments without installed copies are protected', async (t) => {
+  const { root, service, write } = fixture(t);
+  const dir = path.join(root, 'models/Xenova/bge-small-zh-v1.5');
+  const fragment = write(path.join(dir, 'config.json.part'), 'private text');
+  const incomplete = write(path.join(dir, 'tokenizer.json.part'), 'incomplete');
+  write(path.join(dir, 'config.json'), 'a'.repeat(716));
+  await service.clean(false, Date.now() + 9 * DAY);
+  await service.clean(true, Date.now() + 10 * DAY, 'downloads');
+  assert.equal(fs.readFileSync(fragment, 'utf8'), 'private text');
+  assert.equal(fs.readFileSync(incomplete, 'utf8'), 'incomplete');
+});
+
+test('actual page render: changed PDF retains the image, verified original allows reclamation', async (t) => {
+  if (spawnSync('python', ['-c', 'import fitz']).status !== 0) return t.skip('PyMuPDF unavailable');
+  const { service, write, vault, root } = fixture(t);
+  const pdf = path.join(vault, 'book.pdf');
+  const made = spawnSync('python', [
+    '-c',
+    'import fitz,sys; d=fitz.open(); d.new_page(); d.save(sys.argv[1])',
+    pdf,
+  ]);
+  assert.equal(made.status, 0, String(made.stderr));
+  const contents = fs.readFileSync(pdf);
+  const base = path.join(vault, '.molio/wiki-build');
+  const job = randomUUID();
+  const dir = path.join(base, 'jobs', job);
+  const lock = write(path.join(base, 'LOCK'), JSON.stringify({ job }));
+  write(path.join(dir, 'job.json'), JSON.stringify({ job, started: new Date().toISOString() }));
+  write(path.join(vault, 'wiki/INDEX.md'), 'index');
+  const r = spawnSync(process.execPath, [
+    path.resolve('src/tools/skills/wiki-build/scripts/media.mjs'),
+    'pages',
+    pdf,
+    'book',
+    '--vault',
+    vault,
+  ]);
+  assert.equal(r.status, 0, String(r.stderr));
+  const img = path.join(dir, 'pages/book/page-001.png');
+  const manifestHash = createHash('sha256')
+    .update(fs.readFileSync(path.join(dir, 'generated.jsonl')))
+    .digest('hex');
+  write(path.join(dir, 'complete.json'), JSON.stringify({ job, completedAt: Date.now(), manifestHash }));
+  fs.unlinkSync(lock);
+  write(pdf, 'unrelated');
+  await service.clean(false);
+  assert.ok(fs.existsSync(img));
+  fs.writeFileSync(pdf, contents);
+  await service.clean(false);
+  assert.ok(!fs.existsSync(img));
+  assert.deepEqual(fs.readFileSync(pdf), contents);
+  assert.ok(
+    trace(root).some((row) => row.event === 'deleted' && row.file === img && row.kept === 'book.pdf'),
+  );
+});
+
+test('audit: unexpected files, torn records and mid-operation rotation cannot be silently appended to', async (t) => {
+  const { root, log, service, write } = fixture(t);
+  const old = log(9);
+  const file = write(path.join(root, 'storage-audit/daemon.jsonl'), 'not a Molio audit log\n');
+  await assert.rejects(service.clean(false), /audit/i);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'not a Molio audit log\n');
+  fs.renameSync(file, file + '.other');
+  const flush = fs.fsyncSync;
+  let writes = 0;
+  const hook = t.mock.method(fs, 'fsyncSync', (fd: number) => {
+    flush(fd);
+    if (++writes === 1) fs.renameSync(file, file + '.rotated');
+  });
+  await assert.rejects(service.clean(false), /audit/i);
+  hook.mock.restore();
+  fs.renameSync(file + '.rotated', file);
+  fs.appendFileSync(file, '{"interrupted"');
+  await assert.rejects(service.clean(false), /audit/i);
+  assert.ok(fs.existsSync(old));
+});
+
+test('historical duplicate is protected when a published link has percent-encoded letters', async (t) => {
+  const { service, vault, write } = fixture(t);
+  const file = write(path.join(vault, '.molio/docling/page.png'), 'image');
+  write(path.join(vault, 'wiki/images/fig.png'), 'image');
+  write(path.join(vault, 'wiki/INDEX.md'), '[source](../%2em%6Flio/docling/page.png)');
+  assert.equal((await service.legacy()).items.length, 0);
+  assert.ok(fs.existsSync(file));
+});
+
+test('an appended note is protected and unknown logs cannot push a recent run over budget', async (t) => {
+  const { root, log } = fixture(t);
+  const recent = log(2);
+  const mixed = log(0);
+  fs.appendFileSync(mixed, 'personal notes\n');
+  const audit = new CleanupAudit(root, 'logs', { trigger: 'automatic' });
+  audit.write('begin');
+  const sweep = new Sweep(Date.now(), () => true, false, undefined, audit);
+  await sweepLogs(root, sweep, () => false, logBytes);
+  assert.ok(fs.existsSync(recent) && fs.existsSync(mixed));
+  const expired = new Sweep(Date.now() + 10 * DAY, () => true, false, undefined, audit);
+  await sweepLogs(root, expired, () => false);
+  assert.equal(fs.readFileSync(mixed, 'utf8'), logLine + 'personal notes\n');
+  assert.ok(!fs.existsSync(recent));
+  assert.equal(
+    trace(root).find((e) => e.event === 'deleted' && e.file === recent).hash,
+    createHash('sha256').update(logLine).digest('hex'),
+  );
 });
