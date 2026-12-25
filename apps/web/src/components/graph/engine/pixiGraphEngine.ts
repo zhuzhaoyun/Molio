@@ -354,6 +354,9 @@ export class PixiGraphEngine {
   private colorBy: ColorByMode = 'community';
   /** 社区编号 → 当前主题调色板下标 */
   private communityPaletteIdx = new Map<number, number>();
+  /** 缓存的社区级键与跨社区边权重（setData 计算一次，主题切换零重跑 Louvain/全量边 map） */
+  private cachedCommRanks = new Map<string, number>();
+  private cachedCommEdges: Array<{ source: string; target: string; weight: number }> = [];
   /** trunk 模式顶层簇 id → 当前主题调色板颜色（CIELAB 相邻避碰） */
   private trunkColorMap = new Map<string, string>();
 
@@ -935,7 +938,7 @@ export class PixiGraphEngine {
     this.links = simLinks;
 
     this.recomputeAdjacency();
-    this.recomputeColors();
+    this.recomputeCommunities();
     if (this.large) {
       // 场景首次落位用社区分区。仅在同一大图刷新时沿用现有节点位置。
       placeLargeGraph(this.nodes, this.adjacency, this.groups, this.forces, this.nodeScale);
@@ -1128,8 +1131,8 @@ export class PixiGraphEngine {
       this.theme = style.theme;
       this.app.renderer.background.color = style.theme.bg;
       for (const label of this.labelsLayer.children) label.style.fill = style.theme.label;
-      // 浅/深主题调色板不同，切换主题时重算社区与 trunk 簇的避碰配色
-      this.recomputeColors();
+      // 浅/深主题调色板不同，切换主题时只重算社区与 trunk 簇的调色板下标（不重跑 Louvain/全量边 map）
+      this.recomputePalette();
       // P0-1 失效协议：redrawAllNodes 只重写节点 Graphics 上下文与 l.color，不触发
       // 渲染——空闲帧会停在旧配色，必须自己标脏（选中环边框色也换了）
       this.edgesDirty = true; // 边色随边重画生效
@@ -1447,7 +1450,7 @@ export class PixiGraphEngine {
         dot.destroy();
       }
       const gfx = new Sprite({ texture: this.dotTexture, anchor: 0.5, eventMode: 'none' });
-      gfx.tint = n.dead ? this.theme.deadNode : nodeColorFor(n.nodeType, n.linkCount, this.theme);
+      gfx.tint = this.colorOfNode(n);
       gfx.scale.set(n.radius / 32);
       this.nodesLayer.addChild(gfx);
       return { key: n.id, degree: this.adjacency.get(n.id)?.size ?? 0, simulationData: n,
@@ -1530,25 +1533,16 @@ export class PixiGraphEngine {
    * 簇色 alpha 0.85）；canvas y-down 下递增角即顺时针，end>start 正向 arc 直接消费。
    */
   /**
-   * 分层社区配色（trunk 视图 / 详情图互不混用）：
-   * - trunk 模式：用当前主题调色板 + 簇间聚合边（含权重）给顶层簇做 CIELAB 避碰配色；
-   * - 详情/全量图：优先复用后端 `this.groups`（Louvain 社区划分），无后端分组时再跑前端轻量 Louvain；
-   *   规模 < 3 的碎社区标记为 -1，回落节点类型色，避免「碎彩纸」观感。
+   * 社区归属与跨社区边聚合（仅在数据集变化时执行一次）：
+   * - 详情/全量图优先复用后端 `this.groups`（Louvain 社区划分），无后端分组时再跑前端轻量 Louvain；
+   * - 规模 < 3 的碎社区标记为 -1，回落节点类型色，避免「碎彩纸」观感；
+   * - 缓存社区级节点映射与聚合边权重，主题切换时仅需调用 `recomputePalette()`。
    */
-  private recomputeColors(): void {
-    const palette = this.theme.communityPalette;
+  private recomputeCommunities(): void {
     if (this.trunkMode && this.trunkSceneRef) {
-      this.trunkColorMap.clear();
-      const clusters = [...this.trunkSceneRef.clusters].sort((a, b) => b.size - a.size || a.id.localeCompare(b.id));
-      const commMap = new Map<string, number>();
-      clusters.forEach((c, idx) => commMap.set(c.id, idx));
-      const assign = assignCommunityColors(commMap, this.trunkSceneRef.links, palette);
-      for (const [id, rank] of commMap) {
-        const idx = assign.get(rank);
-        if (idx !== undefined && palette[idx]) {
-          this.trunkColorMap.set(id, palette[idx]!);
-        }
-      }
+      this.cachedCommRanks = new Map();
+      this.cachedCommEdges = [];
+      this.recomputePalette();
       return;
     }
 
@@ -1574,11 +1568,54 @@ export class PixiGraphEngine {
       }
     }
 
+    const ranks = new Map<string, number>();
     for (const n of this.nodes) {
-      n.community = commMap.get(n.id) ?? -1;
+      const c = commMap.get(n.id) ?? -1;
+      n.community = c;
+      if (c >= 0) ranks.set(String(c), c);
     }
-    const edgeInputs = this.links.map((l) => ({ source: l.source.id, target: l.target.id }));
-    this.communityPaletteIdx = assignCommunityColors(commMap, edgeInputs, palette);
+
+    const pairWeights = new Map<string, { source: string; target: string; weight: number }>();
+    for (const l of this.links) {
+      const a = commMap.get(l.source.id) ?? -1;
+      const b = commMap.get(l.target.id) ?? -1;
+      if (a < 0 || b < 0 || a === b) continue;
+      const lo = a < b ? a : b;
+      const hi = a < b ? b : a;
+      const key = `${lo}:${hi}`;
+      const existing = pairWeights.get(key);
+      if (existing) existing.weight++;
+      else pairWeights.set(key, { source: String(lo), target: String(hi), weight: 1 });
+    }
+
+    this.cachedCommRanks = ranks;
+    this.cachedCommEdges = [...pairWeights.values()];
+    this.recomputePalette();
+  }
+
+  /**
+   * 调色板映射（纯社区级计算，主题切换时零重跑 Louvain、零全量边 map）：
+   * - trunk 模式：用当前主题调色板 + 簇间聚合边（含权重）给顶层簇做 CIELAB 避碰配色；
+   * - 详情/全量图：直接消费缓存的社区级键与聚合边权重。
+   */
+  private recomputePalette(): void {
+    const palette = this.theme.communityPalette;
+    if (this.trunkMode && this.trunkSceneRef) {
+      this.trunkColorMap.clear();
+      const clusters = [...this.trunkSceneRef.clusters].sort((a, b) => b.size - a.size || a.id.localeCompare(b.id));
+      const commMap = new Map<string, number>();
+      clusters.forEach((c, idx) => commMap.set(c.id, idx));
+      const assign = assignCommunityColors(commMap, this.trunkSceneRef.links, palette);
+      for (const [id, rank] of commMap) {
+        const idx = assign.get(rank);
+        if (idx !== undefined && palette[idx]) {
+          this.trunkColorMap.set(id, palette[idx]!);
+        }
+      }
+      return;
+    }
+
+    this.communityPaletteIdx = assignCommunityColors(this.cachedCommRanks, this.cachedCommEdges, palette);
   }
 
   private colorOfNode(n: SimNode): string {
@@ -1744,8 +1781,7 @@ export class PixiGraphEngine {
   private redrawAllNodes(): void {
     for (const n of this.nodeRenderData) {
       if (n.gfx instanceof Sprite) {
-        const d = n.simulationData;
-        n.gfx.tint = d.dead ? this.theme.deadNode : nodeColorFor(d.nodeType, d.linkCount, this.theme);
+        n.gfx.tint = this.colorOfNode(n.simulationData);
         continue;
       }
       n.gfx.clear();

@@ -53,8 +53,6 @@ export interface ThemeColors {
   label: string;
   deadNode: string;
   dimmed: string;
-  /** 节点描边色：白底上彩色小圆点容易被「洗白」，一圈同色系深色描边把节点从背景里勾出来 */
-  nodeStroke: string;
   /** 社区着色调色板（Louvain / trunk 簇配色共用）；浅色/深色主题各一套 */
   communityPalette: string[];
 }
@@ -127,7 +125,6 @@ export const LIGHT_THEME: ThemeColors = {
   label: '#6B6B6B',
   deadNode: '#D4D4D4',
   dimmed: 'rgba(0,0,0,0.04)',
-  nodeStroke: 'rgba(0,0,0,0.22)',
   communityPalette: COMMUNITY_PALETTE_LIGHT,
 };
 
@@ -144,7 +141,6 @@ export const DARK_THEME: ThemeColors = {
   label: '#9CA3AF',
   deadNode: '#4A5360',
   dimmed: '#1A1D2A',
-  nodeStroke: 'rgba(255,255,255,0.20)',
   communityPalette: COMMUNITY_PALETTE_DARK,
 };
 

@@ -268,7 +268,9 @@ export function louvainCommunities(ids: string[], edges: EdgeLike[]): Map<string
 
     let moved = false;
     let movedInPass = true;
-    while (movedInPass) {
+    const MAX_PASSES = 100;
+    let pass = 0;
+    while (movedInPass && pass++ < MAX_PASSES) {
       movedInPass = false;
       for (let i = 0; i < size; i++) {
         const ci = comm[i]!;
@@ -341,11 +343,19 @@ export function louvainCommunities(ids: string[], edges: EdgeLike[]): Map<string
 // ── 社区配色（CIELAB 感知距离贪心避碰）──
 
 function hexToLab(hex: string): readonly [number, number, number] {
+  let raw = hex.trim();
+  if (raw.startsWith('#')) raw = raw.slice(1);
+  if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+    raw = raw[0]! + raw[0]! + raw[1]! + raw[1]! + raw[2]! + raw[2]!;
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(raw)) {
+    return [0, 0, 0];
+  }
   const chan = (i: number) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    const c = parseInt(raw.slice(i, i + 2), 16) / 255;
     return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   };
-  const [r, g, b] = [chan(1), chan(3), chan(5)];
+  const [r, g, b] = [chan(0), chan(2), chan(4)];
   const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
   const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;

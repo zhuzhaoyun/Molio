@@ -912,7 +912,7 @@ export function GraphPage({
         title,
         meta: metaLine,
         topics: topicsLine,
-        legend: scene ? [] : legend,
+        legend: scene || settings.colorBy === 'community' ? [] : legend,
         watermark: EXPORT_WATERMARK,
         ink: cardInkFor(themeColors.bg),
         bg: themeColors.bg,
@@ -1445,7 +1445,7 @@ export function GraphPage({
             }}
             onReset={resetSettings}
             onClose={() => setShowSettings(false)}
-            trunkActive={trunkView.active}
+            trunkActive={trunkView.active && activeScene !== null}
             availableTypes={graphData.nodes
               .map(n => n.nodeType)
               .filter((t): t is string => !!t)}

@@ -404,4 +404,13 @@ describe('assignCommunityColors', () => {
     assert.deepStrictEqual([0, 1, 2].map((c) => assign.get(c)), [0, 2, 1]);
     assert.strictEqual(assign.get(3), 0);
   });
+
+  it('handles #RGB shorthand and invalid hex strings without NaN crashes', () => {
+    const comm = new Map([['a', 0], ['b', 1], ['c', 2]]);
+    const assign = assignCommunityColors(comm, [{ source: 'a', target: 'b', weight: 2 }], ['#000', '#FFF', 'not-a-hex']);
+    assert.strictEqual(assign.size, 3);
+    for (const idx of assign.values()) {
+      assert.ok(idx >= 0 && idx < 3, `expected valid palette index, got ${idx}`);
+    }
+  });
 });

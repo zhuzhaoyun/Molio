@@ -95,12 +95,17 @@ export function GraphSettingsPanel({
   const typeGroups = getTypeGroupOptions(availableTypes);
   const allTypeKeys = typeGroups.flatMap((g) => g.keys);
 
-  const isGroupVisible = (opt: TypeGroupOption) =>
-    settings.visibleTypes.length === 0 || opt.keys.some((k) => settings.visibleTypes.includes(k));
+  const getGroupSelectionState = (opt: TypeGroupOption): 'all' | 'some' | 'none' => {
+    if (settings.visibleTypes.length === 0) return 'all';
+    const matched = opt.keys.filter((k) => settings.visibleTypes.includes(k)).length;
+    if (matched === 0) return 'none';
+    return matched === opt.keys.length ? 'all' : 'some';
+  };
 
   const toggleGroup = (opt: TypeGroupOption) => {
     const keySet = new Set(opt.keys);
-    if (isGroupVisible(opt)) {
+    const state = getGroupSelectionState(opt);
+    if (state === 'all') {
       const base = settings.visibleTypes.length === 0 ? allTypeKeys : settings.visibleTypes;
       onUpdateSettings({ visibleTypes: base.filter((k) => !keySet.has(k)) });
     } else {
@@ -133,17 +138,33 @@ export function GraphSettingsPanel({
             {typeGroups.length > 0 && (
               <div className="graph-settings__group">
                 <div className="graph-settings__group-title">按类型筛选</div>
-                {typeGroups.map((opt) => (
-                  <label key={opt.group} className="graph-settings__checkbox">
-                    <input
-                      type="checkbox"
-                      checked={isGroupVisible(opt)}
-                      onChange={() => toggleGroup(opt)}
-                    />
-                    <span className="graph-settings__checkbox-dot" style={{ background: opt.color }} />
-                    <span>{opt.label}</span>
-                  </label>
-                ))}
+                {typeGroups.map((opt) => {
+                  const state = getGroupSelectionState(opt);
+                  return (
+                    <label
+                      key={opt.group}
+                      className="graph-settings__checkbox"
+                      title={state === 'some' ? '当前仅显示该大类中的部分类型，点击可全选' : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={state === 'all'}
+                        aria-checked={state === 'some' ? 'mixed' : state === 'all'}
+                        ref={(el) => {
+                          if (el) el.indeterminate = state === 'some';
+                        }}
+                        onChange={() => toggleGroup(opt)}
+                      />
+                      <span
+                        className="graph-settings__checkbox-dot"
+                        style={{ background: opt.color, opacity: state === 'some' ? 0.55 : 1 }}
+                      />
+                      <span style={state === 'some' ? { opacity: 0.75 } : undefined}>
+                        {opt.label}{state === 'some' ? '（部分）' : ''}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             )}
 

@@ -45,6 +45,7 @@ describe('DEFAULT_SETTINGS', () => {
     assert.strictEqual(DEFAULT_SETTINGS.showDeadLinks, true);
     assert.deepStrictEqual(DEFAULT_SETTINGS.visibleTypes, []);
     assert.strictEqual(DEFAULT_SETTINGS.globalView, 'trunk', '默认枝干（设计 §4.2）');
+    assert.strictEqual(DEFAULT_SETTINGS.colorBy, 'community', '默认按社区着色');
   });
 
   it('should have a deep copy of DEFAULT_FORCE_PARAMS', () => {
@@ -175,6 +176,16 @@ describe('migrateSettings', () => {
   it('v7 globalView=full 原样保留（显式选择必须尊重）', () => {
     const s = migrateSettings({ version: 7, globalView: 'full' } as Partial<GraphSettings>);
     assert.strictEqual(s.globalView, 'full');
+  });
+
+  it('colorBy 缺失/非法回退 community，合法值保留', () => {
+    assert.strictEqual(migrateSettings({ version: 7 } as Partial<GraphSettings>).colorBy, 'community');
+    assert.strictEqual(
+      migrateSettings({ version: 7, colorBy: 'invalid' as unknown as GraphSettings['colorBy'] }).colorBy,
+      'community',
+    );
+    assert.strictEqual(migrateSettings({ version: 7, colorBy: 'type' }).colorBy, 'type');
+    assert.strictEqual(migrateSettings({ version: 7, colorBy: 'community' }).colorBy, 'community');
   });
 });
 
