@@ -85,14 +85,15 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    - **超长源文件（>1.5MB）**：严格按 `references/large-source.md` 执行（`build-lock acquire` → `prep.mjs` → L1 `digests` → 分块审 `curation-<x>.tsv` → `curate.mjs split` → 分批建页 → `verify-drafts.mjs` → `place.mjs` → 主 agent 写 `comparisons/`）。
 5. **确定性对账门禁（全部必须 exit 0）**：
    ```bash
-   # 自动补链并导出词中保护跳过的漏链候选（复核本次构建页条目后重跑 deadcheck）
+   # 普通规模直接运行；超长管线已在 references/large-source.md 步骤 7 带 --batches 跑过时勿重复运行覆盖清单
    node "<skill_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"
    node "<skill_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
    node "<skill_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
    # 含图库必加：
    node "<skill_dir>/scripts/media.mjs" check --vault "<vault_path>"
    ```
-   发现死链、裂图或 CJK 加粗失效必须修复后重跑直至 exit 0。
+   - **漏链候选构建内复核（硬性）**：打开候选清单（普通规模为 `.molio/wiki-build/linkpass-candidates.json`，超长管线为 `<workDir>/linkpass-candidates.json`），仅复核**本次构建涉及的页面**——确认在讨论目标页面就在首次出现处手工补 `[[ ]]`，泛用词略过；不要为了零候选乱补，多源文件连续构建时留到最后一次统一复核。补链后重跑 `linkpass` → `deadcheck`。剩余未补候选不阻塞门禁。
+   - 发现死链、裂图或 CJK 加粗失效必须修复后重跑直至 exit 0。
 6. **同步根索引、日志与热缓存**：
    - 创建或更新根 `wiki/INDEX.md`，运行脚本自动校准各目录页数并对账：
      ```bash

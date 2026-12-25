@@ -120,7 +120,7 @@ function parseArgs(argv) {
     else if (a === '--no-cjk-guard') opts.cjkGuard = false;
     else if (a === '--candidates') {
       const val = argv[++i];
-      if (!val || val.startsWith('--')) { usage(); process.exit(2); }
+      if (!val || val.startsWith('-')) { usage(); process.exit(2); }
       opts.candidates = val;
     }
     else if (a === '--help' || a === '-h') { usage(); process.exit(0); }
@@ -155,6 +155,12 @@ function main() {
     const out = path.resolve(opts.candidates);
     if (fs.existsSync(out) && fs.statSync(out).isDirectory()) {
       process.stderr.write(`linkpass: candidates path is a directory: ${out}\n`);
+      process.exit(2);
+    }
+    try {
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+    } catch (err) {
+      process.stderr.write(`linkpass: cannot prepare candidates directory: ${err.message}\n`);
       process.exit(2);
     }
   }

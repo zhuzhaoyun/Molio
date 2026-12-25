@@ -114,7 +114,7 @@ node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<
 node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
 ```
 
-- **linkpass CJK 词中防护**：≤3 字中文名/别名前后紧贴汉字时自动跳过不包（防“神经网络”包出 `[[网络]]`）。跳过的首次出现会导出到 `<workDir>/linkpass-candidates.json` 供按需复核（不阻塞门禁）。若遇到“前面是空格/标点、后面跟汉字”的前缀粘连（如 `第六章 平面向量` 被包成 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 写入 `{"平面": ["向"], "对数": ["学"]}` 后重跑即可消除。
+- **linkpass CJK 词中防护与漏链复核（硬性）**：≤3 字中文名/别名前后紧贴汉字时自动跳过不包（防“神经网络”包出 `[[网络]]`）。跳过的首次出现会导出到 `<workDir>/linkpass-candidates.json`；构建结束前主 agent 必须复核**本次构建涉及的页面**条目（确认讨论目标页则手工补 `[[ ]]`，泛用词略过；不要为了零候选乱补，多源连续构建时留到最后一次统一复核），补链后重跑 `linkpass` → `deadcheck`，剩余未补候选不阻塞门禁。已完成本步骤后，`SKILL.md` 步骤 5 勿再重复运行不带 `--batches` 的 `linkpass`。若遇到“前面是空格/标点、后面跟汉字”的前缀粘连（如 `第六章 平面向量` 被包成 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 写入 `{"平面": ["向"], "对数": ["学"]}` 后重跑即可消除。
 - **deadcheck**：exit 0 才算通过。有死链必须补页（含引文/frontmatter 内的死链，补占位 stub）或改写链接后重跑直至 exit 0。
 
 ---

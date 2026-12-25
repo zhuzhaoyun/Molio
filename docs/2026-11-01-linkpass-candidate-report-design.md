@@ -33,9 +33,9 @@
 
 ## 何时复核：构建内为主，巡检兜底
 
-- **构建内（主战场，硬性）**：`wiki-build` 步骤 5 的 `linkpass` 直接带 `--candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"` 导出清单（超长源文件见 `references/large-source.md` 步骤 7，使用 `<workDir>/linkpass-candidates.json` 与同行的 `--batches "<workDir>/batches"` 对齐，避开 `scanLegacy` 的 `retained` 统计），构建结束前主 agent 复核**本次构建涉及的页面**的条目——确认在讨论目标页面就手工补链，泛用词略过；复核后重跑 linkpass → deadcheck。剩余未补候选不阻塞构建，汇报里写明复核数与补链数。
-- **巡检兜底（wiki-lint）**：`wiki-lint` 标准检查步骤第 2 步子命令 `# 5)` 用 `--dry-run --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"` 导出全库清单，复核老页面和历史构建留下的条目；lint 只出「建议补链」，不直接改页面正文。
-- **`#492` 存储清理兼容**：`wiki-build` / `wiki-lint` 写入的 `.molio/wiki-build/linkpass-candidates.json` 为可覆写单文件报告，不会被 `#492` 误删或阻塞清理，但会被 `scanLegacy` 计入 `retained`。
+- **构建内（主战场，硬性）**：`wiki-build` 步骤 5（普通规模导出到 `<vault_path>/.molio/wiki-build/linkpass-candidates.json`）或超长管线 `references/large-source.md` 步骤 7（导出到 `<workDir>/linkpass-candidates.json`，完成后步骤 5 勿再重复运行不带 `--batches` 的 `linkpass`），构建结束前主 agent 复核**本次构建涉及的页面**的条目——确认在讨论目标页面就手工补链，泛用词略过；复核后重跑 linkpass → deadcheck。剩余未补候选不阻塞构建，汇报里写明复核数与补链数。
+- **巡检兜底（wiki-lint）**：`wiki-lint` 标准检查步骤第 2 步子命令 `# 5)` 使用独立文件名 `<vault_path>/.molio/wiki-build/lint-linkpass-candidates.json`（避免覆盖构建期尚未复核完的清单），用 `--dry-run --candidates` 导出全库清单，复核老页面和历史构建留下的条目；lint 只出「建议补链」，不直接改页面正文。
+- **`#492` 存储清理兼容**：`.molio/wiki-build/linkpass-candidates.json` 与 `lint-linkpass-candidates.json` 为可覆写单文件报告，不会被 `#492` 误删或阻塞清理，但会被 `scanLegacy` 计入 `retained`；`<workDir>/linkpass-candidates.json` 不经 `capture` 登记、不会被误删或计入 `retained`，会随 job 目录保留。
 
 这样新产生的漏链在构建当场处理完，不会攒到下一次巡检；lint 负责长期积压。
 
