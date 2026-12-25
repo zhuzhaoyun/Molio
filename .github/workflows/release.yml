@@ -11,17 +11,34 @@ on:
         description: "版本号 (如 0.2.0-beta.1)"
         required: true
         type: string
+      source_sha:
+        description: "可选，固定完整的 main 提交号。默认使用工作流所在提交"
+        required: false
+        type: string
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  RELEASE_SOURCE: ${{ inputs.source_sha || github.sha }}
 
 jobs:
+  validate-release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version before allocating desktop runners
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/release-version.mjs
+
   # ── Smoke test: build unpacked app → launch → verify daemon + UI ──
   smoke-test:
+    needs: validate-release
     name: Smoke test (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -45,6 +62,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SOURCE }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -221,6 +240,8 @@ jobs:
 
   # ── Build & publish (only if smoke test passes) ──────────────────
   build:
+    permissions:
+      contents: write
     needs: smoke-test
     strategy:
       fail-fast: false
@@ -251,6 +272,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check out the same source used for smoke tests
+        shell: bash
+        run: |
+          cp scripts/release-version.mjs "$RUNNER_TEMP/release-version.mjs"
+          git checkout --detach "$RELEASE_SOURCE"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -265,17 +293,13 @@ jobs:
       - name: Build all packages
         run: pnpm build
 
-      - name: Derive version
+      - name: Check release version
         id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            version=$(echo "${{ inputs.version }}" | xargs)
-          else
-            raw=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-            version=${raw#v}
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        run: node "$RUNNER_TEMP/release-version.mjs" --pin-tag
 
       - name: Package Desktop installer
         working-directory: apps/desktop
@@ -411,6 +435,9 @@ jobs:
 
   # ── Upload release assets to Alibaba Cloud OSS (China mirror) ──
   upload-oss:
+    permissions:
+      contents: read
+      id-token: write
     name: Upload to Alibaba Cloud OSS
     needs: build
     runs-on: ubuntu-latest
@@ -419,17 +446,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Derive version
+      - name: Check release version
         id: version
-        shell: bash
-        run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            version=$(echo "${{ inputs.version }}" | xargs)
-          else
-            raw=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
-            version=${raw#v}
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/release-version.mjs --require-tag
 
       - name: Download release assets from GitHub
         env:
@@ -452,44 +473,25 @@ jobs:
           ALIYUN_ROLE_ARN: ${{ vars.ALIYUN_ROLE_ARN }}
           ALIYUN_OIDC_PROVIDER_ARN: ${{ vars.ALIYUN_OIDC_PROVIDER_ARN }}
         run: |
-          # Get OIDC token from GitHub
-          echo "::group::OIDC Token Request"
-          export ID_TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.aliyuncs.com" | jq -r '.value')
-          if [ -z "$ID_TOKEN" ] || [ "$ID_TOKEN" = "null" ]; then
-            echo "❌ Failed to get OIDC token from GitHub"
-            exit 1
-          fi
-          echo "✅ OIDC token obtained (${#ID_TOKEN} chars)"
-          echo "::endgroup::"
-
-          # Call STS AssumeRoleWithOIDC via Python SDK with OIDC credential type
-          echo "::group::STS AssumeRoleWithOIDC"
+          set -euo pipefail
           pip install -q alibabacloud_sts20150401 alibabacloud_credentials
-          python3 scripts/sts_oidc.py \
-            --role-arn "${ALIYUN_ROLE_ARN}" \
-            --oidc-provider-arn "${ALIYUN_OIDC_PROVIDER_ARN}" \
-            --session-name "github-actions-${{ github.run_id }}" \
-            > /tmp/sts_output.json
-          CREDENTIALS=$(cat /tmp/sts_output.json)
-          echo "STS response: $CREDENTIALS"
-          echo "::endgroup::"
-
-          # Extract credentials
-          AK_ID=$(echo "$CREDENTIALS" | jq -r '.AccessKeyId')
-          AK_SECRET=$(echo "$CREDENTIALS" | jq -r '.AccessKeySecret')
-          STS_TOKEN=$(echo "$CREDENTIALS" | jq -r '.SecurityToken')
-
-          if [ -z "$AK_ID" ] || [ "$AK_ID" = "null" ]; then
-            echo "❌ Failed to extract credentials from STS response"
-            echo "Raw response: $CREDENTIALS"
-            exit 1
-          fi
-          echo "✅ STS credentials obtained"
-
-          # Persist for subsequent steps
-          echo "OSS_ACCESS_KEY_ID=$AK_ID" >> $GITHUB_ENV
-          echo "OSS_ACCESS_KEY_SECRET=$AK_SECRET" >> $GITHUB_ENV
-          echo "OSS_SECURITY_TOKEN=$STS_TOKEN" >> $GITHUB_ENV
+          ID_TOKEN=$(curl -fsS --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.aliyuncs.com" | jq -er '.value | strings | select(length > 0)')
+          echo "::add-mask::$ID_TOKEN"
+          CREDENTIALS=$(ID_TOKEN="$ID_TOKEN" python3 scripts/sts_oidc.py \
+            --role-arn "$ALIYUN_ROLE_ARN" \
+            --oidc-provider-arn "$ALIYUN_OIDC_PROVIDER_ARN" \
+            --session-name "github-actions-${{ github.run_id }}")
+          AK_ID=$(jq -er '.AccessKeyId | strings | select(length > 0)' <<< "$CREDENTIALS")
+          AK_SECRET=$(jq -er '.AccessKeySecret | strings | select(length > 0)' <<< "$CREDENTIALS")
+          STS_TOKEN=$(jq -er '.SecurityToken | strings | select(length > 0)' <<< "$CREDENTIALS")
+          echo "::add-mask::$AK_ID"
+          echo "::add-mask::$AK_SECRET"
+          echo "::add-mask::$STS_TOKEN"
+          {
+            echo "OSS_ACCESS_KEY_ID=$AK_ID"
+            echo "OSS_ACCESS_KEY_SECRET=$AK_SECRET"
+            echo "OSS_SECURITY_TOKEN=$STS_TOKEN"
+          } >> "$GITHUB_ENV"
 
       - name: Upload release assets to OSS
         timeout-minutes: 50
