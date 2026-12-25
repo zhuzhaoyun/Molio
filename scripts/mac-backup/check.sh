@@ -13,6 +13,10 @@ export PATH="$HOME/kit/node/bin:$HOME/kit/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export CI=true GITHUB_ACTIONS=true RUNNER_OS=macOS RUNNER_ARCH=ARM64
 export npm_config_registry=https://registry.npmjs.org PNPM_HOME="$HOME/pnpm"
 cd "$HOME/source"
+# pnpm may request policy metadata even with --offline if the verification
+# cache is missing. A different lock needs a newly reviewed template.
+test -s "$HOME/Library/Caches/pnpm/lockfile-verified.jsonl"
+/usr/bin/shasum -a 256 -c "$HOME/kit/pnpm-lock.sha256"
 test "$(node -p 'process.versions.node.split(".")[0]')" = 24
 test "$(pnpm --version)" = 11.5.0
 set -x

@@ -196,7 +196,7 @@ test('the guest runs the full hosted Mac command set, with no host network or to
     .filter(l => /^(pnpm |node |cd apps\/desktop|test [!-])/.test(l))
     .filter(l => !/package:win|mac-backup\/verify|^test .*\$\(/.test(l))
     .map(l => l.split(' || ')[0].replace(' --offline', ''));
-  assert.deepEqual(commands(sh).filter(l => !l.startsWith('test !')), commands(workflow));
+  assert.deepEqual(commands(sh.slice(sh.indexOf('set -x'))).filter(l => !l.startsWith('test !')), commands(workflow));
   assert.match(sh, /test ! -e resources\/daemon\/daemon\.js/);
   assert.match(sh, /install --offline --frozen-lockfile/);
   assert.match(sh, /sw_vers/);
@@ -414,3 +414,11 @@ for prepare, outage in [(True, False), (False, False), (False, True)]:
             assert outage and not extracted and len(chunks) == 3
 `, vm]);
   });
+
+test('offline installs must reuse the verified lock and reject dependency drift before pnpm starts', () => {
+  const script = readFileSync(new URL('../../../scripts/mac-backup/check.sh', import.meta.url), 'utf8');
+  const preflight = script.slice(0, script.indexOf('pnpm install'));
+  assert.match(preflight, /lockfile-verified\.jsonl/);
+  assert.match(preflight, /shasum -a 256 -c .*pnpm-lock\.sha256/);
+  assert.doesNotMatch(script, /minimum-release-age|ignore-scripts|--no-frozen-lockfile/);
+});

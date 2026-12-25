@@ -16,7 +16,7 @@ PR 默认使用 GitHub 托管的 macOS 15 ARM64。备用机仅处理 `zhuzhaoyun
 - 对外通信由宿主机执行。Tart 使用不转发流量的专用数据报套接字。虚拟机没有宿主机目录挂载、剪贴板、外网或内网访问，不接收宿主机环境变量、GitHub 凭证和签名材料。保留虚拟机内的回环网络供测试服务使用。
 - 每次从专用模板克隆，限制 4 核和 8 GiB 内存。正常完成、测试失败或超时后仅删除本次创建的随机命名克隆。断电等异常可能遗留克隆，需在专用目录核对，不要执行全局清理。
 - 用户登录后由本机 GitHub CLI 访问仓库，要求有读取 Actions、Checks、PR、内容及仓库变量和写入 commit status 的权限。该登录身份和本地安装目录属于信任边界。禁止向虚拟机转发令牌。请勿对外部贡献者开放。
-- 离线依赖只从已审核的主分支预热。若新增依赖未缓存，检查会失败，必须更新模板或手动重跑云端任务。禁止临时接通虚拟机网络或跳过测试。
+- 离线依赖只从已审核的主分支预热。若 pnpm-lock.yaml 变更或依赖未缓存，检查会失败，必须更新模板或手动重跑云端任务。禁止临时接通虚拟机网络或跳过测试。
 
 ## 安装及验收
 
@@ -32,13 +32,16 @@ TART="$ROOT/tart.app/Contents/MacOS/tart"
 ```
 
 2. 用独立空目录、独立 HOME、Node 24 和 pnpm 11.5.0 在可信主分支执行 `pnpm install --frozen-lockfile` 和 `pnpm build`。只打包该目录下的公开工具链、pnpm 缓存、Electron 和 SQLite 预构建包。切勿打包日常用户的 HOME、登录配置、项目源文件或已有 Git 缓存。将离线归档传入 `vm.py --prepare` 创建 `molio-ci-15` 模板。可选地在 `$ROOT/baseline.git` 放置只包含公开主分支基线、具有 main 引用的裸仓库，减少重复下载。
-归档根目录需要包含 kit/node/bin/node 及 kit/bin/pnpm。后者可用指向 ../pnpm/bin/pnpm.cjs 的相对链接。下面的示例只读取专门预热的空白用户目录 KIT_HOME，pnpm 的 PNPM_HOME 要设为该目录内的 pnpm。确认 SQLite 的 Node 和 Electron 两个预构建包都已缓存，且工具链与系统架构匹配。
+归档根目录需要包含 kit/node/bin/node 及 kit/bin/pnpm。后者可用指向 ../pnpm/bin/pnpm.cjs 的相对链接。下面的示例只读取专门预热的空白用户目录 KIT_HOME，pnpm 的 PNPM_HOME 要设为该目录内的 pnpm。确认 SQLite 的 Node 和 Electron 两个预构建包都已缓存，且工具链与系统架构匹配。仅使用独立环境中 pnpm 成功验证当前主分支锁文件后生成的原始校验缓存，不修改凭据或校验记录。在该主分支源码根目录运行下面的打包命令。
 
 ```sh
 test -n "$KIT_HOME" && test "$KIT_HOME" != "$HOME" && test -x "$KIT_HOME/kit/bin/pnpm" || exit 1
 umask 077
+test -s "$KIT_HOME/Library/Caches/pnpm/lockfile-verified.jsonl" || exit 1
+shasum -a 256 pnpm-lock.yaml > "$KIT_HOME/kit/pnpm-lock.sha256"
 COPYFILE_DISABLE=1 tar -cf "$KIT_TAR" -C "$KIT_HOME" kit pnpm/store/v11/files \
-  pnpm/store/v11/index.db Library/Caches/pnpm/v11 Library/Caches/electron .npm/_prebuilds
+  pnpm/store/v11/index.db Library/Caches/pnpm/v11 Library/Caches/pnpm/lockfile-verified.jsonl \
+  Library/Caches/electron .npm/_prebuilds
 ```
 
 3. 从可信副本执行下列命令。安装程序先对指定完整提交执行一次真实离线构建，失败时不启动服务。安装会创建 `~/Library/LaunchAgents/io.molio.mac-backup.plist` 和 `$ROOT/worker`。它不会自动更新宿主脚本。
