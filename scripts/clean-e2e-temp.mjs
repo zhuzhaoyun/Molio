@@ -159,7 +159,9 @@ function main() {
     let st;
     try {
       st = lstatSync(full);
-    } catch {
+    } catch (e) {
+      skipped++;
+      console.log(`跳过 ${name}：${e?.code ?? e?.message ?? e}`);
       continue;
     }
     if (st.isSymbolicLink()) {
