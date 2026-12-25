@@ -305,18 +305,17 @@ export function GraphSettingsPanel({
                 </div>
               ) : (
                 <div className="graph-legend">
-                  <div className="graph-legend__item">
-                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.document }} />
-                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.document}</span>
-                  </div>
-                  <div className="graph-legend__item">
-                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.knowledge }} />
-                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.knowledge}</span>
-                  </div>
-                  <div className="graph-legend__item">
-                    <span className="graph-legend__dot" style={{ background: NODE_TYPE_GROUP_COLORS.opinion }} />
-                    <span className="graph-legend__label">{NODE_TYPE_GROUP_LABEL.opinion}</span>
-                  </div>
+                  {NODE_TYPE_GROUP_ORDER.map((group) => (
+                    <div key={group} className="graph-legend__item">
+                      <span
+                        className="graph-legend__dot"
+                        style={{ background: NODE_TYPE_GROUP_COLORS[group] }}
+                      />
+                      <span className="graph-legend__label">
+                        {NODE_TYPE_GROUP_LABEL[group]}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

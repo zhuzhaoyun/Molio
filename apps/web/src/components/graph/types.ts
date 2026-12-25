@@ -165,44 +165,6 @@ export function getThemeColors(mode: ThemeMode): ThemeColors {
   return resolveTheme(mode) === 'dark' ? DARK_THEME : LIGHT_THEME;
 }
 
-/**
- * 节点类型颜色（单一来源）：引擎渲染、设置面板图例/筛选色点共用。
- * 中性色=文档类，紫色=知识核心，琥珀=观点/对比。
- */
-export const NODE_TYPE_COLORS: Record<string, string> = {
-  // 中性色（文档类）
-  document: '#8899AA',
-  source: '#8899AA',
-  wiki: '#7A8A99',
-  // 知识核心（紫色强调）
-  concept: '#8B5CF6',
-  entity: '#8B5CF6',
-  // 观点/对比（琥珀强调）
-  comparison: '#D97706',
-  question: '#D97706',
-  // Legacy types
-  tag: '#8B5CF6',
-  agent: '#8B5CF6',
-  project: '#8899AA',
-  workflow: '#D97706',
-  aiModel: '#D97706',
-};
-
-export const NODE_TYPE_LABELS: Record<string, string> = {
-  document: '文档 / 源文件',
-  source: '文档 / 源文件',
-  wiki: '文档 / 源文件',
-  concept: '概念 / 实体',
-  entity: '概念 / 实体',
-  comparison: '对比 / 问答',
-  question: '对比 / 问答',
-  tag: '概念 / 实体',
-  agent: '概念 / 实体',
-  project: '文档 / 源文件',
-  workflow: '对比 / 问答',
-  aiModel: '对比 / 问答',
-};
-
 /** 节点类型 → 语义大类（筛选面板按大类聚合，避免自由文本 type 漏出原始 key） */
 export type NodeTypeGroup = 'document' | 'knowledge' | 'opinion' | 'other';
 
@@ -234,6 +196,19 @@ const NODE_TYPE_GROUP_OF: Record<string, NodeTypeGroup> = {
   workflow: 'opinion',
   aiModel: 'opinion',
 };
+
+/**
+ * 节点类型颜色（由语义大类单一来源派生）：引擎渲染、筛选面板、面板图例、导出卡片图例共用，
+ * 避免子类型色值（如 wiki）与所属大类组色产生漂移。
+ */
+export const NODE_TYPE_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(NODE_TYPE_GROUP_OF).map(([type, group]) => [type, NODE_TYPE_GROUP_COLORS[group]]),
+);
+
+/** 节点类型显示标签（由语义大类单一来源派生） */
+export const NODE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(NODE_TYPE_GROUP_OF).map(([type, group]) => [type, NODE_TYPE_GROUP_LABEL[group]]),
+);
 
 export function nodeTypeGroup(nodeType: string | null | undefined): NodeTypeGroup {
   if (!nodeType) return 'other';

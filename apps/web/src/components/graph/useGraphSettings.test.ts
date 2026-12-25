@@ -9,7 +9,12 @@ import {
   DARK_THEME,
   resolveTheme,
   getThemeColors,
+  NODE_TYPE_COLORS,
+  NODE_TYPE_GROUP_COLORS,
+  NODE_TYPE_GROUP_LABEL,
+  NODE_TYPE_GROUP_ORDER,
   NODE_TYPE_LABELS,
+  nodeTypeGroup,
   type ForceParams,
   type GraphSettings,
   type ThemeColors,
@@ -290,5 +295,30 @@ describe('NODE_TYPE_LABELS', () => {
     assert.strictEqual(NODE_TYPE_LABELS['document'], NODE_TYPE_LABELS['wiki']);
     assert.strictEqual(NODE_TYPE_LABELS['concept'], NODE_TYPE_LABELS['entity']);
     assert.strictEqual(NODE_TYPE_LABELS['comparison'], NODE_TYPE_LABELS['question']);
+  });
+});
+
+describe('NODE_TYPE_COLORS single source of truth', () => {
+  it('derives every subtype color and label from its semantic group', () => {
+    for (const [type, color] of Object.entries(NODE_TYPE_COLORS)) {
+      const group = nodeTypeGroup(type);
+      assert.strictEqual(
+        color,
+        NODE_TYPE_GROUP_COLORS[group],
+        `NODE_TYPE_COLORS.${type} (${color}) should match NODE_TYPE_GROUP_COLORS.${group} (${NODE_TYPE_GROUP_COLORS[group]})`,
+      );
+      assert.strictEqual(
+        NODE_TYPE_LABELS[type],
+        NODE_TYPE_GROUP_LABEL[group],
+        `NODE_TYPE_LABELS.${type} should match NODE_TYPE_GROUP_LABEL.${group}`,
+      );
+    }
+    assert.strictEqual(NODE_TYPE_COLORS['wiki'], NODE_TYPE_GROUP_COLORS.document);
+  });
+
+  it('includes other group in NODE_TYPE_GROUP_ORDER with matching color and label', () => {
+    assert.ok(NODE_TYPE_GROUP_ORDER.includes('other'));
+    assert.ok(NODE_TYPE_GROUP_COLORS.other.length > 0);
+    assert.ok(NODE_TYPE_GROUP_LABEL.other.length > 0);
   });
 });
