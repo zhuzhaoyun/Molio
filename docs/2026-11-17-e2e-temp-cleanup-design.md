@@ -27,10 +27,11 @@ pnpm clean:e2e -- --dry-run    # 只列清单
 
 - **只匹配 `molio-e2e-` 前缀**，同目录下别人的东西不碰（实测机器上还有 `dsws-dsh-e2e-*` 等其它项目残留，也不清理 `molio-graph-*`、`molio-ctx-*`、`hermes-e2e-backup-*` 等非该前缀目录）。
 - **跳过符号链接 / NTFS Junction**：使用 `lstatSync` 判定，避免跟随链接目标。
-- **默认保留 7 天**：刚跑完的目录保留，方便回头查 debug 日志。使用 `--days=0` 或极小值前，请确认无正在运行的 E2E 进程（POSIX 下仅看顶层 `mtimeMs` 可能误删复用中的目录）。
-- **占用中的目录跳过并计数**，命令始终正常退出。Windows 上 daemon 尚未释放文件句柄时删除会 `EBUSY`/`EPERM`，这是常态，不是错误。
-- `--` 会被 pnpm 原样透传（`pnpm clean:e2e -- --dry-run` 收到 `["--", "--dry-run"]`），脚本按分隔符忽略。
-- 非法参数（如 `--days=abc`、`--days=`）报错并以 1 退出，避免把「什么都没做」或「误全删」当成成功。
+- **默认保留 7 天**：刚跑完的目录保留，方便回头查 debug 日志。过期判定取目录顶层与其直接子项 `mtimeMs` 的最大值：Windows NTFS 与 POSIX 的目录 `mtimeMs` 均只反映直接子项增删/重命名，不反映子文件原地修改；检查直接子项可降低误删活跃目录的风险，但更深层子目录内容变更仍无法覆盖。使用 `--days=0` 或极小值前，请确认无正在运行的 E2E 进程（尤其是固定名复用目录 `molio-e2e-fixture-vault`）。
+- **`--days=0` 对未来时间戳目录的保留行为**：脚本按 `(now - latestMtimeMs) / DAY_MS < keepDays` 判定保留，因此即使传入 `--days=0`，`mtimeMs` 晚于当前时间的目录仍会被保留。
+- **跳过占用或无权限目录时不改变退出码，仍以 0 退出；非法参数或无法读取临时目录时以 1 退出**。Windows 上 daemon 尚未释放文件句柄时删除会 `EBUSY`/`EPERM`（提示可能占用/只读，且可能已部分删除），`EACCES` 提示权限不足，汇总输出为「跳过 N 个（未删完或无权限）」。
+- **忽略 `--` 透传分隔符**：pnpm 会把 `--` 原样透传（`pnpm clean:e2e -- --dry-run` 收到 `["--", "--dry-run"]`），脚本将其作为分隔符忽略。
+- **参数校验**：非法参数（如 `--days=abc`、`--days=`）或重复指定 `--days=` 均报错并以 1 退出，避免把「什么都没做」或「误全删」当成成功。
 - 说明：macOS 上个别硬编码 `/tmp/molio-e2e-mw-*` 的 spec 不在 `os.tmpdir()`（`/var/folders/...`）内，本次不改动对应 spec。
 
 ## 为什么不做 globalTeardown
