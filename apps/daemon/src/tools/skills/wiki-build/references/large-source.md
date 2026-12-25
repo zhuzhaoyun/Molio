@@ -110,11 +110,11 @@ node "<wiki_build_dir>/scripts/place.mjs" <x> --vault "<vault_path>" --append
 ## 步骤 7：链接对账（硬性门禁，exit 0 才通过）
 
 ```bash
-node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<workDir>/batches" --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"
+node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<workDir>/batches" --candidates "<workDir>/linkpass-candidates.json"
 node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
 ```
 
-- **linkpass CJK 词中防护**：≤3 字中文名/别名前后紧贴汉字时自动跳过不包（防“神经网络”包出 `[[网络]]`）。跳过的首次出现会导出到 `.molio/wiki-build/linkpass-candidates.json` 供按需复核（不阻塞门禁）。若遇到“前面是空格/标点、后面跟汉字”的前缀粘连（如 `第六章 平面向量` 被包成 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 写入 `{"平面": ["向"], "对数": ["学"]}` 后重跑即可消除。
+- **linkpass CJK 词中防护**：≤3 字中文名/别名前后紧贴汉字时自动跳过不包（防“神经网络”包出 `[[网络]]`）。跳过的首次出现会导出到 `<workDir>/linkpass-candidates.json` 供按需复核（不阻塞门禁）。若遇到“前面是空格/标点、后面跟汉字”的前缀粘连（如 `第六章 平面向量` 被包成 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 写入 `{"平面": ["向"], "对数": ["学"]}` 后重跑即可消除。
 - **deadcheck**：exit 0 才算通过。有死链必须补页（含引文/frontmatter 内的死链，补占位 stub）或改写链接后重跑直至 exit 0。
 
 ---

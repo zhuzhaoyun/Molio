@@ -833,4 +833,20 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       fs.rmSync(v, { recursive: true, force: true });
     }
   });
+
+  it('exits with code 2 without rewriting pages when --candidates is followed by --dry-run', () => {
+    const v = makeVault();
+    try {
+      const notePath = path.join(v, 'wiki', 'concepts', '读书笔记.md');
+      fs.writeFileSync(notePath, FRONTMATTER('读书笔记') + '# 读书笔记\n\n这里独立提到心理。\n', 'utf8');
+      const before = fs.readFileSync(notePath, 'utf8');
+      const r = run(LINKPASS, ['--vault', v, '--candidates', '--dry-run']);
+      assert.equal(r.status, 2);
+      assert.equal(fs.readFileSync(notePath, 'utf8'), before, 'must not rewrite wiki pages');
+      assert.ok(!fs.existsSync(path.join(process.cwd(), '--dry-run')), 'must not create a --dry-run file');
+      assert.ok(!fs.existsSync(path.join(v, '--dry-run')), 'must not create a --dry-run file in vault');
+    } finally {
+      fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
 });

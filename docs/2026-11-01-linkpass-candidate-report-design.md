@@ -1,6 +1,6 @@
 # linkpass 漏链候选上报 + 构建内漏链复核 —— 设计说明
 
-> 日期：2026-11-01（2026-12-20 对齐 wiki-* `2.7.0` 精简结构）。对应 wiki-* 五件套 2.7.0。前置文档：`2026-09-16-linkpass-cjk-guard-design.md`（词中保护与坏尾巴清理）。
+> 日期：2026-11-01（2026-12-20 对齐 wiki-* `2.8.1` 精简结构）。对应 wiki-* 五件套 2.8.1。前置文档：`2026-09-16-linkpass-cjk-guard-design.md`（词中保护与坏尾巴清理）。
 
 ## 问题
 
@@ -33,8 +33,9 @@
 
 ## 何时复核：构建内为主，巡检兜底
 
-- **构建内（主战场，硬性）**：`wiki-build` 步骤 5（超长源文件见 `references/large-source.md` 步骤 7）的 `linkpass` 直接带 `--candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"` 导出清单，构建结束前主 agent 复核**本次构建涉及的页面**的条目——确认在讨论目标页面就手工补链，泛用词略过；复核后重跑 linkpass → deadcheck。剩余未补候选不阻塞构建，汇报里写明复核数与补链数。
+- **构建内（主战场，硬性）**：`wiki-build` 步骤 5 的 `linkpass` 直接带 `--candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"` 导出清单（超长源文件见 `references/large-source.md` 步骤 7，使用 `<workDir>/linkpass-candidates.json` 与同行的 `--batches "<workDir>/batches"` 对齐，避开 `scanLegacy` 的 `retained` 统计），构建结束前主 agent 复核**本次构建涉及的页面**的条目——确认在讨论目标页面就手工补链，泛用词略过；复核后重跑 linkpass → deadcheck。剩余未补候选不阻塞构建，汇报里写明复核数与补链数。
 - **巡检兜底（wiki-lint）**：`wiki-lint` 标准检查步骤第 2 步子命令 `# 5)` 用 `--dry-run --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"` 导出全库清单，复核老页面和历史构建留下的条目；lint 只出「建议补链」，不直接改页面正文。
+- **`#492` 存储清理兼容**：`wiki-build` / `wiki-lint` 写入的 `.molio/wiki-build/linkpass-candidates.json` 为可覆写单文件报告，不会被 `#492` 误删或阻塞清理，但会被 `scanLegacy` 计入 `retained`。
 
 这样新产生的漏链在构建当场处理完，不会攒到下一次巡检；lint 负责长期积压。
 
@@ -47,11 +48,15 @@
 
 ## 测试
 
-`apps/daemon/test/tools/wiki-build-link-reconcile.test.ts` 新增「CJK-guard candidate reporting」六条：
+`apps/daemon/test/tools/wiki-build-link-reconcile.test.ts` 新增「CJK-guard candidate reporting」十条：
 
 1. `--dry-run --candidates`：元数据计数正确、导出文件内容（file/surface/target/context）正确、页面逐字节未动；
 2. 不带 `--candidates`：计数仍在、stdout 有提示、不落导出文件；
 3. `--no-cjk-guard`：恢复包裹、候选计数为 0；
 4. 短名被更长名字覆盖并建链（宝玉 / 贾宝玉）时不再上报幽灵候选；
 5. vault 自报 `.linkpass-compounds.json` 命中的前缀误切（心理学）计入候选；
-6. 候选 `context` 从正文起，不含 frontmatter。
+6. 候选 `context` 从正文起，不含 frontmatter；
+7. 空 Wiki 早退时同样输出 `cjkGuardSkipped: 0` 并写出空候选文件；
+8. `context` 折叠 CRLF 换行时不残留 `\r`；
+9. `--candidates` 缺少路径参数时返回退出码 2；
+10. `--candidates --dry-run` 返回退出码 2，且不改写页面、不创建 `--dry-run` 文件。

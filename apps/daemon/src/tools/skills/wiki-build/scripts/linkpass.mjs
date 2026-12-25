@@ -120,13 +120,28 @@ function parseArgs(argv) {
     else if (a === '--no-cjk-guard') opts.cjkGuard = false;
     else if (a === '--candidates') {
       const val = argv[++i];
-      if (!val) { usage(); process.exit(2); }
+      if (!val || val.startsWith('--')) { usage(); process.exit(2); }
       opts.candidates = val;
     }
     else if (a === '--help' || a === '-h') { usage(); process.exit(0); }
     else { usage(); process.exit(2); }
   }
   return opts;
+}
+
+function writeCandidatesFile(candidatesPath, payload) {
+  const out = path.resolve(candidatesPath);
+  const dir = path.dirname(out);
+  const tmp = path.join(dir, `.${path.basename(out)}.${process.pid}.tmp`);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf-8');
+    fs.renameSync(tmp, out);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore cleanup error */ }
+    process.stderr.write(`linkpass: cannot write candidates file ${out}: ${err.message}\n`);
+    process.exit(1);
+  }
 }
 
 function main() {
@@ -136,14 +151,19 @@ function main() {
     process.stderr.write(`linkpass: vault not found: ${vault}\n`);
     process.exit(2);
   }
+  if (opts.candidates) {
+    const out = path.resolve(opts.candidates);
+    if (fs.existsSync(out) && fs.statSync(out).isDirectory()) {
+      process.stderr.write(`linkpass: candidates path is a directory: ${out}\n`);
+      process.exit(2);
+    }
+  }
 
   const pages = collectPageEntries(vault);
   if (pages.length === 0) {
     process.stderr.write(JSON.stringify({ ok: true, editedFiles: 0, addedLinks: 0, cjkGuardSkipped: 0 }) + '\n');
     if (opts.candidates) {
-      const out = path.resolve(opts.candidates);
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, JSON.stringify({ cjkGuardSkipped: 0, candidates: [] }, null, 2), 'utf-8');
+      writeCandidatesFile(opts.candidates, { cjkGuardSkipped: 0, candidates: [] });
     }
     process.stdout.write('linkpass: no wiki pages found.\n');
     process.exit(0);
@@ -425,9 +445,26 @@ function main() {
         // Not an error: a re-run reports the same candidate until the name is
         // linked by hand or dismissed by the review. Context never reaches back
         // into frontmatter (it is not prose and only adds noise).
+        let ctxStart = Math.max(fmEnd, first.start - 30);
+        let ctxEnd = Math.min(content.length, first.end + 30);
+        // Avoid splitting a UTF-16 surrogate pair at either slice boundary.
+        if (ctxStart > fmEnd) {
+          const code = content.charCodeAt(ctxStart);
+          if (code >= 0xdc00 && code <= 0xdfff) {
+            const prev = content.charCodeAt(ctxStart - 1);
+            ctxStart = prev >= 0xd800 && prev <= 0xdbff ? ctxStart - 1 : ctxStart + 1;
+          }
+        }
+        if (ctxEnd < content.length) {
+          const prev = content.charCodeAt(ctxEnd - 1);
+          if (prev >= 0xd800 && prev <= 0xdbff) {
+            const next = content.charCodeAt(ctxEnd);
+            ctxEnd = next >= 0xdc00 && next <= 0xdfff ? ctxEnd + 1 : ctxEnd - 1;
+          }
+        }
         guardedCandidates.push({
           file: `wiki/${p.rel}`, surface, target,
-          context: content.slice(Math.max(fmEnd, first.start - 30), first.end + 30).replace(/\r?\n/g, ' '),
+          context: content.slice(ctxStart, ctxEnd).replace(/\r?\n/g, ' '),
         });
         continue; // left unchanged by this pass, so idempotent.
       }
@@ -464,12 +501,10 @@ function main() {
   // The review list is exported even under --dry-run (that is its main use:
   // wiki-lint collects candidates without touching a single page).
   if (opts.candidates) {
-    const out = path.resolve(opts.candidates);
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, JSON.stringify({
+    writeCandidatesFile(opts.candidates, {
       cjkGuardSkipped: guardedCandidates.length,
       candidates: guardedCandidates,
-    }, null, 2), 'utf-8');
+    });
   }
 
   process.stdout.write(
