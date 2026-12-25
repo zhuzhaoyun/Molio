@@ -257,13 +257,37 @@ test('migration records the original, verified destination and result, or stops 
   assert.equal(fs.readFileSync(db, 'utf8'), 'fixture data');
   assert.ok(!fs.existsSync(path.join(root, 'database-location.json')));
   fs.renameSync(auditDir, auditDir + '.saved');
-  await moveDatabase(root, parent);
-  const events = trace(root);
-  const kept = path.join(parent, 'Molio-Database/app.sqlite');
-  assert.ok(events.some((e) => e.event === 'intent' && e.file === db && e.kept === kept));
-  assert.ok(events.some((e) => e.event === 'deleted' && e.file === db && e.kept === kept));
-  assert.equal(fs.readFileSync(kept, 'utf8'), 'fixture data');
+  assert.equal(await moveDatabase(root, parent), true);
+  assertMigrationAudit(root, parent, db);
 });
+
+test('migration through a directory alias records the actual database location', async (t) => {
+  const { root, parent, db } = setup(t);
+  const alias = path.join(root, 'target-alias');
+  fs.symlinkSync(parent, alias, 'junction');
+  assert.equal(await moveDatabase(root, alias), true);
+  assertMigrationAudit(root, parent, db);
+});
+
+function assertMigrationAudit(root, parent, db) {
+  // The pointer and audit use the resolved destination, even when TMPDIR
+  // itself is an alias (e.g. /var on macOS). The source keeps its input path.
+  const dir = path.join(fs.realpathSync(parent), 'Molio-Database');
+  const pointer = JSON.parse(fs.readFileSync(path.join(root, 'database-location.json'), 'utf8'));
+  assert.equal(pointer.dir, dir);
+  const kept = path.join(dir, 'app.sqlite');
+  const events = trace(root);
+  const intent = events.find((e) => e.event === 'intent' && e.action === 'remove-previous-database');
+  const deleted = events.find((e) => e.event === 'deleted');
+  assert.ok(intent && deleted && intent.seq < deleted.seq);
+  assert.equal(intent.id, deleted.id);
+  for (const entry of [intent, deleted]) {
+    assert.equal(entry.file, db);
+    assert.equal(entry.kept, kept);
+  }
+  assert.equal(fs.existsSync(db), false);
+  assert.equal(fs.readFileSync(kept, 'utf8'), 'fixture data');
+}
 
 test('an audit failure after database removal still reports the published location as authoritative', async (t) => {
   const { root, parent, db } = setup(t);
