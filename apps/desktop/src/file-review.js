@@ -1,14 +1,76 @@
 import * as fs from 'node:fs/promises';
+import { lstatSync, unlinkSync, rmdirSync } from 'node:fs';
+import { desktopAudit, failureCode } from './storage-audit.js';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DRAFT_BLOCK_LABEL } from './file-review-setting.js';
-import { buildManifest, checkRoot, digest, identity, inspect, key } from './file-manifest.js';
+import { buildManifest, checkRoot, checkedPath, digest, identity, inspect, key } from './file-manifest.js';
 
 const day = 86_400_000;
 const ttl = 15 * 60_000;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const changed = () => new Error('文件或目录已变化，已停止。请重新核对清单。');
+
+function fingerprint(file) {
+  const info = lstatSync(file, { bigint: true });
+  if (!info.isFile() || !info.ino || info.nlink !== 1n) throw changed();
+  return [identity(info), info.size, info.mtimeNs, info.ctimeNs].join(':');
+}
+
+// A timer cannot decide that an old version is disposable. Keep the whole
+// batch if any original is absent, changed, linked or no longer verifiable.
+async function verifiedBackups(dir, log) {
+  const copies = [];
+  const storage = key(await fs.realpath(path.dirname(dir))) + path.sep;
+  if (!Array.isArray(log.steps) || identity(await fs.lstat(log.root, { bigint: true })) !== log.rootId)
+    throw changed();
+  for (const step of log.steps) {
+    if (!step.hash && !step.backup) continue;
+    if (!step.hash || typeof step.backup !== 'string' || !uuid.test(step.backup)) throw changed();
+    const file = path.join(dir, step.backup);
+    const before = fingerprint(file);
+    const name = step.to && log.state === 'committed' ? step.to : step.name;
+    const location = path.join(log.root, checkedPath(name));
+    const saved = fingerprint(location);
+    const kept = await inspect(log.root, name);
+    if (
+      key(kept.abs).startsWith(storage) ||
+      saved === before ||
+      kept.hash !== step.hash ||
+      saved !== fingerprint(kept.abs)
+    )
+      throw changed();
+    await original(dir, step);
+    copies.push({ file, before, kept: kept.abs, saved, hash: step.hash, bytes: kept.data.length });
+  }
+  return copies;
+}
+
+async function knownJournal(file, log) {
+  try {
+    if (!Array.isArray(log.steps) || (await fs.lstat(file)).size > 2 * 1024 ** 2) return false;
+    const text = await fs.readFile(file, 'utf8');
+    return (
+      text.endsWith('\n') &&
+      text
+        .slice(0, -1)
+        .split('\n')
+        .every((line, index) => {
+          const row = JSON.parse(line);
+          return (
+            index < log.steps.length &&
+            row.step === index &&
+            Number.isSafeInteger(row.at) &&
+            Object.keys(row).length === 3 &&
+            ['write', 'create', 'replace', 'remove', 'move'].includes(row.op)
+          );
+        })
+    );
+  } catch {
+    return false;
+  }
+}
 
 async function writeNew(file, data, mode = 0o600) {
   const handle = await fs.open(file, 'wx', mode);
@@ -151,7 +213,9 @@ export class FileReview {
 
   #requireWritable() {
     if (this.isReadOnly()) {
-      throw new Error('已禁止执行 AI 文件草稿。要核对并执行草稿，请在「文件」菜单中取消勾选「' + DRAFT_BLOCK_LABEL + '」。');
+      throw new Error(
+        '已禁止执行 AI 文件草稿。要核对并执行草稿，请在「文件」菜单中取消勾选「' + DRAFT_BLOCK_LABEL + '」。',
+      );
     }
   }
 
@@ -246,18 +310,13 @@ export class FileReview {
     return records;
   }
 
-  async pruneExpired() {
-    return this.#exclusive(async () => this.#expire(await this.#records()));
+  async pruneExpired(audit = desktopAudit(path.dirname(this.storage), 'automatic', 'recovery')) {
+    return this.#exclusive(async () => this.#expire(await this.#records(), audit));
   }
 
   async #capacity(context, need) {
-    const used = await this.#expire(await this.#checkedRecords(context), context);
-    if (used + need > this.quota) throw new Error('恢复区容量不足，未修改原件。');
-  }
-
-  async #expire(records, context) {
     let used = 0;
-    for (const { dir, log } of records) {
+    for (const { log } of await this.#checkedRecords(context)) {
       if (
         context?.messageId &&
         log.messageId === context.messageId &&
@@ -266,26 +325,87 @@ export class FileReview {
       ) {
         throw new Error('这条草稿已经处理过，请在文件历史中核对。');
       }
+      used += log.bytes;
+    }
+    if (used + need > this.quota) throw new Error('恢复区容量不足，未修改原件。请先核对本机恢复区。');
+  }
+
+  async #expire(records, audit) {
+    for (const { dir, log } of records) {
+      if (!Number.isSafeInteger(log.at) || log.at < 0) continue;
+      const batch = { batchId: log.id, vaultId: log.vaultId, runId: log.runId };
+      const recordFile = path.join(dir, 'batch.json');
+      const record = fingerprint(recordFile);
+      const originalDir = identity(await fs.lstat(dir, { bigint: true }));
+      const checkDir = () => {
+        const st = lstatSync(dir, { bigint: true });
+        if (!lstatSync(this.storage).isDirectory() || !st.isDirectory() || identity(st) !== originalDir)
+          throw changed();
+      };
+      const remove = (file, check, details = {}) => {
+        const fields = { ...batch, file, ...details };
+        audit('intent', { action: 'expire-recovery', ...fields });
+        try {
+          checkDir();
+          if (!check()) throw changed();
+          if (file === dir) rmdirSync(dir);
+          else unlinkSync(file);
+        } catch (err) {
+          audit('failed', { ...fields, code: failureCode(err) });
+          throw err;
+        }
+        audit('deleted', fields);
+      };
       if (
         ['committed', 'restored', 'rolled_back', 'preparing'].includes(log.state) &&
         this.now() - log.at >= 30 * day
       ) {
-        for (const step of log.steps) {
-          if (step.backup && uuid.test(step.backup))
-            await fs.rm(path.join(dir, step.backup), { force: true });
+        let copies;
+        try {
+          copies = await verifiedBackups(dir, log);
+        } catch {
+          audit('skipped', { ...batch, reason: 'original-or-backup-unverified' });
+          continue;
         }
+        for (const { file, before, kept, saved, hash, bytes } of copies) {
+          remove(
+            file,
+            () =>
+              fingerprint(recordFile) === record &&
+              fingerprint(file) === before &&
+              fingerprint(kept) === saved,
+            { kept, hash, bytes },
+          );
+        }
+        const change = { action: 'expire-record', ...batch, file: recordFile, previous: log.state };
+        audit('intent', change);
+        checkDir();
+        if (fingerprint(recordFile) !== record) throw changed();
         log.state = 'expired';
         log.bytes = 0;
         await save(dir, log);
+        audit('updated', change);
       }
       if (log.state === 'expired' && this.now() - log.at >= 90 * day) {
-        await fs.rm(path.join(dir, 'completed.jsonl'), { force: true });
-        await fs.unlink(path.join(dir, 'batch.json'));
-        await fs.rmdir(dir);
+        const names = await fs.readdir(dir);
+        if (names.some((name) => !['completed.jsonl', 'batch.json'].includes(name))) {
+          audit('skipped', { ...batch, reason: 'unexpected-recovery-files' });
+          continue;
+        }
+        const current = fingerprint(recordFile);
+        if (names.includes('completed.jsonl')) {
+          const journal = path.join(dir, 'completed.jsonl');
+          const before = fingerprint(journal);
+          if (!(await knownJournal(journal, log))) {
+            audit('skipped', { ...batch, file: journal, reason: 'unrecognized-recovery-journal' });
+            continue;
+          }
+          remove(journal, () => fingerprint(journal) === before && fingerprint(recordFile) === current);
+        }
+        remove(recordFile, () => fingerprint(recordFile) === current);
+        remove(dir, () => true);
       }
-      used += log.bytes;
     }
-    return used;
   }
 
   async decide(context, id, indexes, confirm) {

@@ -141,7 +141,7 @@ export function FileReview({ raw, conversationId }: { raw: string; conversationI
               我已核对整批操作和目录范围
             </label>
           )}
-          <p>已选 {count} 个文件{directories > 0 && `、${directories} 个文件夹`}。未选中的项目保持原样。恢复副本保留 30 天。</p>
+          <p>已选 {count} 个文件{directories > 0 && `、${directories} 个文件夹`}。未选中的项目保持原样。应用内可恢复 30 天。未核实有相同原件时，副本会继续保留在本机恢复区。</p>
           <div className="file-review-actions">
             <button type="button" disabled={busy} onClick={() => decide([])}>
               保留全部

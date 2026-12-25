@@ -1,3 +1,4 @@
+import { CleanupAudit } from '../../src/core/storage/audit.js';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -103,7 +104,9 @@ test('manual cleanup upgrades legacy DBs without changing sparse FTS rowids', as
   }
   removeVaultFile(db, id, 'one.md');
   db.exec('CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch');
-  const sweep = new Sweep(Date.now(), () => true);
+  const audit = new CleanupAudit(join(db.name, '..'), 'database', { trigger: 'manual' });
+  audit.write('begin');
+  const sweep = new Sweep(Date.now(), () => true, false, undefined, audit);
   await reclaimDatabase(db, sweep, true, () => false);
   assert.equal(db.pragma('auto_vacuum', { simple: true }), 2);
   assert.ok(sweep.bytes > 1024 * 1024);
@@ -151,8 +154,13 @@ test('legacy compaction refuses to drop unknown columns and keeps chat messages'
     INSERT INTO vault_files_state(vault_id,file_path,mtime,size,future_field) VALUES ('v','note.md',0,1,'keep');
     CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch;`);
   t.mock.method(fs.promises, 'statfs', async () => ({ bavail: 5000, bsize: 1024 ** 2 }));
-  const sweep = new Sweep(Date.now(), () => true);
-  await assert.rejects(reclaimDatabase(db, sweep, true, () => false), /Unexpected index schema/);
+  const audit = new CleanupAudit(join(db.name, '..'), 'database', { trigger: 'manual' });
+  audit.write('begin');
+  const sweep = new Sweep(Date.now(), () => true, false, undefined, audit);
+  await assert.rejects(
+    reclaimDatabase(db, sweep, true, () => false),
+    /Unexpected index schema/,
+  );
   assert.equal(db.prepare('SELECT future_field FROM vault_files_state').pluck().get(), 'keep');
   assert.equal(listMessages(db, chat.id)[0]?.content, 'hello');
   assert.equal(db.pragma('auto_vacuum', { simple: true }), 0);
@@ -166,7 +174,53 @@ test('legacy compaction preserves unknown generated columns', async (t) => {
     ALTER TABLE vault_files_state ADD COLUMN future_key TEXT GENERATED ALWAYS AS (lower(file_path)) VIRTUAL;
     CREATE TABLE scratch(x); INSERT INTO scratch VALUES (zeroblob(2000000)); DROP TABLE scratch;`);
   t.mock.method(fs.promises, 'statfs', async () => ({ bavail: 5000, bsize: 1024 ** 2 }));
-  const sweep = new Sweep(Date.now(), () => true);
-  await assert.rejects(reclaimDatabase(db, sweep, true, () => false), /Unexpected index schema/);
+  const audit = new CleanupAudit(join(db.name, '..'), 'database', { trigger: 'manual' });
+  audit.write('begin');
+  const sweep = new Sweep(Date.now(), () => true, false, undefined, audit);
+  await assert.rejects(
+    reclaimDatabase(db, sweep, true, () => false),
+    /Unexpected index schema/,
+  );
   assert.doesNotThrow(() => db.prepare('SELECT future_key FROM vault_files_state'));
+});
+
+test('audited maintenance removes only orphan vectors and preserves live indexes, chats and files', async (t) => {
+  const { db, dir } = fixture(t);
+  const { StorageCleanupService } = await import('../../src/core/storage/service.js');
+  const service = new StorageCleanupService(
+    db,
+    { hasActiveTurn: () => false, getRunInfo: () => null, onRunFinished: undefined },
+    dir,
+  );
+  t.after(() => service.stop());
+  const { id } = createVault(db, 'live', dir);
+  const chat = createDesktopConversation(db);
+  upsertMessage(db, chat.id, { id: 'msg', role: 'user', content: 'confidential chat', timestamp: 1 });
+  writeFileSync(join(dir, 'a.md'), 'keep private notes');
+  const insert = db.prepare(
+    "INSERT INTO vault_files_vec(vault_id,file_path,model,mtime,size,chunks,vector) VALUES(?,?,'stub',1,1,1,zeroblob(8))",
+  );
+  insert.run(id, 'a.md');
+  for (let i = 0; i < 513; i++) insert.run('removed', 'old-' + i + '.md');
+  await service.clean(false);
+  const receipt = await service.clean(true, Date.now(), 'database');
+  assert.ok(receipt);
+  assert.deepEqual(db.prepare('SELECT vault_id FROM vault_files_vec').pluck().all(), [id]);
+  assert.equal(listMessages(db, chat.id)[0]?.content, 'confidential chat');
+  assert.equal(fs.readFileSync(join(dir, 'a.md'), 'utf8'), 'keep private notes');
+  assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
+  const log = fs.readFileSync(join(dir, '.db/storage-audit/daemon.jsonl'), 'utf8');
+  assert.doesNotMatch(log, /confidential chat|keep private notes/);
+  const events = log
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .filter((row) => row.action === 'prune-orphan-index');
+  assert.deepEqual(
+    events.map((row) => row.event),
+    ['intent', 'deleted', 'intent', 'deleted'],
+  );
+  assert.deepEqual([events[1].rows, events[3].rows], [512, 1]);
+  assert.equal(events[0].rows[0].file_path, 'old-0.md');
+  assert.ok(events[0].rows.every((row: { vault_id: string }) => row.vault_id === 'removed'));
 });
