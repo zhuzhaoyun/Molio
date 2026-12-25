@@ -22,8 +22,10 @@ test('PR matrix emits both build-and-test checks required by main', () => {
   }
 });
 
-test('only the macOS runner changes, matching the release ARM64 image', () => {
-  assert.ok(build.includes("runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}"));
+test('hosted macOS remains the default, matching the release ARM64 image', () => {
+  assert.ok(build.includes("matrix.os == 'macos-latest' &&"));
+  assert.ok(build.includes("'ubuntu-24.04' || 'macos-15')"));
+  assert.ok(build.includes('|| matrix.os }}'));
   assert.match(workflow('release.yml'), /- os: macos-15\s+platform: mac\s+arch-flag: "--arm64"/);
 });
 

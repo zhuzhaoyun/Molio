@@ -214,7 +214,7 @@ area 映射在 `apps/web/e2e/area-map.json`，包含 path globs → specs。
 | Workflow | 触发 | 作用 |
 |---|---|---|
 | `pr-check.yml` | PR | 保留 `windows-latest`、`macos-latest` 检查名，实际在 Windows 和 `macos-15` ARM64 上构建和测试，Ubuntu 并行跑 affected E2E。同一 PR 新提交取消旧检查 |
-| `retry-pr-macos.yml` | PR Check 完成 | 仅对同仓库最新 PR 提交、GitHub 确认未分配到 macOS 执行机且未执行任何步骤的任务，最多自动重试两次 |
+| `retry-pr-macos.yml` | PR Check 完成 | 仅对同仓库最新 PR 提交、GitHub 确认未分配到 macOS 执行机且未执行任何步骤的任务，最多自动重试两次。启用[隔离 Mac 备用检查](docs/macos-ci-backup.md)后，指定账号连续两次未分配到执行机时，最后一次自动重试核验本地 macOS 15 虚拟机结果。手动重跑和发版始终使用云端 |
 | `e2e.yml` | nightly + manual | 全量 web E2E (P0+P1+P2) + desktop GUI E2E（win-unpacked, windows-2022）|
 | `impact-analysis.yml` | PR opened/synchronize/reopened | 分析 diff + 命中 area + 会跑的 E2E 清单 → PR 评论 |
 | `release.yml` | tag `v*` | win + mac 打包 + smoke (启动 exe → 验证 daemon 健康 → 验证 web UI) |
