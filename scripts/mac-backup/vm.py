@@ -99,7 +99,7 @@ def transfer(name, archive, prepare):
     # The guest agent can drop long stdin streams. Separate bounded transfers
     # also let us replace an incomplete chunk without appending it twice.
     digest = hashlib.sha256()
-    payload = '"$HOME/.molio-transfer"'
+    payload = '"$HOME/.molio-transfer-' + uuid.uuid4().hex + '"'
     tart("exec", name, "/bin/bash", "-ec", "mkdir " + payload)
     with archive.open("rb") as data:
         for index, block in enumerate(iter(lambda: data.read(4 * 1024 * 1024), b"")):
@@ -117,12 +117,13 @@ def transfer(name, archive, prepare):
             if index % 64 == 0:
                 print("Transferred part", index, flush=True)
     receive = target + ''' || exit 1
-payload="$HOME/.molio-transfer"
+payload=''' + payload + '''
 cat "$payload"/part-* > "$payload/archive"
 echo "''' + digest.hexdigest() + '''  $payload/archive" | /usr/bin/shasum -a 256 -c -
 /usr/bin/tar -xf "$payload/archive"
 rm -f "$payload"/part-* "$payload/archive"
-rmdir "$payload"'''
+rmdir "$payload"
+/bin/sync'''
     tart("exec", name, "/bin/bash", "-ec", receive, timeout=300)
     if prepare:
         tart("exec", name, "/bin/bash", "-ec", 'test -x "$HOME/kit/node/bin/node" && test -x "$HOME/kit/bin/pnpm"')

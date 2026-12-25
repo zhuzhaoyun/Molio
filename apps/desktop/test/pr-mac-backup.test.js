@@ -206,6 +206,8 @@ test('the guest runs the full hosted Mac command set, with no host network or to
   const vm = script('scripts/mac-backup/vm.py');
   assert.match(vm, /"--net-fd"/);
   assert.match(vm, /"--no-clipboard"/);
+  assert.match(vm, /\.molio-transfer-.*uuid\.uuid4/);
+  assert.match(vm, /rmdir "\$payload"\s+\/bin\/sync/);
   assert.doesNotMatch(vm, /"--dir"|os\.environ|shell=True|--overwrite/);
 });
 
