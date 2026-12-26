@@ -51,6 +51,11 @@ export function analyzeCurve(a: number, b: number, c: number) {
   };
 }
 
+export function curveStatus({ roots, vertex, coincident }: ReturnType<typeof analyzeCurve>) {
+  return coincident ? 'coincident' : roots.length === 2 ? 'two' :
+    roots.length === 0 ? 'none' : vertex ? 'tangent' : 'one';
+}
+
 export function equation([a, b, c]: Polynomial) {
   let text = '';
   for (const [n, term] of [[a, 'x²'], [b, 'x'], [c, '']] as const) {

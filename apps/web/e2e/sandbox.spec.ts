@@ -77,6 +77,11 @@ const CALC = {
   sources: [{ path: 'test.md' }],
 };
 
+const EXPLORER = {
+  ...CALC,
+  layout: { order: ['result', 'compare', 'controls', 'plot', 'formula'], axis: 'factor', values: [0.5, 0.6, 0.8] },
+};
+
 function boardPosition(point: Locator) {
   return point.evaluate(node => {
     const m = (node as unknown as SVGGElement).getScreenCTM()!;
@@ -282,6 +287,162 @@ test.describe('Rule sandbox interaction block', () => {
     await page.getByTestId('sandbox-leg-a').first().press('ArrowUp');
     await expect(save).not.toHaveAttribute('title', /[.]md$/);
     expect(attempts).toBe(2);
+  });
+
+  test('layout preserves a pending numeric edit when the plot takes focus', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(EXPLORER)) });
+    await gotoHome(page);
+    await sendMessage(page, '从售价和折扣试算');
+    const card = page.getByTestId('sandbox-card').first();
+    const price = card.getByTestId('sandbox-input').first();
+    await price.fill('120');
+    const plot = card.getByTestId('sandbox-trend-axis');
+    await plot.click({ position: { x: 1, y: 40 } });
+    await expect(price).toHaveValue('120');
+    await expect(card.getByTestId('sandbox-results')).toContainText('0元');
+  });
+
+  test('layout follows the question, recomputes each choice, and sends only on request', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(EXPLORER)) });
+    await gotoHome(page);
+    await sendMessage(page, '先看毛利，再比较折扣');
+    const card = page.getByTestId('sandbox-card').first();
+    const part = (id: string) => card.getByTestId('sandbox-' + id);
+    await expect(part('layout')).toBeVisible();
+    await expect.poll(() => part('layout').locator(':scope > [data-section]')
+      .evaluateAll(nodes => nodes.map(n => n.getAttribute('data-section')))).toEqual(EXPLORER.layout.order);
+    const output = part('results').getByTestId('sandbox-output');
+    const picks = part('choice');
+    await expect(picks).toHaveCount(3);
+    await expect(picks.nth(0)).toContainText('-10元');
+    await expect(picks.nth(2)).toHaveAttribute('aria-pressed', 'true');
+    await part('compare').click();
+    await picks.nth(1).click();
+    await expect(part('input').nth(1)).toHaveValue('0.6');
+    await expect(output).toHaveText('0元');
+    await expect(part('condition')).toHaveText('未亏损');
+    await part('handle').last().press('ArrowRight');
+    await expect(output).toHaveText('-1元');
+    await expect(part('condition')).toHaveText('亏损');
+    await expect(picks.nth(2)).toContainText('19元');
+    await expect(part('trend')).toContainText('-1元');
+    await part('reset').click();
+    await expect(output).toHaveText('20元');
+    await part('predict-larger').click();
+    await expect(part('feedback')).toContainText('20.8');
+    await part('reset').click();
+    await card.evaluate(el => el.style.width = '310px');
+    await expect.poll(() => card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const plot = part('trend-axis');
+    await plot.press('Home');
+    await expect(part('input').nth(1)).toHaveValue('0.5');
+    await plot.press('ArrowRight');
+    await expect(output).toHaveText('0元');
+    await plot.press('End');
+    await expect(output).toHaveText('40元');
+    await plot.scrollIntoViewIfNeeded();
+    const box = (await plot.boundingBox())!;
+    await page.mouse.move(box.x + box.width * .6, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 1, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(picks.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(output).toHaveText('-10元');
+    await expect(part('source')).toHaveAttribute('data-file-path', 'test.md');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+    await part('ask').click();
+    const sent = page.getByTestId('user-message').last();
+    await expect(sent).toContainText('毛利 = 20元');
+    await expect(sent).toContainText('毛利 = -10元');
+  });
+
+  test('layout uses parameter bindings, allows expanded coefficients and preserves neighboring fallback cards', async ({ page }) => {
+    const graph = { ...GRAPH, params: [{ ...GRAPH.params[1], id: 'offset' }], vars: { a: 1, b: -6, c: 'offset' },
+      layout: { order: ['controls', 'plot', 'compare', 'result'], axis: 'offset', values: [8, 9, 10] } };
+    const invalid = { ...EXPLORER, layout: { ...EXPLORER.layout, action: 'send' } };
+    const threshold = { ...SANDBOX_JSON, layout: { order: ['result', 'compare', 'controls'], axis: 'load', values: [80, 85] } };
+    const circle = { version: 1, kind: 'rule-sandbox', template: 'plane-geometry', shape: 'circle', title: '圆',
+      points: [[0, 0], [2, 0]], sources: GRAPH.sources, layout: { order: ['result', 'plot'] } };
+    await mockChatRun(page, { script: scriptFor([graph, invalid, threshold, circle].map(fence).join('\n\n')) });
+    await gotoHome(page);
+    await sendMessage(page, '对照几种演示');
+    const cards = page.getByTestId('sandbox-card');
+    await expect(cards).toHaveCount(4);
+    const first = cards.first();
+    await first.getByTestId('sandbox-choice').nth(1).click();
+    await expect(first.getByTestId('sandbox-root')).toHaveCount(1);
+    await expect(first.getByTestId('sandbox-summary')).toContainText('相切');
+    await first.getByTestId('sandbox-expand').click();
+    await expect(first.getByTestId('sandbox-handle')).toHaveCount(3);
+    await first.getByTestId('sandbox-handle').first().press('ArrowRight');
+    await first.getByTestId('sandbox-choice').last().click();
+    await expect(first.getByTestId('sandbox-equation')).toContainText('1.1x² − 6x + 10');
+    await expect(cards.nth(1).getByTestId('sandbox-layout')).toHaveCount(0);
+    await expect(cards.nth(1).getByTestId('sandbox-output').last()).toHaveText('20元');
+    const load = cards.nth(2);
+    await load.getByTestId('sandbox-choice').first().click();
+    await expect(load.getByTestId('sandbox-verdict-title')).toHaveText('负载正常');
+    await load.getByTestId('sandbox-choice').last().click();
+    await expect(load.getByTestId('sandbox-verdict-title')).toHaveText('负载过高');
+    await expect(cards.last().getByTestId('sandbox-plane').locator(':scope > *').first()).toHaveAttribute('data-testid', 'sandbox-readings');
+    await cards.last().getByTestId('sandbox-point-P').press('ArrowRight');
+    await expect(cards.last().getByTestId('sandbox-area')).toHaveText('13.85');
+    await expect(page.getByTestId('user-message')).toHaveCount(1);
+  });
+
+  test('layout permits dragging a root and keeps linked coefficients together until expanded', async ({ page }) => {
+    const layout = { order: ['plot', 'controls', 'compare', 'result'], axis: 'shift', values: [8, 9, 10] };
+    const graph = { ...GRAPH, params: [{ ...GRAPH.params[1], id: 'shift' }], vars: { a: 1, b: -6, c: 'shift' }, layout };
+    const linked = { ...graph, vars: { a: 1, b: 'shift', c: 'shift' } };
+    await mockChatRun(page, { script: scriptFor([graph, linked].map(fence).join('\n\n')) });
+    await gotoHome(page);
+    await sendMessage(page, '先看图，再拖动试试');
+    const cards = page.getByTestId('sandbox-card');
+    await expect(cards).toHaveCount(2);
+    const card = cards.first();
+    const root = card.getByTestId('sandbox-root').first();
+    await card.scrollIntoViewIfNeeded();
+    const box = (await root.boundingBox())!;
+    const oneUnit = await card.getByTestId('sandbox-curve')
+      .evaluate(el => Math.abs((el as unknown as SVGPathElement).getScreenCTM()!.d));
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - oneUnit, { steps: 4 });
+    await page.mouse.up();
+    await page.mouse.move(x, y + 3 * oneUnit);
+    await expect(card.getByTestId('sandbox-input')).toHaveValue('9');
+    await expect(card.getByTestId('sandbox-summary')).toContainText('相切');
+    await expect(card.getByTestId('sandbox-choice').nth(1)).toHaveAttribute('aria-pressed', 'true');
+    const other = cards.last();
+    await expect(other.getByTestId('sandbox-shift')).toHaveCount(0);
+    await other.getByTestId('sandbox-choice').nth(1).click();
+    await expect(other.getByTestId('sandbox-equation')).toContainText('x² + 9x + 9');
+    await other.getByTestId('sandbox-expand').click();
+    await other.getByTestId('sandbox-choice').last().click();
+    await expect(other.getByTestId('sandbox-equation')).toContainText('x² + 10x + 9');
+    await expect(card.getByTestId('sandbox-input')).toHaveValue('9');
+  });
+
+  test('layout leaves intermediate errors visible, including when the final step is independent', async ({ page }) => {
+    const model = { ...CALC, params: [{ ...CALC.params[0], min: 0, max: 10, value: 1 }],
+      steps: [{ ...CALC.steps[0], op: 'div', args: [10, 'price'] },
+        { ...CALC.steps[1], args: ['price', 1] }],
+      layout: { order: ['compare', 'result', 'controls'], axis: 'price', values: [0, 1] } };
+    await mockChatRun(page, { script: scriptFor(fence(model)) });
+    await gotoHome(page);
+    await sendMessage(page, '先看结果');
+    const card = page.getByTestId('sandbox-card').first();
+    const step = card.getByTestId('sandbox-result').and(card.locator('[data-step="paid"]'));
+    await expect(step).toBeHidden();
+    await card.getByTestId('sandbox-choice').first().click();
+    await expect(card.getByTestId('sandbox-results')).toContainText('-1元');
+    await expect(step.getByRole('status')).toBeVisible();
+    await expect(card.getByTestId('sandbox-save-trial')).toBeDisabled();
+    await card.getByTestId('sandbox-choice').last().click();
+    await expect(step.getByRole('status')).toHaveCount(0);
+    await expect(card.getByTestId('sandbox-save-trial')).toBeEnabled();
   });
 
   test('one calculation drives prediction, a precise boundary, comparison and follow-up', async ({ page }) => {
@@ -948,6 +1109,7 @@ test('an experiment saved to an actual vault reopens independently and replay le
 });
 
 for (const [name, data, changed, original] of [
+  ['layout', EXPLORER, '20.8元', '20元'],
   ['calculation', CALC, '20.8元', '20元'],
   ['threshold', SANDBOX_JSON, '负载过高', '负载正常'],
   ['graph', GRAPH, 'y = 1.1x² − 6x + 8', 'y = x² − 6x + 8'],
@@ -968,7 +1130,9 @@ for (const [name, data, changed, original] of [
       const filename = (await part('save-trial').getAttribute('title'))!;
       await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(filename));
       const replay = page.getByTestId('sandbox-replay');
-      const result = replay.getByTestId('sandbox-' + (name === 'calculation' ? 'output'
+      if (name === 'layout') await expect(replay.getByTestId('sandbox-choice')).toHaveCount(3);
+      const scope = name === 'layout' ? replay.getByTestId('sandbox-results') : replay;
+      const result = scope.getByTestId('sandbox-' + (name === 'calculation' || name === 'layout' ? 'output'
         : name === 'threshold' ? 'verdict-title' : 'equation')).last();
       await expect(result).toHaveText(changed);
       await expect(replay.getByTestId('sandbox-compare')).toHaveAttribute('aria-pressed', 'true');
