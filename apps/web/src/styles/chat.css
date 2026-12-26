@@ -2551,6 +2551,86 @@
 .sandbox-formulas span::before { content: ''; display: inline-block; vertical-align: middle; width: 22px; border-top: 2px dashed; margin-right: 6px; }
 .sandbox-summary { min-height: 62px; border-top: 1px solid var(--border); }
 .sandbox-summary strong { color: var(--text); font-size: 13px; }
+/* Card order follows the validated layout, including keyboard focus order. */
+.sandbox-layout { display: grid; gap: 14px; margin-bottom: 12px; font-size: 13px; }
+.sandbox-layout > * { min-width: 0; }
+@container (min-width: 640px) {
+  .sandbox-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 16px 22px; }
+  .sandbox-layout > [data-section]:nth-child(odd):nth-last-child(1 of [data-section]),
+  .sandbox-layout > details { grid-column: 1 / -1; }
+}
+.sandbox-layout .sandbox-axis-wrap { margin-bottom: 6px; }
+.sandbox-layout .sandbox-parameter input { width: 72px; padding-block: 2px; }
+.sandbox-layout .sandbox-axis-legend { font-size: 11px; }
+.sandbox-layout .sandbox-parameter { font-size: 13px; }
+.sandbox-layout .sandbox-axis-wrap:last-child,
+.sandbox-layout .sandbox-option:last-child,
+.sandbox-layout .sandbox-graph { margin-bottom: 0; }
+.sandbox-layout .sandbox-result:last-child, .sandbox-layout .sandbox-verdict { margin: 0; }
+.sandbox-layout .sandbox-summary {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  min-height: 0;
+}
+.sandbox-layout .sandbox-summary strong { font-size: 15px; }
+.sandbox-layout details > summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+.sandbox-steps { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.sandbox-steps .sandbox-result { padding: 5px 0; }
+.sandbox-steps .sandbox-result:first-child { padding-top: 0; }
+.sandbox-steps .sandbox-result strong { font-size: 13px; color: var(--text); }
+.sandbox-steps > div:last-child { margin-top: 6px; }
+.sandbox-choices > span { display: block; margin-bottom: 6px; color: var(--text-muted); font-size: 12px; }
+.sandbox-choices > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.sandbox-choices button {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  padding: 8px 6px;
+  gap: 2px;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+.sandbox-choices button span { color: var(--text-muted); font-size: 12px; }
+.sandbox-choices button strong { font-weight: 600; }
+.sandbox-choices button:enabled:hover, .sandbox-choices button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+.sandbox-choices button[aria-pressed="true"] span { color: inherit; }
+.sandbox-shift { cursor: ns-resize; touch-action: none; pointer-events: stroke; }
+.sandbox-trend {
+  padding: 12px 15px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.sandbox-trend > div:not(.sandbox-trend-chart) {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+}
+.sandbox-trend b { font-weight: 600; color: var(--accent); }
+.sandbox-trend-chart { display: grid; grid-template-columns: fit-content(28%) 1fr; gap: 12px; margin: 10px 2px 5px; }
+.sandbox-trend-ticks { display: grid; place-items: start end; color: var(--text-muted); font-size: 11px; }
+.sandbox-trend-ticks span { grid-area: 1 / 1; position: relative; transform: translateY(-50%); line-height: 1.15; }
+.sandbox-trend-axis { min-width: 0; cursor: ew-resize; touch-action: pan-y; user-select: none; }
+.sandbox-trend-axis svg { display: block; overflow: visible; }
+.sandbox-trend-axis:focus-visible, .sandbox-choices button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.sandbox-trend-scale { font-size: 12px; color: var(--text-muted); }
+@container (max-width: 410px) {
+  .sandbox-choices > div:has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@container (min-width: 650px) {
+  .sandbox-plane[data-result-first] { grid-template-columns: minmax(220px, 1fr) minmax(0, 1.85fr); }
+}
 /* Geometry uses the same grid scale on both axes. Only the handles capture touch scrolling. */
 .sandbox-plane .sandbox-graph { overflow: hidden; }
 .sandbox-plane svg { max-height: 390px; user-select: none; }

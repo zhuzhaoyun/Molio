@@ -1,7 +1,7 @@
 ---
 name: rule-sandbox
-description: "从当前知识库内容生成可交互的多参数试算、阈值演示、函数图像或平面几何图。拖动直角三角形验证勾股定理，或拖动普通三角形顶点、圆心或半径端点观察变化。拖动参数看直线、抛物线的开口、顶点和交点变化，或越过阈值查看判定。适用于任何领域的边界规则（负载与警戒线、时效与期限、资格与条件、温压与安全区间），不绑定学科或考试。Triggers on: 试算, 多参数, 情景分析, 假设变化, 勾股定理演示, 直角三角形拖拽, 滑块, 调参, 画函数图, 抛物线, 演示, 可视化, 解释给我看, 拖动, 沙盘, 如果…会怎样, 会发生什么, interactive demo, visualize, simulate."
-version: 1.4.0
+description: "从当前知识库内容生成可交互的多参数试算、阈值演示、函数图像或平面几何图。拖动直角三角形验证勾股定理，或拖动普通三角形顶点、圆心或半径端点观察变化。拖动参数看直线、抛物线的开口、顶点和交点变化，或越过阈值查看判定。适用于任何领域的边界规则（负载与警戒线、时效与期限、资格与条件、温压与安全区间），不绑定学科或考试。Triggers on: 多方案对比, 方案差异, 试算, 多参数, 情景分析, 假设变化, 勾股定理演示, 直角三角形拖拽, 滑块, 调参, 画函数图, 抛物线, 演示, 可视化, 解释给我看, 拖动, 沙盘, 如果…会怎样, 会发生什么, interactive demo, visualize, simulate."
+version: 1.5.0
 ---
 
 # rule-sandbox: 从知识库生成可交互演示
@@ -54,6 +54,7 @@ version: 1.4.0
 ```rule-sandbox
 {
   "version":1,"kind":"rule-sandbox","template":"calculation","title":"面积与要求",
+  "layout":{"order":["controls","result","plot","formula"],"axis":"width"},
   "params":[
     {"id":"length","label":"长","min":1,"max":20,"step":1,"value":5,"unit":"米"},
     {"id":"width","label":"宽","min":1,"max":10,"step":1,"value":3,"unit":"米"}
@@ -72,6 +73,16 @@ version: 1.4.0
 - 可选 condition 比较该步结果与 value（数字或前序 id），op 仅限 >、>=、<、<=、==、!=，yes 和 no 都必须是简短文字。没有规则不要生成 condition。不要把表达式写成字符串。
 - 试算只说明假设的结果，不代表执行。超出可表达范围时用文字说明，禁止生成任意脚本。
 
+### 为本次问题选择展示顺序（所有模板）
+
+输出交互卡时，优先在围栏顶层给出 `layout`。只安排现有组件，所有数值、判定、出处、保存和追问由 Molio 处理。普通文字、做题和缺少依据的情况仍按前面的分工处理。
+
+- `order` 按阅读顺序排列，每项最多一次。用户要先看结论就把 `result` 放第一，想动手先放 `controls`，想看走势或形状先放 `plot`，要比较几个值可先放 `compare`。多参数的主控件靠前放在 `params` 中。
+- 试算必含 `controls`、`result`，可加 `formula` 展开步骤、`plot` 拖动查看最终结果的变化、`compare` 一键试值。阈值必含 `controls`、`result`，可加 `compare`。函数必含 `plot`、`controls`、`result`，可加 `compare`。平面几何只有 `plot`、`result`。
+- 只有试算的 `plot` 或任意 `compare` 需要 `axis`，填写要改变的一个参数 id，其他输入保留当前值。试算图只用连续数值轴，离散选项只做试值。函数图本身不需要 axis。
+- 只有 `compare` 需要 `values`，给 2–4 个范围内不同的数字，优先使用用户给出的对照值或依据规则能验证的临界点及两侧值。离散选项只能用已有选项的数值。只提供假设输入，不生成计算结果。同一组条件已用多方案表并排对比时不重复加试值按钮。
+- 例如用户要先看交期对结果的影响，可写 `"layout":{"order":["plot","compare","controls","result","formula"],"axis":"days","values":[4,5,6]}`，前提是已有对应参数和规则。不能添加代码、样式、链接或动作。无合适顺序可以省略 layout。
+
 ### 3. 拖动三角形或圆（plane-geometry）
 
 用户要拖动几何图形时，输出一句观察提示和一个对应的围栏。用教材原文支撑几何关系，替换示例路径。原文没有指定尺寸时可自选示意坐标，明确这是示意图。坐标单位为一格，向右、向上为正。只填数值，最多一位小数，x 在 [-8,8]、y 在 [-5,5] 内，点间距至少 1 格。界面本地计算所有度量，不写公式、代码、SVG 或 params。
@@ -83,6 +94,7 @@ version: 1.4.0
 ```rule-sandbox
 {
   "version": 1, "kind": "rule-sandbox", "template": "plane-geometry",
+  "layout": { "order": ["plot", "result"] },
   "title": "拖动直角边，验证勾股定理", "shape": "right-triangle",
   "points": [[2,-1.5],[-2,1.5],[-2,-1.5]], "sources": [{"path":"wiki/concepts/勾股定理.md"}]
 }
@@ -121,6 +133,7 @@ version: 1.4.0
 ```rule-sandbox
 {
   "version": 1, "kind": "rule-sandbox", "template": "geometry-2d",
+  "layout": { "order": ["plot", "controls", "compare", "result"], "axis": "c", "values": [8, 9, 10] },
   "title": "常数项 c 如何改变抛物线与 x 轴的交点？",
   "params": [
     { "id": "c", "label": "常数项 c", "min": 5, "max": 13, "step": 0.5, "value": 8 }
@@ -173,6 +186,7 @@ version: 1.4.0
   "kind": "rule-sandbox",
   "title": "服务器负载预警",
   "template": "threshold-axis",
+  "layout": { "order": ["result", "controls", "compare"], "axis": "load", "values": [75, 80, 85] },
   "params": [
     { "id": "load", "label": "当前负载", "min": 0, "max": 100, "value": 60, "unit": "%", "step": 5 }
   ],

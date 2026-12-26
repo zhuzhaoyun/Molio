@@ -12,9 +12,11 @@ import { SandboxPlane, describeFigure } from './SandboxPlane';
 import type { Point } from '../utils/planeGeometry';
 import { SandboxGraph } from './SandboxGraph';
 import { coefficientControls, equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
+import { SandboxLayout, type Arrange } from './SandboxLayout';
 import { CodeBlock } from './CodeBlock';
 import {
   clampSandboxValue,
+  sandboxKeyValue,
   snapSandboxValue,
   evaluateRuleSandbox,
   type ParseRuleSandboxResult,
@@ -130,19 +132,12 @@ function ParameterControl({ param, value, fixed = [], onChange }: {
     draggingRef.current = null;
   };
 
-  // From the last, shorter interval, Left must land on the preceding tick.
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    let next: number | null = null;
-    const index = (value - param.min) / step;
-    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-      next = param.min + (Math.floor(index + 1e-9) + 1) * step;
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
-      next = param.min + (Math.ceil(index - 1e-9) - 1) * step;
-    } else if (event.key === 'Home') next = param.min;
-    else if (event.key === 'End') next = param.max;
+    const next = sandboxKeyValue(param, value, event.key);
     if (next === null) return;
     event.preventDefault();
-    setValueClamped(next);
+    setDraft(null);
+    onChange(next);
   };
 
   const formatValue = (v: number) => `${v}${param.unit ?? ''}`;
@@ -312,6 +307,85 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
   const after = plane && points ? describeFigure(plane.shape, points, t) : current ? equation(current) : describe(values);
   const question = t('sandbox.question', { before, after });
   const initialVerdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, initial) : null;
+  const controlsView = (
+    <div className="sandbox-controls">
+      {extra.length > 0 && (
+        <div className="sandbox-explore">
+          <span>{expanded ? t('sandbox.independent') : extra.map(p => p.id + ' = ' + values[p.id]).join(' · ')}</span>
+          <button type="button" data-testid="sandbox-expand" aria-expanded={expanded}
+            aria-controls={controlsId} onClick={() => setExpanded(prev => !prev)}>
+            {t(expanded ? 'sandbox.collapse' : 'sandbox.expand')}
+          </button>
+        </div>
+      )}
+      <div id={controlsId} className={expanded ? 'sandbox-expanded' : undefined}>
+        {visible.map((p, index) => p.options ? (
+          <label key={p.id} className="sandbox-parameter sandbox-option">
+            <span>{p.label}</span>
+            <select data-testid="sandbox-option" value={values[p.id]}
+              onChange={event => setValues({ ...values, [p.id]: Number(event.currentTarget.value) })}>
+              {p.options.map(o => <option value={o.value} key={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+        ) : (
+          <ParameterControl
+            key={p.id}
+            param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
+            value={values[p.id]}
+            fixed={markersFor(p, index)}
+            onChange={v => {
+              if (graph && Math.abs(v) < 1e-8) v = 0;
+              const targets = graphControls?.[index].targets ?? [p.id];
+              setValues(prev => {
+                if (targets.every(key => prev[key] === v)) return prev;
+                const next = { ...prev };
+                for (const key of targets) next[key] = v;
+                return next;
+              });
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+  const verdictView = verdict && (
+    <div className="sandbox-verdict" data-testid="sandbox-verdict" data-tone={verdict.tone}>
+      <div
+        className="sandbox-verdict-title"
+        data-testid="sandbox-verdict-title"
+        aria-live="polite"
+      >
+        {verdict.title}
+      </div>
+      <div className="sandbox-verdict-detail" data-testid="sandbox-verdict-detail">
+        {verdict.detail}
+      </div>
+      <div className="sandbox-current-value" data-testid="sandbox-current-value">
+        {param.label}：{values[param.id]}{param.unit}
+        {compare && initialVerdict && <div data-testid="sandbox-initial-verdict">
+          {t('sandbox.initial')} · {parameterText(param, param.value)} · {initialVerdict.title}
+        </div>}
+      </div>
+    </div>
+  );
+  const { layout } = sandbox;
+  const arrange: Arrange | undefined = layout ? parts => (
+    <SandboxLayout layout={layout} sandbox={sandbox} values={values} expanded={expanded}
+      onChange={setValues} controls={controlsView} parts={parts} />
+  ) : undefined;
+  // A vertical translation changes c alone. Never silently decouple linked coefficients.
+  const offset = arrange && graphControls?.find(p => p.id === 'c' && p.targets.length === 1);
+  const graphView = graph && current && original && (
+    <SandboxGraph graph={graph} current={current} initial={original} compare={compare} arrange={arrange}
+      onShift={offset ? input => {
+        const c = snapSandboxValue(input, offset);
+        setValues(prev => ({ ...prev, c: Math.abs(c) < 1e-8 ? 0 : c }));
+      } : undefined} />
+  );
+  const calculationView = model && readings && (
+    <SandboxResults model={model} readings={readings} values={values} arrange={arrange}
+      initial={compare ? initial : undefined} onChange={setValues} />
+  );
 
   return (
     <div className="sandbox-card" data-testid="sandbox-card">
@@ -328,74 +402,19 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
           onClick={() => { setValues(initial); setPoints(plane?.points); setCompare(false); }}>{t('sandbox.reset')}</button>
       </div>
       {plane && points ? (
-        <SandboxPlane shape={plane.shape} points={points} initial={plane.points} compare={compare} onMove={setPoints} />
+        <SandboxPlane shape={plane.shape} points={points} initial={plane.points} compare={compare}
+          onMove={setPoints} resultFirst={layout?.order[0] === 'result'} />
+      ) : arrange ? (
+        graphView ?? calculationView ?? arrange({ result: verdictView })
       ) : (
-        <div className={graph || model ? 'sandbox-explorer' : undefined}>
-          {graph && current && original && (
-            <SandboxGraph graph={graph} current={current} initial={original} compare={compare} />
-          )}
-          <div className="sandbox-controls">
-            {extra.length > 0 && (
-              <div className="sandbox-explore">
-                <span>{expanded ? t('sandbox.independent') : extra.map(p => p.id + ' = ' + values[p.id]).join(' · ')}</span>
-                <button type="button" data-testid="sandbox-expand" aria-expanded={expanded}
-                  aria-controls={controlsId} onClick={() => setExpanded(prev => !prev)}>
-                  {t(expanded ? 'sandbox.collapse' : 'sandbox.expand')}
-                </button>
-              </div>
-            )}
-            <div id={controlsId} className={expanded ? 'sandbox-expanded' : undefined}>
-              {visible.map((p, index) => p.options ? (
-                <label key={p.id} className="sandbox-parameter sandbox-option">
-                  <span>{p.label}</span>
-                  <select data-testid="sandbox-option" value={values[p.id]}
-                    onChange={event => setValues({ ...values, [p.id]: Number(event.currentTarget.value) })}>
-                    {p.options.map(o => <option value={o.value} key={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-              ) : (
-                <ParameterControl
-                  key={p.id}
-                  param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
-                  value={values[p.id]}
-                  fixed={markersFor(p, index)}
-                  onChange={v => {
-                    if (graph && Math.abs(v) < 1e-8) v = 0;
-                    const targets = graphControls?.[index].targets ?? [p.id];
-                    setValues(prev => {
-                      if (targets.every(key => prev[key] === v)) return prev;
-                      const next = { ...prev };
-                      for (const key of targets) next[key] = v;
-                      return next;
-                    });
-                  }}
-                />
-              ))}
-            </div>
+        <>
+          <div className={graph || model ? 'sandbox-explorer' : undefined}>
+            {graphView}
+            {controlsView}
+            {calculationView}
           </div>
-          {model && readings && <SandboxResults model={model} readings={readings} values={values}
-            initial={compare ? initial : undefined} onChange={setValues} />}
-        </div>
-      )}
-      {verdict && (
-        <div className="sandbox-verdict" data-testid="sandbox-verdict" data-tone={verdict.tone}>
-          <div
-            className="sandbox-verdict-title"
-            data-testid="sandbox-verdict-title"
-            aria-live="polite"
-          >
-            {verdict.title}
-          </div>
-          <div className="sandbox-verdict-detail" data-testid="sandbox-verdict-detail">
-            {verdict.detail}
-          </div>
-          <div className="sandbox-current-value" data-testid="sandbox-current-value">
-            {param.label}：{values[param.id]}{param.unit}
-            {compare && initialVerdict && <div data-testid="sandbox-initial-verdict">
-              {t('sandbox.initial')} · {parameterText(param, param.value)} · {initialVerdict.title}
-            </div>}
-          </div>
-        </div>
+          {verdictView}
+        </>
       )}
       {invalidVerdicts.length > 0 && (
         <div className="sandbox-invalid" data-testid="sandbox-invalid">

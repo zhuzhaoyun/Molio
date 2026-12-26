@@ -52,6 +52,15 @@ describe('bundled rule-sandbox skill', () => {
     assert.ok(examples.some(example => example.template === 'threshold-axis'));
   });
 
+  it('lets the question choose component order while keeping presentation data only', () => {
+    const file = path.join(resolveSkillsSourceDir(), 'rule-sandbox', 'SKILL.md');
+    const { instructions } = parseSkillMd(fs.readFileSync(file, 'utf8'));
+    assert.match(instructions, /先看结论.*result/);
+    assert.match(instructions, /不能添加代码、样式、链接或动作/);
+    assert.match(instructions, /离散选项只能用已有选项/);
+    assert.match(instructions, /其他输入保留当前值/);
+  });
+
   it('documents the single-param rule and the plain-number condition values', () => {
     const file = path.join(resolveSkillsSourceDir(), 'rule-sandbox', 'SKILL.md');
     const parsed = parseSkillMd(fs.readFileSync(file, 'utf8'));
