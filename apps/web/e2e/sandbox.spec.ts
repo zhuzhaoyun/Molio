@@ -289,6 +289,19 @@ test.describe('Rule sandbox interaction block', () => {
     expect(attempts).toBe(2);
   });
 
+  test('layout preserves a pending numeric edit when the plot takes focus', async ({ page }) => {
+    await mockChatRun(page, { script: scriptFor(fence(EXPLORER)) });
+    await gotoHome(page);
+    await sendMessage(page, '从售价和折扣试算');
+    const card = page.getByTestId('sandbox-card').first();
+    const price = card.getByTestId('sandbox-input').first();
+    await price.fill('120');
+    const plot = card.getByTestId('sandbox-trend-axis');
+    await plot.click({ position: { x: 1, y: 40 } });
+    await expect(price).toHaveValue('120');
+    await expect(card.getByTestId('sandbox-results')).toContainText('0元');
+  });
+
   test('layout follows the question, recomputes each choice, and sends only on request', async ({ page }) => {
     await mockChatRun(page, { script: scriptFor(fence(EXPLORER)) });
     await gotoHome(page);

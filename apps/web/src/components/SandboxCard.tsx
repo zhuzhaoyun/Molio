@@ -307,6 +307,17 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
   const after = plane && points ? describeFigure(plane.shape, points, t) : current ? equation(current) : describe(values);
   const question = t('sandbox.question', { before, after });
   const initialVerdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, initial) : null;
+  // A pointer event can also blur a different numeric input. Merge both
+  // edits into the latest state instead of replacing it with a rendered snapshot.
+  const adjust = (targets: string[], input: number) => {
+    const value = graph && Math.abs(input) < 1e-8 ? 0 : input;
+    setValues(prev => {
+      if (targets.every(key => prev[key] === value)) return prev;
+      const next = { ...prev };
+      for (const key of targets) next[key] = value;
+      return next;
+    });
+  };
   const controlsView = (
     <div className="sandbox-controls">
       {extra.length > 0 && (
@@ -323,7 +334,7 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
           <label key={p.id} className="sandbox-parameter sandbox-option">
             <span>{p.label}</span>
             <select data-testid="sandbox-option" value={values[p.id]}
-              onChange={event => setValues({ ...values, [p.id]: Number(event.currentTarget.value) })}>
+              onChange={event => adjust([p.id], Number(event.currentTarget.value))}>
               {p.options.map(o => <option value={o.value} key={o.value}>{o.label}</option>)}
             </select>
           </label>
@@ -333,16 +344,7 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
             param={expanded ? { ...p, label: t('sandbox.coefficient.' + p.id) } : p}
             value={values[p.id]}
             fixed={markersFor(p, index)}
-            onChange={v => {
-              if (graph && Math.abs(v) < 1e-8) v = 0;
-              const targets = graphControls?.[index].targets ?? [p.id];
-              setValues(prev => {
-                if (targets.every(key => prev[key] === v)) return prev;
-                const next = { ...prev };
-                for (const key of targets) next[key] = v;
-                return next;
-              });
-            }}
+            onChange={v => adjust(graphControls?.[index].targets ?? [p.id], v)}
           />
         ))}
       </div>
@@ -371,16 +373,13 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
   const { layout } = sandbox;
   const arrange: Arrange | undefined = layout ? parts => (
     <SandboxLayout layout={layout} sandbox={sandbox} values={values} expanded={expanded}
-      onChange={setValues} controls={controlsView} parts={parts} />
+      onAdjust={adjust} controls={controlsView} parts={parts} />
   ) : undefined;
   // A vertical translation changes c alone. Never silently decouple linked coefficients.
   const offset = arrange && graphControls?.find(p => p.id === 'c' && p.targets.length === 1);
   const graphView = graph && current && original && (
     <SandboxGraph graph={graph} current={current} initial={original} compare={compare} arrange={arrange}
-      onShift={offset ? input => {
-        const c = snapSandboxValue(input, offset);
-        setValues(prev => ({ ...prev, c: Math.abs(c) < 1e-8 ? 0 : c }));
-      } : undefined} />
+      onShift={offset ? input => adjust(['c'], snapSandboxValue(input, offset)) : undefined} />
   );
   const calculationView = model && readings && (
     <SandboxResults model={model} readings={readings} values={values} arrange={arrange}

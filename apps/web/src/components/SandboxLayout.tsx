@@ -15,20 +15,20 @@ interface Props {
   sandbox: Sandbox;
   values: Values;
   expanded: boolean;
-  onChange: (values: Values) => void;
+  onAdjust: (targets: string[], value: number) => void;
   controls: ReactNode;
   parts: Parts;
 }
 
 // The template owns its controls, result and formula. Layout can position them,
 // but has no access to the host's ask, save or navigation callbacks.
-export function SandboxLayout({ layout, sandbox, values, expanded, onChange, controls, parts }: Props) {
+export function SandboxLayout({ layout, sandbox, values, expanded, onAdjust, controls, parts }: Props) {
   const { t } = useI18n();
   const sections: Partial<Record<SandboxSection, ReactNode>> = { ...parts, controls };
   const p = 'params' in sandbox && sandbox.params.find(param => param.id === layout.axis);
   if (p && sandbox.template === 'calculation' && layout.order.includes('plot')) {
     sections.plot = <SandboxTrend model={sandbox} axis={p} values={values}
-      onChange={v => onChange({ ...values, [p.id]: v })} />;
+      onChange={v => onAdjust([p.id], v)} />;
   }
   if (p && layout.values) {
     // The model can bind an alias to one or more coefficients. After expanding,
@@ -50,7 +50,7 @@ export function SandboxLayout({ layout, sandbox, values, expanded, onChange, con
           {layout.values.map(v => {
             const next = { ...values, ...Object.fromEntries(keys.map(k => [k, v])) };
             return <button type="button" data-testid="sandbox-choice" key={v}
-              aria-pressed={keys.every(k => values[k] === v)} onClick={() => onChange(next)}>
+              aria-pressed={keys.every(k => values[k] === v)} onClick={() => onAdjust(keys, v)}>
               <span>{parameterText(p, v)}</span>
               <strong>{preview(next)}</strong>
             </button>;
