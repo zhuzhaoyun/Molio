@@ -2,6 +2,7 @@ import { assertPermissionSupported } from '../core/runtimes/permission.js';
 import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
+import { badRequest, isNonEmptyString, isNonEmptyStringArray, isNullableString, isOptionalString, parseJsonRecord } from './validate.js';
 import type { RewindResendRequest, DeleteMessagesRequest, UpdateConversationRequest, BatchDeleteConversationsRequest } from '@molio/contracts';
 import type { RunManager } from '../core/RunManager.js';
 import type { ConversationService } from '../core/conversations/service.js';
@@ -106,11 +107,17 @@ export function conversationRoutes(
   // surviving history.
   app.post('/:id/rewind-resend', async (c) => {
     const convId = c.req.param('id');
-    const body = await c.req.json<RewindResendRequest>();
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
 
-    if (!body.newContent || !body.newContent.trim()) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'newContent is required' } }, 400);
+    if (!isNonEmptyString(raw['newContent']) || !raw['newContent'].trim()) {
+      return badRequest(c, 'newContent is required');
     }
+    if (!isOptionalString(raw['agentId']) || !isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
+      return badRequest(c, 'agentId, cwd, and model must be strings when provided');
+    }
+    const body = raw as unknown as RewindResendRequest;
 
     const conv = getConversation(db, convId);
     if (!conv) {
@@ -190,30 +197,29 @@ export function conversationRoutes(
   // POST /api/conversations/:id/delete-messages — delete a set of messages by id.
   app.post('/:id/delete-messages', async (c) => {
     const convId = c.req.param('id');
-    const body = await c.req.json<DeleteMessagesRequest>();
-    if (!Array.isArray(body.ids) || body.ids.length === 0) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'ids must be a non-empty array' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const ids = parsed.data['ids'];
+    if (!isNonEmptyStringArray(ids)) {
+      return badRequest(c, 'ids must be a non-empty array of strings');
     }
     const conv = getConversation(db, convId);
     if (!conv) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
     }
-    const deleted = deleteMessagesById(db, convId, body.ids);
+    const deleted = deleteMessagesById(db, convId, ids);
     return c.json({ deleted });
   });
 
   // POST /api/conversations/batch-delete — delete multiple conversations atomically.
   app.post('/batch-delete', async (c) => {
-    let body: BatchDeleteConversationsRequest | null;
-    try {
-      body = await c.req.json<BatchDeleteConversationsRequest>();
-    } catch {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const ids = parsed.data['ids'];
+    if (!isNonEmptyStringArray(ids)) {
+      return badRequest(c, 'ids must be a non-empty array of strings');
     }
-    if (body == null || !Array.isArray(body.ids) || body.ids.length === 0) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'ids must be a non-empty array' } }, 400);
-    }
-    const deleted = deleteConversations(db, body.ids);
+    const deleted = deleteConversations(db, ids);
     return c.json({ deleted });
   });
 
