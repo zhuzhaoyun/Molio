@@ -57,24 +57,6 @@
   margin-left: auto;
 }
 
-/* ── Vault Selector ── */
-
-.graph-vault-select {
-  padding: 5px 10px;
-  border: 1px solid #E5E5E5;
-  border-radius: 5px;
-  background: #FFFFFF;
-  color: #333333;
-  font-size: 12px;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.graph-vault-select:focus {
-  border-color: #8B5CF6;
-}
-
 /* ── Stats ── */
 
 .graph-stat {
@@ -659,12 +641,12 @@
 
 .graph-settings__select {
   width: 100%;
-  padding: 6px 10px;
+  padding: 6px 32px 6px 10px;
   border: 1px solid #E5E5E5;
   border-radius: 6px;
   font-size: 12px;
   color: #333;
-  background: #F9F9F9;
+  background-color: var(--bg);
   outline: none;
   cursor: pointer;
 }
@@ -735,7 +717,7 @@
 }
 
 [data-theme="dark"] .graph-settings__select {
-  background: #1A1A2E;
+  background-color: #1A1A2E;
   border-color: rgba(255, 255, 255, 0.1);
   color: #CCC;
 }
@@ -802,7 +784,7 @@
   }
 
   html:not([data-theme]) .graph-settings__select {
-    background: #1A1A2E;
+    background-color: #1A1A2E;
     border-color: rgba(255, 255, 255, 0.1);
     color: #CCC;
   }

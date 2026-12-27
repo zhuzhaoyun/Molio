@@ -1852,7 +1852,7 @@
   width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--text);
   font-size: 12px;
 }
@@ -1861,6 +1861,10 @@
 .publish-content-editor .publish-content-field > select {
   height: 30px;
   padding: 0 8px;
+}
+
+.publish-content-editor .publish-content-field > select {
+  padding-right: 32px;
 }
 
 .publish-content-editor .publish-content-field > textarea {
