@@ -44,6 +44,7 @@ export interface AcpModelOption {
 }
 
 import type { TranscriptWatcher } from './core/activity/transcript-watcher.js';
+import type { StderrBuffer } from './core/runtimes/stderr.js';
 
 export interface RunState {
   id: string;
@@ -109,4 +110,26 @@ export interface RunState {
   /** tool_use ids awaiting their tool_result — drives the phase-aware idle
    *  timeout (tool phase gets a longer budget than model-generation phase). */
   pendingToolUses?: Set<string>;
+  /** Non-banner stderr lines buffered during an active turn (head + tail with
+   *  omitted count). Retained until process close for single-turn agents, or
+   *  merged into `lastTurnStderr` at `turn_end` for multi-turn agents so
+   *  post-turn crash diagnostics survive without leaking across turns. */
+  pendingStderr?: StderrBuffer;
+  /** Buffered stderr archived from the most recently completed turn on a warm
+   *  multi-turn process; cleared as soon as the next `sendMessage` begins. */
+  lastTurnStderr?: StderrBuffer;
+  /** Final snapshot of deferred stderr captured in `finishRun` so callers such
+   *  as `/api/agents/:id/test` can still inspect fatal stderr after clean exit. */
+  terminalStderr?: StderrBuffer;
+  /** Whether an `error` event has been emitted during the current turn.
+   *  Replaces scanning the sliding `run.events` buffer (which evicts past
+   *  MAX_EVENTS and conflates prior turns on warm multi-turn runs). */
+  turnErrorEmitted?: boolean;
+  /** Whether the current turn has produced meaningful structured stdout
+   *  progress (`text_delta` / `thinking_delta` / `tool_use` / `tool_result` /
+   *  `turn_end`). Reset on each `sendMessage`. */
+  turnHasProgress?: boolean;
+  /** Fast-fail stall timer armed on multi-turn `stdinOpen` runs when fatal
+   *  stderr arrives before any structured stdout progress. */
+  fatalStderrTimer?: ReturnType<typeof setTimeout> | null;
 }
