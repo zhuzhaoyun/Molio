@@ -4,7 +4,7 @@ import { mockChatRun, unmockAll } from './helpers/mock-sse';
 
 /**
  * @area chat
- * @priority P0
+ * @priority P1
  *
  * "Continue generating" on the last assistant message sends a 继续 follow-up
  * turn (new user bubble + new assistant reply) — does not append to the

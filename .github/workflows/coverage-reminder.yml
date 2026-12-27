@@ -22,6 +22,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 jobs:
   remind:
@@ -36,13 +37,24 @@ jobs:
           node-version: '24'
 
       - uses: actions/github-script@v7
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_LOOKBACK_HOURS: ${{ inputs.lookback_hours }}
         with:
           script: |
+            const fs = require('node:fs');
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const isDryRun = "${{ inputs.dry_run || 'true' }}" === 'true';
-            const lookbackHours = parseInt("${{ inputs.lookback_hours || '24' }}", 10) || 24;
+            // schedule 定时触发时 inputs 为空，必须真创建提醒 Issue；仅手动 workflow_dispatch 按输入（默认 true）控制
+            const isDryRun = context.eventName === 'schedule'
+              ? false
+              : process.env.INPUT_DRY_RUN !== 'false';
+            const rawLookback = Number.parseInt(process.env.INPUT_LOOKBACK_HOURS || '24', 10);
+            const lookbackHours = Number.isFinite(rawLookback) && rawLookback > 0 ? rawLookback : 24;
             const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
+            const areaMap = JSON.parse(fs.readFileSync('apps/web/e2e/area-map.json', 'utf8'));
+            const coreFlowFiles = areaMap.coreFlowFiles || [];
+            const REMINDER_LABEL = 'needs-e2e';
 
             // Files that should not trigger E2E coverage reminders
             const lowSignalPatterns = [
@@ -55,19 +67,29 @@ jobs:
               /^package-lock\.json$/,
             ];
 
-            // Get merged PRs in the lookback window
-            const prs = await github.rest.pulls.list({
-              owner,
-              repo,
-              state: 'closed',
-              sort: 'updated',
-              direction: 'desc',
-              per_page: 50,
-            });
-
-            const mergedRecently = prs.data.filter(pr =>
-              pr.merged_at && new Date(pr.merged_at) > since
-            );
+            // Collect merged PRs in the lookback window (paginated; stop once updated_at <= since)
+            const mergedRecently = [];
+            for (let page = 1; ; page++) {
+              const prs = await github.rest.pulls.list({
+                owner,
+                repo,
+                state: 'closed',
+                sort: 'updated',
+                direction: 'desc',
+                per_page: 100,
+                page,
+              });
+              if (!prs.data || prs.data.length === 0) break;
+              for (const pr of prs.data) {
+                if (pr.merged_at && new Date(pr.merged_at) > since) {
+                  mergedRecently.push(pr);
+                }
+              }
+              const oldestUpdated = prs.data[prs.data.length - 1]?.updated_at;
+              if (prs.data.length < 100 || (oldestUpdated && new Date(oldestUpdated) <= since)) {
+                break;
+              }
+            }
 
             if (mergedRecently.length === 0) {
               console.log('No merged PRs in the lookback window.');
@@ -76,17 +98,17 @@ jobs:
 
             console.log(`Found ${mergedRecently.length} merged PRs in the last ${lookbackHours}h.`);
 
-            // For each merged PR, check if it touched areas that need E2E coverage
+            // For each merged PR, check ALL changed files via pagination (avoids 30-file truncation)
             const needsE2E = [];
             for (const pr of mergedRecently) {
-              // Get files changed in this PR
-              const files = await github.rest.pulls.listFiles({
+              const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner,
                 repo,
                 pull_number: pr.number,
+                per_page: 100,
               });
 
-              const changedPaths = files.data.map(f => f.filename);
+              const changedPaths = files.map(f => f.filename);
 
               // Filter out low-signal files
               const significantChanges = changedPaths.filter(path =>
@@ -98,30 +120,11 @@ jobs:
                 continue;
               }
 
-              // Check if any changed file is in a core flow area
-              const coreFlowFiles = [
-                'apps/web/src/components/HomePage.tsx',
-                'apps/web/src/components/ChatComposer.tsx',
-                'apps/web/src/components/UserMessage.tsx',
-                'apps/web/src/components/AssistantMessage.tsx',
-                'apps/web/src/components/ThinkingBlock.tsx',
-                'apps/web/src/components/ToolCard.tsx',
-                'apps/web/src/components/NavRail.tsx',
-                'apps/web/src/hooks/useChat.ts',
-                'apps/web/src/hooks/useChatCore.ts',
-                'apps/web/src/api/client.ts',
-                'apps/web/src/api/sse.ts',
-                'apps/web/src/App.tsx',
-                'apps/daemon/src/routes/runs.ts',
-                'apps/daemon/src/routes/events.ts',
-                'apps/daemon/src/core/RunManager.ts',
-              ];
-
               const touchedCore = significantChanges.some(f => coreFlowFiles.includes(f));
 
               if (touchedCore) {
-                // Check if PR includes E2E test changes
-                const hasE2E = changedPaths.some(f => f.startsWith('apps/web/e2e/'));
+                // Only real Playwright spec files count as E2E test coverage (not area-map.json or docs)
+                const hasE2E = changedPaths.some(f => /^apps\/web\/e2e\/.+\.spec\.ts$/.test(f));
                 if (!hasE2E) {
                   needsE2E.push({
                     number: pr.number,
@@ -134,17 +137,81 @@ jobs:
             }
 
             console.log(`${needsE2E.length} PRs need E2E coverage.`);
+            if (needsE2E.length === 0) return;
 
             // Create issues for missing coverage (if not dry run)
             if (!isDryRun) {
+              let labelReady = true;
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name: REMINDER_LABEL });
+              } catch (err) {
+                if (err && err.status === 404) {
+                  try {
+                    await github.rest.issues.createLabel({
+                      owner,
+                      repo,
+                      name: REMINDER_LABEL,
+                      color: 'fbca04',
+                      description: 'Core flow PR missing E2E coverage',
+                    });
+                  } catch (createErr) {
+                    if (!createErr || createErr.status !== 422) {
+                      labelReady = false;
+                      console.warn(`Could not auto-create label '${REMINDER_LABEL}': ${createErr?.message || createErr}`);
+                    }
+                  }
+                } else {
+                  labelReady = false;
+                }
+              }
+
+              // Deduplicate against existing open [needs-e2e] reminder issues
+              const existingPrNumbers = new Set();
+              try {
+                const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  ...(labelReady ? { labels: REMINDER_LABEL } : {}),
+                  per_page: 100,
+                });
+                for (const iss of openIssues) {
+                  if (iss.pull_request) continue;
+                  const m = /^\[needs-e2e\]\s+PR\s+#(\d+)\b/.exec(iss.title || '');
+                  if (m) existingPrNumbers.add(Number(m[1]));
+                }
+              } catch (listErr) {
+                console.warn(`Could not query open reminder issues for deduplication: ${listErr?.message || listErr}`);
+              }
+
               for (const item of needsE2E) {
-                await github.rest.issues.create({
+                if (existingPrNumbers.has(item.number)) {
+                  console.log(`PR #${item.number}: open reminder issue already exists, skipping.`);
+                  continue;
+                }
+                const payload = {
                   owner,
                   repo,
                   title: `[needs-e2e] PR #${item.number}: ${item.title}`,
                   body: `PR ${item.url} modified core flow files but has no E2E test changes:\n\n${item.changedFiles.map(f => `- ${f}`).join('\n')}\n\nPlease add E2E tests covering these changes.`,
-                  labels: ['needs-e2e'],
-                });
+                  ...(labelReady ? { labels: [REMINDER_LABEL] } : {}),
+                };
+                try {
+                  await github.rest.issues.create(payload);
+                } catch (err) {
+                  // Fallback without labels if GitHub rejects label attachment (HTTP 422)
+                  if (err && err.status === 422 && payload.labels) {
+                    try {
+                      const { labels: _dropped, ...withoutLabels } = payload;
+                      await github.rest.issues.create(withoutLabels);
+                      continue;
+                    } catch (retryErr) {
+                      console.error(`Failed to create reminder issue for PR #${item.number}: ${retryErr?.message || retryErr}`);
+                      continue;
+                    }
+                  }
+                  console.error(`Failed to create reminder issue for PR #${item.number}: ${err?.message || err}`);
+                }
               }
             } else {
               for (const item of needsE2E) {

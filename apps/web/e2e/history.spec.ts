@@ -13,7 +13,7 @@ import { mockAgent } from './helpers/mock-sse';
 
 /**
  * @area history
- * @priority P0
+ * @priority P1
  */
 
 /** Escape regex special characters in a conversation title. */

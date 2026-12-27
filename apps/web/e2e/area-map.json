@@ -3,6 +3,34 @@
   "_priority_default": "P0 specs always run; P1 specs run only when their area is touched; P2 specs run only in nightly full.",
   "_dependent_specs_note": "specs 列表要收「会被该 area 源码改动打红」的 spec，而不只是「属于该 area」的。NavRail 是被多个 area 的 spec 点击的公共依赖——auth.spec 点 [data-view=home]、market-community.spec 也点导航项——所以挂到 navigation 下，否则删一个导航按钮只有 navigation 自己的 spec 会跑。",
   "_paths_note": "注册 spec 还只是半件事：同一个 spec 测的每个源文件都必须被某个 area 的 paths glob 罩住，否则「改那个文件」选不出任何 P1 spec（CI 的 impact-analysis 会打「No area matched」）。三种踩过的坏法都在 specs 侧或 paths 侧，area-map.test.ts 的守卫只覆盖 specs 侧契约——paths 侧没有机器校验，改完源码必须自己倒着验一次：node e2e/scripts/select-specs.mjs --diff <含该文件的一行 unified diff>（注意没有 --stdin 这个选项，传了会被静默忽略、退回按 git diff 算，看起来「跑了」其实没测到你喂的文件）。",
+  "coreFlowFiles": [
+    "apps/web/src/components/HomePage.tsx",
+    "apps/web/src/components/ChatSessionView.tsx",
+    "apps/web/src/components/ChatComposer.tsx",
+    "apps/web/src/components/UserMessage.tsx",
+    "apps/web/src/components/AssistantMessage.tsx",
+    "apps/web/src/components/ThinkingBlock.tsx",
+    "apps/web/src/components/ToolCard.tsx",
+    "apps/web/src/components/NavRail.tsx",
+    "apps/web/src/components/MessageToolbar.tsx",
+    "apps/web/src/components/CodeBlock.tsx",
+    "apps/web/src/components/SaveToKbButton.tsx",
+    "apps/web/src/components/OverflowMenu.tsx",
+    "apps/web/src/components/SelectionConfirmBar.tsx",
+    "apps/web/src/components/MessageCheckbox.tsx",
+    "apps/web/src/components/icons.tsx",
+    "apps/web/src/stores/messageSelectionStore.ts",
+    "apps/web/src/hooks/useChatCore.ts",
+    "apps/web/src/api/client.ts",
+    "apps/web/src/api/sse.ts",
+    "apps/web/src/App.tsx",
+    "apps/daemon/src/routes/runs.ts",
+    "apps/daemon/src/routes/events.ts",
+    "apps/daemon/src/routes/conversations.ts",
+    "apps/daemon/src/core/RunManager.ts",
+    "apps/daemon/src/core/conversations/run-starter.ts",
+    "apps/daemon/src/core/db.ts"
+  ],
   "areas": {
     "chat": {
       "paths": [
@@ -120,7 +148,8 @@
         "composer-ime",
         "run-progress",
         "source-chips-spacing",
-        "kb-message-rail"
+        "kb-message-rail",
+        "image-paste"
       ]
     },
     "kb": {
@@ -204,7 +233,9 @@
         "kb-vault-switch-perf",
         "harness-distribution",
         "vault-path-missing",
-        "mindmap-xmind"
+        "mindmap-xmind",
+        "kb-outline",
+        "kb-status-bar"
       ]
     },
     "publish": {
@@ -268,7 +299,8 @@
         "onboarding",
         "default-landing",
         "auth",
-        "market-community"
+        "market-community",
+        "landing-page"
       ]
     },
     "onboarding": {
@@ -778,7 +810,7 @@
       "file": "composer-skill-palette.spec.ts"
     },
     "kb-doc-context-menu": {
-      "priority": "P2",
+      "priority": "P0",
       "file": "kb-doc-context-menu.spec.ts"
     },
     "multi-window": {
@@ -892,6 +924,22 @@
     "harness-distribution": {
       "priority": "P1",
       "file": "harness-distribution.spec.ts"
+    },
+    "image-paste": {
+      "priority": "P1",
+      "file": "image-paste.spec.ts"
+    },
+    "kb-outline": {
+      "priority": "P1",
+      "file": "kb-outline.spec.ts"
+    },
+    "kb-status-bar": {
+      "priority": "P1",
+      "file": "kb-status-bar.spec.ts"
+    },
+    "landing-page": {
+      "priority": "P1",
+      "file": "landing-page.spec.ts"
     }
   }
 }
