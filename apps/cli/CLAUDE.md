@@ -2,13 +2,13 @@
 
 把 Molio 本地知识库能力暴露给**外部桌面 agent**（腾讯 WorkBuddy、千问等）调用的独立包。一套 `DaemonClient` HTTP 内核，双出口：
 
-- **`molio kb ...` CLI 子命令** — 给 shell 型 agent / 脚本用（`status`、`kb vaults/tree/read/search/ask/result`）。
-- **`molio mcp` stdio MCP server** — 给 WorkBuddy 连接器用（MCP + Skill 接入方式），7 个只读 tools。
+- **`molio kb ...` CLI 子命令** — 给 shell 型 agent / 脚本用（`status`、`kb vaults/tree/read/search/ask/result` 以及 0.2.0 新增的 `kb write/append/import` 与多库路由）。
+- **`molio mcp` stdio MCP server** — 给 WorkBuddy / Pi 等连接器用（MCP + Skill 接入方式），保持最小权限的只读 + AI 问答工具集，易过连接器审核。
 
 **红线**：
 
-1. **第一版全部只读 + AI 问答**（vaults / tree / read / search / ask）。不做 write / import / delete——最小权限，易过连接器审核。不要向用户承诺"写入/修改/整理知识库"。
-2. **CLI 是 daemon（Hono `:3100`）的薄 HTTP 客户端，不含任何知识库逻辑**。路径穿越防护、编码检测、二进制识别、大文件拒绝、回收站等安全逻辑**全在 daemon 侧**，CLI 只做参数解析 + HTTP 调用 + 输出格式化。改 CLI 前先确认该逻辑是不是应该在 daemon。
+1. **MCP 连接器面保持只读 + AI 问答**（`molio_status` / `kb_vaults` / `kb_tree` / `kb_read` / `kb_search` / `kb_ask_start` / `kb_ask_poll`）；写入能力仅通过显式 CLI 子命令（`kb write/append/import`）或宿主技能路由提供，且必须严守目标 vault 路径边界。
+2. **Daemon 优先 + 离线只读回退（`local-fallback.ts`）**：daemon（Hono `:3100`）在线时，CLI/MCP 作为薄 HTTP 客户端将请求委托给 daemon；当 Molio 桌面端/daemon 未启动时（0.2.3+），只读命令（`vaults/tree/read/search`）可通过 `src/local-fallback.ts` 直接只读访问本地 `~/.molio` 配置与知识库目录，但路径穿越防护、二进制/大文件限制必须与 daemon 保持同等级边界。
 3. 所有面向外部 agent 的错误都通过**语义化退出码**（CLI）或 **`isError:true` + 可读中文消息**（MCP）表达，不靠解析文本。
 
 ## 技术栈
@@ -26,7 +26,8 @@
 src/
   index.ts          #!/usr/bin/env node 入口；runCli(argv) 分发 + 退出码收敛（导出供测试）
   version.ts        CLI_VERSION（与 package.json version 手动同步）
-  daemon-client.ts  全部 daemon 端点封装 + DaemonError{code,status,message} + isTerminalStatus/lastAssistantText
+  daemon-client.ts  全部 daemon 端点封装 + DaemonError{code,status,message} + 离线回退分发
+  local-fallback.ts Molio 未启动时的本地知识库离线只读访问（~/.molio + vault 目录安全读取）
   sse-parser.ts     手写 SSE 帧解析（跨 chunk 半帧、ping 跳过、关流、UTF-8 多字节）
   vault-resolver.ts --vault id|name → Vault；缺省走 active-vault；agent 解析（显式/第一个 available）
   exit-codes.ts     退出码常量（EXIT_OK..EXIT_TIMEOUT，见下表）
