@@ -216,6 +216,19 @@
 .preferences .storage-row { min-height: 72px; padding-block: 15px; }
 .preferences .storage-row small { margin-top: 4px; font-weight: 400; }
 .preferences .storage-row > span { font-weight: 500; }
+.preferences .storage-vaults .storage-row i { background: #548d80; }
+@container preferences (min-width: 541px) {
+  .preferences .storage-vaults .storage-row { grid-template-columns: 10px minmax(0,1fr) auto 100px; }
+  .preferences .storage-vaults:lang(en) .storage-row { grid-template-columns: 10px minmax(0,1fr) auto 144px; }
+}
+.preferences .storage-vaults .storage-row:has(.storage-reason) i { background: var(--text-muted); }
+.preferences .storage-row .storage-available { color: var(--green); }
+.preferences .storage-excluded { display: block; margin-top: 4px; color: var(--text); }
+.preferences .storage-targets { max-height: 180px; overflow: auto; margin-bottom: 14px; }
+.preferences .storage-targets .storage-line { flex-wrap: nowrap; font-size: 12px; min-height: 28px; }
+.preferences .storage-shared { margin: 14px var(--pref-inset) 0; font-size: 13px; }
+.preferences .storage-shared small { font-size: 12px; line-height: 1.5; }
+.preferences :is(.storage-confirm, .storage-result) { overflow-wrap: anywhere; }
 .preferences .storage > h3 { margin-top: 26px; }
 .preferences .storage-advanced[open] { padding-bottom: 16px; }
 .preferences .storage-advanced .settings-choice-card { padding: 10px 14px; }

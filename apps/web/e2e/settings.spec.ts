@@ -397,6 +397,7 @@ test('storage opens from a critical warning and separates category, desktop and 
     voiceModel: 0,
     enabled: true,
     dataDir: pressure.path,
+    auditWarning: true,
     free: pressure.free,
     pressure,
     logs: 1024,
@@ -481,6 +482,7 @@ test('storage opens from a critical warning and separates category, desktop and 
   await expect(notice).toHaveAttribute('data-level', 'critical');
   await notice.locator('button').first().click();
   await expect(page.getByTestId('storage-total')).toHaveText('9 KB');
+  await expect(page.getByTestId('storage-audit-warning')).toContainText('审计日志');
   await expect(page.getByTestId('storage-eligible')).toHaveText('2 KB');
   await expect(notice).toBeHidden();
   await page.getByTestId('storage-manage-models').click();
@@ -549,8 +551,8 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       value: {
         storage: {
           cacheSize: async () => (sessionStorage.getItem('cleared') ? 0 : 1024),
-          clearCache: async () => {
-            sessionStorage.setItem('cleared', 'yes');
+          clearCache: async (receiptId: string) => {
+            sessionStorage.setItem('cleared', receiptId);
             return 1024;
           },
         },
@@ -558,7 +560,7 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       configurable: true,
     });
   });
-  let stale = true;
+  let failure = 409;
   await page.route('**/api/storage**', async (route) => {
     const req = route.request(),
       url = new URL(req.url());
@@ -566,7 +568,7 @@ test('storage rejects an expired preview before clearing desktop cache and merge
       return route.fulfill({ body: 'null', contentType: 'application/json' });
     if (req.method() === 'POST') {
       expect(url.search).toBe('?scope=all');
-      if (stale) return route.fulfill({ status: 409 });
+      if (failure) return route.fulfill({ status: failure });
       const last = {
         id: 'combined',
         at: Date.now(),
@@ -594,13 +596,21 @@ test('storage rejects an expired preview before clearing desktop cache and merge
   await expect(page.getByTestId('storage-error')).toBeVisible();
   await expect(clean).toBeDisabled();
   expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
-  stale = false;
+  failure = 507;
+  await page.reload();
+  await open.click();
+  await clean.click();
+  await page.getByTestId('storage-confirm').click();
+  await expect(page.getByTestId('storage-error')).toContainText('审计日志');
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
+  failure = 0;
   await page.reload();
   await open.click();
   await clean.click();
   await page.getByTestId('storage-confirm').click();
   await expect(page.getByTestId('storage-freed')).toContainText('2 KB');
   await expect(page.getByTestId('storage-total')).toHaveText('4.5 KB');
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBe('combined');
   await page.reload();
   await open.click();
   await page.getByTestId('storage-advanced').click();
@@ -754,7 +764,7 @@ test('offline settings show origins and manage downloads without removing files'
   const doc = page.getByTestId('offline-docling');
   await doc.locator('summary').click();
   await expect(doc).toContainText('PyPI');
-  await expect(doc.getByTestId('docling-shared')).toContainText('3 MB');
+  await expect(doc.getByTestId('docling-shared')).toContainText('2.86 MB');
   await expect(row.locator('a').first()).toHaveAttribute(
     'href',
     'https://huggingface.co/BAAI/bge-small-zh-v1.5',
@@ -815,4 +825,188 @@ test('offline settings respect disabled search and an external Docling install o
   expect(
     await page.locator('.settings-content').evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);
+});
+
+test('storage distinguishes all libraries, one library, unavailable paths and protected Docling caches', async ({
+  page,
+}) => {
+  const a = { id: 'a', name: '项目甲', path: 'D:/Notes/A', bytes: 4096, eligible: 1024, free: 102400 };
+  const b = { id: 'b', name: '项目乙', path: 'E:/Notes/B', bytes: 2048, eligible: 2048, free: 102400 };
+  const offline = {
+    id: 'c',
+    name: '移动盘',
+    path: 'F:/' + 'long-path/'.repeat(12),
+    bytes: null,
+    eligible: 0,
+    free: null,
+    reason: 'unavailable',
+  };
+  const report = {
+    preview: 'multi',
+    history: [],
+    enabled: true,
+    dataDir: 'C:/Molio',
+    free: 123456,
+    pressure: null,
+    logs: 0,
+    database: 4096,
+    models: 0,
+    runtimes: 0,
+    recovery: 0,
+    cache: 0,
+    reusable: 0,
+    eligible: 3072,
+    breakdown: { wiki: 3072, logs: 0, downloads: 0 },
+    doclingShared: 3000000,
+    vaults: [a, b, offline],
+    pending: 0,
+    skipped: 0,
+    busy: false,
+    last: null,
+  };
+  const calls: string[] = [];
+  await page.route('**/api/storage**', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith('pressure'))
+      return route.fulfill({ body: 'null', contentType: 'application/json' });
+    if (req.method() === 'POST') {
+      calls.push(url.search);
+      expect(req.headers()['x-molio-preview']).toBe('multi');
+      const last = {
+        id: 'one',
+        manual: true,
+        at: Date.now(),
+        bytes: 0,
+        failed: 0,
+        vault: b.name,
+        details: { wiki: 0 },
+        deferred: [{ name: b.name, reason: 'locked' }],
+      };
+      Object.assign(report, {
+        last,
+        history: [last],
+        eligible: 1024,
+        breakdown: { ...report.breakdown, wiki: 1024 },
+        vaults: [a, { ...b, eligible: 0, reason: 'locked' }, offline],
+      });
+    }
+    return route.fulfill({ json: report });
+  });
+  await openSettings(page);
+  await page.getByTestId('settings-tab-storage').click();
+  await expect(page.getByTestId('storage-total')).toHaveText('10 KB');
+  await expect(page.getByTestId('storage-shared')).toContainText('2.86 MB');
+  await expect(page.getByTestId('storage-shared').getByRole('button')).toHaveCount(0);
+  const row = (id: string) => page.getByTestId('storage-vault-' + id);
+  await expect(row('c')).toContainText('知识库不可用');
+  await expect(row('c')).not.toContainText('0 B');
+  await expect(row('c').getByRole('button')).toHaveCount(0);
+  const dialog = page.getByTestId('storage-confirmation');
+  for (const key of ['storage-clean', 'storage-clean-wiki']) {
+    await page.getByTestId(key).click();
+    await expect(dialog).toContainText('所有知识库');
+    await expect(dialog).toContainText(a.name);
+    await expect(dialog).toContainText(b.name);
+    await page.getByTestId('storage-cancel').click();
+  }
+  await page.setViewportSize({ width: 490, height: 850 });
+  await row('b').getByRole('button').click();
+  await expect(dialog).toContainText(b.name);
+  await expect(dialog).toContainText('2 KB');
+  await expect(dialog).not.toContainText(a.name);
+  expect(
+    await page.locator('.settings-content').evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  expect(calls).toEqual([]);
+  await page.getByTestId('storage-confirm').click();
+  await expect(page.getByTestId('storage-freed')).toContainText('构建');
+  await expect(page.getByTestId('storage-eligible')).toHaveText('1 KB');
+  await expect(row('a').getByRole('button')).toBeEnabled();
+  await expect(row('b').getByRole('button')).toHaveCount(0);
+  expect(calls).toEqual(['?scope=vault&vaultId=b']);
+  await page.getByTestId('storage-advanced').click();
+  await page.getByTestId('storage-records').click();
+  await expect(page.getByTestId('storage-receipt')).toContainText('构建');
+});
+
+test('storage cleans one real temporary library and preserves the other library on disk', async ({
+  page,
+  request,
+}) => {
+  test.skip(!!process.env.MOLIO_E2E_REUSE_SERVERS, 'Requires the isolated test daemon');
+  const fs = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { createHash, randomUUID } = await import('node:crypto');
+  const root = fs.mkdtempSync(join(tmpdir(), 'molio-e2e-storage-'));
+  const ids: string[] = [];
+  const previous = await (await request.get('/api/storage/auto')).json();
+  const create = async (name: string) => {
+    const path = join(root, name);
+    const res = await request.post('/api/knowledge/vaults', { data: { name, path } });
+    expect(res.status()).toBe(201);
+    const { id } = await res.json();
+    ids.push(id);
+    const job = randomUUID();
+    const dir = join(path, '.molio/wiki-build/jobs', job);
+    const file = 'docling/book.md';
+    fs.mkdirSync(join(dir, 'docling'), { recursive: true });
+    fs.mkdirSync(join(path, 'wiki'), { recursive: true });
+    const published = join(path, 'wiki/INDEX.md');
+    fs.writeFileSync(published, name);
+    const content = Buffer.alloc(2048, 65);
+    const doc = join(dir, file);
+    fs.writeFileSync(doc, content);
+    fs.writeFileSync(join(path, 'wiki/book.md'), content);
+    const past = new Date(Date.now() - 60000);
+    fs.utimesSync(doc, past, past);
+    const hash = createHash('sha256').update(content).digest('hex');
+    const manifest = JSON.stringify({ file, hash, bytes: content.length });
+    const manifestHash = createHash('sha256').update(manifest).digest('hex');
+    fs.writeFileSync(join(dir, 'job.json'), JSON.stringify({ job, started: past }));
+    fs.writeFileSync(join(dir, 'generated.jsonl'), manifest);
+    fs.writeFileSync(
+      join(dir, 'complete.json'),
+      JSON.stringify({ job, completedAt: Date.now(), manifestHash }),
+    );
+    return { doc, published, name, row: page.getByTestId('storage-vault-' + id) };
+  };
+  try {
+    expect((await request.put('/api/storage/auto', { data: { enabled: false } })).ok()).toBe(true);
+    const a = await create('项目笔记');
+    const b = await create('研究资料');
+    await openSettings(page);
+    await page.getByTestId('settings-tab-storage').click();
+    await expect(a.row.getByRole('button')).toBeEnabled();
+    await b.row.getByRole('button').click();
+    await expect(page.getByTestId('storage-confirmation')).toContainText(b.name);
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('storage-confirm.png') });
+    await page.getByTestId('storage-confirm').click();
+    await expect(page.getByTestId('storage-freed')).toContainText('2 KB');
+    await expect(b.row.getByRole('button')).toHaveCount(0);
+    await expect(a.row.getByRole('button')).toBeEnabled();
+    await expect(page.getByTestId('storage-auto')).not.toBeChecked();
+    expect(fs.existsSync(b.doc)).toBe(false);
+    expect(fs.readFileSync(join(b.published, '..', 'book.md'))).toEqual(Buffer.alloc(2048, 65));
+    expect(fs.readFileSync(a.doc)).toEqual(Buffer.alloc(2048, 65));
+    for (const v of [a, b]) expect(fs.readFileSync(v.published, 'utf8')).toBe(v.name);
+    const report = await (await request.get('/api/storage')).json();
+    expect(report.history[0]).toMatchObject({ vault: b.name, bytes: 2048, manual: true });
+    const { id } = report.history[0];
+    await page.getByTestId('storage-advanced').click();
+    await page.getByTestId('storage-records').click();
+    await expect(page.getByTestId('storage-audit')).toContainText(report.auditDir);
+    await expect(page.getByTestId('storage-receipt').first()).toContainText(id);
+    expect(report.auditDir).toBe(join(report.dataDir, 'storage-audit'));
+    const trace = fs.readFileSync(join(report.auditDir, 'daemon.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line)).filter(entry => entry.id === id);
+    expect(trace[0]).toMatchObject({ trigger: 'manual', scope: 'vault', vaultId: ids[1] });
+    expect(trace.map(entry => entry.event)).toEqual(['begin', 'intent', 'deleted', 'completed']);
+    expect(trace[2]).toMatchObject({ file: b.doc, bytes: 2048 });
+  } finally {
+    for (const id of ids) await request.delete('/api/knowledge/vaults/' + id);
+    await request.put('/api/storage/auto', { data: previous });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

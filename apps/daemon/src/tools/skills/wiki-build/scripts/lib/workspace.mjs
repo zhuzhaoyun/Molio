@@ -17,7 +17,26 @@ export function workspace(vault) {
   return dir;
 }
 
-export function recordGenerated(vault, files, firstOnly = false) {
+// Record the exact input used by deterministic generators. No absolute paths
+// from outside this library are needed to authorize a cleanup.
+export function sourceProof(vault, source, bytes) {
+  const file = path.relative(vault, path.resolve(source)).split(path.sep).join('/');
+  if (!file || file.startsWith('..') || path.isAbsolute(file)) return;
+  const hash = createHash('sha256');
+  if (bytes) hash.update(bytes);
+  else {
+    const fd = fs.openSync(source, 'r');
+    try {
+      const chunk = Buffer.alloc(128 * 1024);
+      for (let n; (n = fs.readSync(fd, chunk)) > 0;) hash.update(chunk.subarray(0, n));
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return { file, hash: hash.digest('hex') };
+}
+
+export function recordGenerated(vault, files, firstOnly = false, source) {
   const dir = workspace(vault);
   if (dir === baseDir(vault)) return;
   const manifest = path.join(dir, 'generated.jsonl');
@@ -47,6 +66,7 @@ export function recordGenerated(vault, files, firstOnly = false) {
         file: relative,
         bytes: info.size,
         hash: hash.digest('hex'),
+        source,
       }) + '\n',
     );
   }

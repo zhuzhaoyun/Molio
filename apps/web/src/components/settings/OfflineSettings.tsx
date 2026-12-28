@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { ExternalLinkIcon } from '../icons';
 import { VoiceModelPanel } from '../VoiceModelPanel';
+import { size } from './StorageNotice';
 
 type Resource = { state: string; progress?: number; path?: string | null };
 const docling = ['docling'];
@@ -96,11 +97,7 @@ function DoclingSpace() {
       {(['environment', 'python', 'shared'] as const).map((key) => (
         <div key={key}>
           <dt>{t('offline.' + key)}</dt>
-          <dd data-testid={'docling-' + key}>
-            {space[key] >= 1e9
-              ? Number((space[key] / 1e9).toFixed(2)) + ' GB'
-              : Number((space[key] / 1e6).toFixed(2)) + ' MB'}
-          </dd>
+          <dd data-testid={'docling-' + key}>{size(space[key])}</dd>
         </div>
       ))}
     </dl>

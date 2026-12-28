@@ -1071,13 +1071,15 @@ app.whenReady().then(async () => {
   if (!isDevMode()) {
     daemonReady = (await daemonStartPromise) === true;
     if (daemonReady) {
-      scheduleMaintenance({base: DAEMON_BASE, prune: pruneHistory, version: app.getVersion(), session: session.defaultSession, log});
+      const auditRoot = path.resolve(process.env.MOLIO_DATA_DIR?.trim() || path.join(app.getPath('home'), '.molio'));
+      scheduleMaintenance({auditRoot, base: DAEMON_BASE, prune: pruneHistory, version: app.getVersion(), session: session.defaultSession, log});
       registerStorageActions({
+        auditRoot, version: app.getVersion(),
         ipcMain, BrowserWindow, appWindows, base: DAEMON_BASE,
         session: session.defaultSession, showHistory: showFileHistory,
       });
       registerDatabaseMove({app, ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE,
-        root: process.env.MOLIO_DATA_DIR?.trim() || path.join(app.getPath('home'),'.molio'),
+        root: auditRoot,
         stop: async () => {
           const proc = daemonProcess;
           await killDaemon();

@@ -44,7 +44,7 @@ export function registerFileReview({
   onMaintenanceReady,
 }) {
   const broker = new FileReview(storage, { isReadOnly });
-  onMaintenanceReady?.(() => broker.pruneExpired());
+  onMaintenanceReady?.((audit) => broker.pruneExpired(audit));
   const pending = new Map();
 
   function windowFor(event) {
@@ -197,7 +197,7 @@ export function registerFileReview({
           ...details.slice(0, 10),
           ...(details.length > 10 ? [`另有 ${details.length - 10} 项，请核对完整清单。`] : []),
           '',
-          '本次确认仅适用于所选草稿，不改变运行时权限。恢复副本保留 30 天。',
+          '本次确认仅适用于所选草稿，不改变运行时权限。应用内可恢复 30 天。未核实有相同原件时，副本会继续保留在本机恢复区。',
         ].join('\n'),
         buttons: ['保留原件', '确认本次变更'],
         defaultId: 0,
@@ -250,10 +250,10 @@ export function registerFileReview({
     if (!win) return;
     const fail = (e) => dialog.showErrorBox('文件历史', e.message);
     try {
-      const states = { committed: '可恢复', restored: '已恢复', expired: '已过期', rolled_back: '已回滚' };
+      const states = { committed: '可恢复', restored: '已恢复', expired: '已过期', pastWindow: '已过恢复期，请查看本机恢复区', rolled_back: '已回滚' };
       const items = (await broker.history()).map((row) => {
         const state =
-          row.state === 'committed' && Date.now() - row.at >= 30 * 86400000 ? 'expired' : row.state;
+          row.state === 'committed' && Date.now() - row.at >= 30 * 86400000 ? 'pastWindow' : row.state;
         return {
           label: `${new Date(row.at).toLocaleString()} · ${row.root} · ${row.count} 个文件 · ${states[state] ?? '需核对'}`,
           enabled: state === 'committed',

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { LegacyScan } from '@molio/contracts';
-import { regular, stat, hashFile, type Sweep } from './files.js';
+import { regular, stat, hashFile, unchanged, type Sweep } from './files.js';
 
 const base = '.molio/wiki-build';
 const conversions = '.molio/docling';
@@ -66,7 +66,10 @@ export async function scanLegacy(
       report.retained += item.info.size;
       if (/^\.molio\/wiki-build\/(progress|candidates)-[^/]+\.md$/.test(file)) {
         const text = await textMetadata(root, file);
-        if (/^- \[ \] R\d+/m.test(text) || (file.startsWith(base + '/candidates-') && /^- \[ \] /m.test(text)))
+        if (
+          /^- \[ \] R\d+/m.test(text) ||
+          (file.startsWith(base + '/candidates-') && /^- \[ \] /m.test(text))
+        )
           unfinished = true;
       }
       if (!item.info.size) continue;
@@ -100,23 +103,24 @@ export async function scanLegacy(
   // Retaining an entire referenced folder avoids interpreting ambiguous links.
   const protectedDirs = new Set<string>();
   for await (const file of files(root, 'wiki')) {
-    if (!/\.(md|html?|png|jpe?g|webp)$/i.test(file)) continue;
+    if (!/\.(md|markdown|mdx|txt|canvas|html?|png|jpe?g|webp)$/i.test(file)) continue;
     const item = regular(root, file);
     if (!item) throw Error('Linked Wiki entry');
-    if (sizes.has(item.info.size) && !/\.html?$/i.test(file)) {
+    if (sizes.has(item.info.size) && /\.(md|png|jpe?g|webp)$/i.test(file)) {
       const hash = await hashFile(item.file);
       published.set(key(file, hash), { file, info: item.info });
       matchedSizes.add(item.info.size);
     }
-    if (!/\.(md|html?)$/i.test(file)) continue;
+    if (!/\.(md|markdown|mdx|txt|canvas|html?)$/i.test(file)) continue;
     let tail = '';
     for await (const chunk of fs.createReadStream(item.file, { encoding: 'utf8' })) {
-      const text = (tail + chunk)
+      const raw = tail + chunk;
+      const text = raw
+        .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
         .toLowerCase()
-        .replace(/\\|%2f|%5c/g, '/')
-        .replace(/%2e/g, '.');
+        .replace(/\\/g, '/');
       for (const dir of [base, conversions]) if (text.includes(dir + '/')) protectedDirs.add(dir);
-      tail = text.slice(-80);
+      tail = raw.slice(-80);
     }
   }
 
@@ -147,9 +151,20 @@ export async function scanLegacy(
       .update(JSON.stringify([vault.id, root, file, copy, digest, original.info.ino, original.info.ctimeMs]))
       .digest('hex');
     const current = regular(root, copy);
-    if (!current || current.info.ino !== before.ino || current.info.ctimeMs !== before.ctimeMs) continue;
+    if (!unchanged(before, current?.info) || !unchanged(original.info, regular(root, file)?.info)) continue;
     if (selected) {
-      if (selected.has(token) && !locked() && sweep.remove(root, file, original.info)) selected.delete(token);
+      const recheck = () => !locked() && unchanged(before, regular(root, copy)?.info);
+      if (
+        selected.has(token) &&
+        recheck() &&
+        sweep.remove(root, file, original.info, {
+          reason: 'reviewed-duplicate',
+          kept: copy,
+          hash: digest,
+          recheck,
+        })
+      )
+        selected.delete(token);
     } else {
       report.items.push({ token, vault: vault.name, file, copy, bytes });
       report.retained -= bytes;
