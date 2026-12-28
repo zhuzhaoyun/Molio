@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { GeometrySandbox, GraphRange } from '../utils/ruleSandbox';
-import { analyzeCurve, curvePath, equation, type Polynomial } from '../utils/sandboxGeometry';
+import type { Arrange } from './SandboxLayout';
+import { analyzeCurve, curveStatus, curvePath, equation, type Polynomial } from '../utils/sandboxGeometry';
 
 function ticks([min, max]: GraphRange, count: number) {
   const step = (max - min) / count;
@@ -19,12 +20,16 @@ interface Props {
   current: Polynomial;
   initial: Polynomial;
   compare: boolean;
+  arrange?: Arrange;
+  onShift?: (c: number) => void;
 }
 
-export function SandboxGraph({ graph, current, initial, compare }: Props) {
+export function SandboxGraph({ graph, current, initial, compare, arrange, onShift }: Props) {
   const { t } = useI18n();
   const { xRange, yRange } = graph;
-  const { vertex, roots, coincident } = analyzeCurve(...current);
+  const curve = analyzeCurve(...current);
+  const { vertex, roots } = curve;
+  const drag = useRef<{ id: number; c: number; y: number; scale: number } | null>(null);
   const path = curvePath(...current, xRange, yRange);
   const [width, setWidth] = useState(480);
   const ref = useRef<SVGSVGElement>(null);
@@ -42,9 +47,7 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
   const x = (v: number) => left + (v - xRange[0]) * sx;
   const y = (v: number) => bottom - (v - yRange[0]) * sy;
   const shape = current[0] > 0 ? 'up' : current[0] < 0 ? 'down' : current[1] === 0 ? 'constant' : 'line';
-  const status = coincident ? 'coincident' : roots.length === 2 ? 'two' :
-    roots.length === 0 ? 'none' : vertex ? 'tangent' : 'one';
-  const summary = t('sandbox.' + status) + (roots.length ? ' · x = ' + roots.map(fmt).join(', ') : '');
+  const summary = t('sandbox.' + curveStatus(curve)) + (roots.length ? ' · x = ' + roots.map(fmt).join(', ') : '');
   const [a, b, c] = current;
   const [a0, b0, c0] = initial;
   const widthChange = Math.abs(a) - Math.abs(a0);
@@ -59,10 +62,11 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
   }
   const visibleRoots = roots.filter(r => inside(r, xRange) && inside(0, yRange));
   const showVertex = vertex && inside(vertex[0], xRange) && inside(vertex[1], yRange);
-  return (
-    <div className="sandbox-graph">
+  const plot = (
+    <>
       <div className="sandbox-formulas">
         <strong data-testid="sandbox-equation">{equation(current)}</strong>
+        {onShift && path && <small>{t('sandbox.dragCurve')}</small>}
         {compare && <span>{t('sandbox.initial')} · {equation(initial)}</span>}
       </div>
       <svg ref={ref} role="img" aria-label={equation(current) + ' · ' + summary}
@@ -92,7 +96,28 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
           <circle key={i} data-testid="sandbox-root" cx={x(r)} cy={y(0)} r={4}
             stroke="var(--accent)" strokeWidth="2.5" fill="var(--bg)" />
         ))}
+        {onShift && (
+          <path className="sandbox-shift" data-testid="sandbox-shift" d={path || undefined}
+            transform={`translate(${x(0)} ${y(0)}) scale(${sx} ${-sy})`}
+            vectorEffect="non-scaling-stroke" fill="none" stroke="transparent" strokeWidth="22"
+            onPointerDown={e => {
+              if (e.button !== 0 || !e.isPrimary) return;
+              const matrix = e.currentTarget.getScreenCTM();
+              if (!matrix || !matrix.d) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current = { id: e.pointerId, y: e.clientY, c, scale: matrix.d };
+            }}
+            onPointerMove={e => {
+              const d = drag.current;
+              if (d?.id === e.pointerId && e.currentTarget.hasPointerCapture(e.pointerId)) onShift(d.c + (e.clientY - d.y) / d.scale);
+            }}
+            onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) drag.current = null; }}
+          />
+        )}
       </svg>
+    </>
+  );
+  const result = (
       <div className="sandbox-summary" aria-live="polite" data-testid="sandbox-summary">
         <strong>{summary}</strong>
         <span>{t('sandbox.' + shape)}{vertex && ` · ${t('sandbox.vertex')} (${fmt(vertex[0])}, ${fmt(vertex[1])})`}</span>
@@ -100,6 +125,8 @@ export function SandboxGraph({ graph, current, initial, compare }: Props) {
         {(!path || visibleRoots.length < roots.length) &&
           <span>{t(!path ? 'sandbox.outside' : 'sandbox.rootsOutside')}</span>}
       </div>
-    </div>
   );
+  return arrange
+    ? arrange({ plot: <div className="sandbox-graph">{plot}</div>, result })
+    : <div className="sandbox-graph">{plot}{result}</div>;
 }
