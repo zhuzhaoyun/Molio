@@ -415,6 +415,9 @@ test('settings pause, resume, error, retry and confirmed cleanup share one model
   await page.goto('/settings');
   const box = page.getByTestId('voice-settings');
   const model = box.getByTestId('voice-model');
+  await box.locator('summary').click();
+  await expect(box).toContainText('SenseVoice');
+  await expect(box).toContainText('Silero VAD');
   await box.getByTestId('voice-pause').click();
   await expect(model).toHaveAttribute('data-state', 'paused');
   await expect(model.locator('progress')).toHaveJSProperty('value', 32);

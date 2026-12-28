@@ -1,5 +1,5 @@
 import { CodexProviderConfig } from './CodexProviderConfig';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { type ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../../api/client';
 import { useI18n } from '../../i18n';
 import { GearIcon } from '../icons';
@@ -18,7 +18,17 @@ import {
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
+// Settings owns the row geometry. Providers keep their own editor and probe state.
+export type ProviderHeader = (slots: {
+  summary?: ReactNode;
+  configure?: ReactNode;
+  test?: ReactNode;
+  result?: ReactNode;
+  expanded?: boolean;
+}) => ReactNode;
+
 interface ProviderConfigProps {
+  renderHeader?: ProviderHeader;
   agentId: string;
 }
 
@@ -30,12 +40,12 @@ interface ModelMapping {
 
 const EMPTY_MAPPING: ModelMapping = { sonnet: '', haiku: '', opus: '' };
 
-export function ProviderConfig({ agentId }: ProviderConfigProps) {
-  if (agentId === 'codex') return <CodexProviderConfig />;
-  return <StandardProviderConfig agentId={agentId} />;
+export function ProviderConfig({ agentId, renderHeader }: ProviderConfigProps) {
+  if (agentId === 'codex') return <CodexProviderConfig renderHeader={renderHeader} />;
+  return <StandardProviderConfig agentId={agentId} renderHeader={renderHeader} />;
 }
 
-function StandardProviderConfig({ agentId }: ProviderConfigProps) {
+function StandardProviderConfig({ agentId, renderHeader }: ProviderConfigProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
@@ -226,6 +236,12 @@ function StandardProviderConfig({ agentId }: ProviderConfigProps) {
     const currentLabel = isHermes && !hermesConfigured
       ? t('runtimes.providerNotConfigured')
       : provider.name;
+    if (renderHeader) return renderHeader({
+      summary: <span className="rt-provider-toggle__current" data-testid="provider-current-label">{currentLabel}</span>,
+      configure: <button className="rt-btn rt-btn--ghost rt-provider-toggle" onClick={() => setExpanded(true)}>
+        <GearIcon size={15} />{t('settings.configure')}
+      </button>,
+    });
     return (
       <button
         className="rt-btn rt-btn--sm rt-btn--ghost rt-provider-toggle"
@@ -240,12 +256,13 @@ function StandardProviderConfig({ agentId }: ProviderConfigProps) {
     );
   }
 
-  return (
+  const editor = (
     <div className="rt-provider-config">
       <div className="rt-provider-config__header">
         <span className="rt-provider-config__title">{t('runtimes.provider')}</span>
         <button
           className="rt-btn rt-btn--sm rt-btn--ghost"
+          aria-label={t('settings.collapse')}
           onClick={() => setExpanded(false)}
         >
           ✕
@@ -446,4 +463,5 @@ function StandardProviderConfig({ agentId }: ProviderConfigProps) {
       </div>
     </div>
   );
+  return <>{renderHeader?.({ expanded: true })}{editor}</>;
 }

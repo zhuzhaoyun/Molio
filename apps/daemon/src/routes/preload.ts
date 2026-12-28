@@ -9,10 +9,17 @@
 
 import { Hono } from 'hono';
 import type { PreloadManager, PreloadableSkill, PreloadProgressEvent } from '../core/preload-manager.js';
-import { getPreloadLocations, skillsNeedingStart, PRELOADABLE_SKILLS } from '../core/preload-manager.js';
+import { getPreloadLocations, measureDoclingFiles, skillsNeedingStart, PRELOADABLE_SKILLS } from '../core/preload-manager.js';
 
 export function preloadRoutes(preloadManager: PreloadManager): Hono {
   const app = new Hono();
+
+  // Keep the potentially large directory walk out of the status polling path.
+  let measuring: ReturnType<typeof measureDoclingFiles> | undefined;
+  app.get('/footprint', async (c) => {
+    measuring ??= measureDoclingFiles().finally(() => { measuring = undefined; });
+    return c.json(await measuring);
+  });
 
   // GET /api/preload/status — each skill's status PLUS its real on-disk
   // location (venv vs global vs conda vs …), so the UI/docs can show where a
@@ -60,8 +67,12 @@ export function preloadRoutes(preloadManager: PreloadManager): Hono {
     );
 
     // Create a stream that fires progress events for ACTIVE preloads only
-    let unsubscribeAll = () => {};
+    const listeners: Array<() => void> = [];
+    function detach() {
+      for (const unsubscribe of listeners.splice(0)) unsubscribe();
+    }
     const stream = new ReadableStream<Uint8Array>({
+      cancel: detach,
       start(controller) {
         const encoder = new TextEncoder();
         let closed = false;
@@ -80,8 +91,8 @@ export function preloadRoutes(preloadManager: PreloadManager): Hono {
         }
 
         // 3. Subscribe to progress events for skills being started
-        const unsubs = needsStart.map((skill) => {
-          return preloadManager.onProgress((event: PreloadProgressEvent) => {
+        for (const skill of needsStart) {
+          const unsubscribe = preloadManager.onProgress((event: PreloadProgressEvent) => {
             if (closed) return;
             if (event.skill !== skill) return;
 
@@ -90,6 +101,7 @@ export function preloadRoutes(preloadManager: PreloadManager): Hono {
               controller.enqueue(encoder.encode(frame));
             } catch {
               closed = true;
+              detach();
               return;
             }
 
@@ -106,16 +118,13 @@ export function preloadRoutes(preloadManager: PreloadManager): Hono {
               });
               if (allDone && !closed) {
                 closed = true;
-                unsubscribeAll();
+                detach();
                 try { controller.close(); } catch { /* already closed */ }
               }
             }
           });
-        });
-        unsubscribeAll = () => {
-          closed = true;
-          for (const unsubscribe of unsubs) unsubscribe();
-        };
+          listeners.push(unsubscribe);
+        }
 
         // 4. Start preloading each missing/paused skill (fire-and-forget —
         //    progress events are delivered through the listener above).
@@ -123,7 +132,6 @@ export function preloadRoutes(preloadManager: PreloadManager): Hono {
           preloadManager.startPreload(skill).catch(() => {});
         }
       },
-      cancel() { unsubscribeAll(); },
     });
 
     return c.newResponse(stream, 200, {

@@ -9,22 +9,21 @@ export function LanguageSettings() {
   const { t, locale, setLocale } = useI18n();
 
   return (
-    <section className="settings-section">
-      <h2 className="rt-section-title">{t('settings.language')}</h2>
-      <div className="settings-choice-card">
-        <div className="settings-choice-pills">
-          {LANG_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              data-testid={opt.testid}
-              className={`settings-choice-pill${locale === opt.value ? ' is-active' : ''}`}
-              onClick={() => setLocale(opt.value)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+    <section className="preference-row">
+      <h3>{t('settings.language')}</h3>
+      <div className="settings-choice-pills">
+        {LANG_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            data-testid={opt.testid}
+            aria-pressed={locale === opt.value}
+            className={`settings-choice-pill${locale === opt.value ? ' is-active' : ''}`}
+            onClick={() => setLocale(opt.value)}
+          >
+            {opt.label}
+          </button>
+        ))}
       </div>
     </section>
   );

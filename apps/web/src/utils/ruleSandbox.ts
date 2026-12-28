@@ -9,6 +9,7 @@
 
 export const SANDBOX_PROTOCOL_VERSION = 1;
 
+import { readLayout, type SandboxLayout } from './sandboxLayout.ts';
 import { validPoints, type PlaneShape, type Point } from './planeGeometry.ts';
 import {
   intersect, isSubsetOf, measure, union,
@@ -59,6 +60,7 @@ export interface SandboxParam {
   value: number;
   unit?: string;
   step?: number;
+  options?: { label: string; value: number }[];
 }
 
 export interface SandboxFixed {
@@ -127,13 +129,35 @@ export interface PlaneSandbox {
   sources: SandboxSource[];
 }
 
+const operations = ['add', 'sub', 'mul', 'div', 'min', 'max'] as const;
+export interface CalculationStep {
+  id: string;
+  label: string;
+  unit?: string;
+  op: typeof operations[number];
+  args: [string | number, string | number];
+  condition?: { op: SandboxOp; value: number | string; yes: string; no: string };
+}
+
+export interface CalculationSandbox {
+  version: 1;
+  kind: 'rule-sandbox';
+  template: 'calculation';
+  title: string;
+  params: SandboxParam[];
+  steps: CalculationStep[];
+  sources: SandboxSource[];
+}
+
+export type Sandbox = (RuleSandbox | GeometrySandbox | PlaneSandbox | CalculationSandbox) & { layout?: SandboxLayout };
+
 export interface InvalidSandboxVerdict {
   index: number;
   reason: string;
 }
 
 export type ParseRuleSandboxResult =
-  | { ok: true; sandbox: RuleSandbox | GeometrySandbox | PlaneSandbox; invalidVerdicts: InvalidSandboxVerdict[] }
+  | { ok: true; sandbox: Sandbox; invalidVerdicts: InvalidSandboxVerdict[]; rawAlternatives?: unknown }
   | { ok: false; error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,14 +184,18 @@ function parseSources(value: unknown): SandboxSource[] | null {
   for (const item of value) {
     if (!isRecord(item) || !nonEmptyString(item.path)) return null;
     if (item.path.trim().length > MAX_SANDBOX_PATH_CHARS) return null;
-    const source: SandboxSource = { path: item.path.trim() };
+    const path = item.path.trim();
+    // Only vault-relative paths can be used for a source. A saved card is
+    // parsed under the same restrictions as a newly generated one.
+    if (/^(?:[a-z]+:|[\\/])|[\u0000-\u001f]|\]\]/i.test(path) || path.split(/[\\/]/).includes('..')) continue;
+    const source: SandboxSource = { path };
     if (nonEmptyString(item.quote)) {
       if (item.quote.trim().length > MAX_SANDBOX_QUOTE_CHARS) return null;
       source.quote = item.quote.trim();
     }
     out.push(source);
   }
-  return out;
+  return out.length ? out : null;
 }
 
 function parseParam(value: unknown): SandboxParam | null {
@@ -294,6 +322,14 @@ function parseDefaultVerdict(value: unknown): SandboxDefaultVerdict | null {
   };
 }
 
+// A broken presentation must not discard a valid experiment or hide a missing rule.
+// Only the normalized layout goes into saved snapshots, which re-enter this parser.
+function parsedModel(sandbox: Sandbox, rawLayout: unknown, invalidVerdicts: InvalidSandboxVerdict[] = []): ParseRuleSandboxResult {
+  const layout = !invalidVerdicts.length && readLayout(rawLayout, sandbox);
+  if (layout) sandbox.layout = layout;
+  return { ok: true, sandbox, invalidVerdicts };
+}
+
 // Limit both magnitudes and zoom. Coefficients bind only literal numbers or declared ids.
 function graphNumber(n: unknown): n is number {
   return isFiniteNumber(n) && Math.abs(n) <= 10_000 && (n === 0 || Math.abs(n) >= 1e-8);
@@ -329,10 +365,64 @@ function parseGeometry(data: Record<string, unknown>, title: string): ParseRuleS
   if (!valid(a) || !valid(b) || !valid(c) || params.some(p => ![a, b, c].includes(p.id))) {
     return { ok: false, error: 'unknown or unbound graph parameter' };
   }
-  return { ok: true, invalidVerdicts: [], sandbox: {
+  return parsedModel({
     version: 1, kind: 'rule-sandbox', template: 'geometry-2d', title, params,
     xRange, yRange, vars: { a, b, c }, sources,
-  } };
+  }, data.layout);
+}
+
+// A bounded, ordered list of binary operations. References can point only
+// backwards, so cycles, recursive expressions and executable text are impossible.
+function parseCalculation(data: Record<string, unknown>, title: string): ParseRuleSandboxResult {
+  const bad = { ok: false, error: 'invalid calculation, references or sources' } as const;
+  const sources = parseSources(data.sources);
+  if (!sources || !Array.isArray(data.params) || !data.params.length || data.params.length > 6
+    || !Array.isArray(data.steps) || !data.steps.length || data.steps.length > 12) return bad;
+  const ids = new Set<string>();
+  const idOK = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(id)
+    && !ids.has(id) && !Object.hasOwn(Object.prototype, id);
+  const text = (v: unknown): v is string => nonEmptyString(v) && v.length <= MAX_SANDBOX_LABEL_CHARS;
+  const scalar = (v: unknown): v is number => isFiniteNumber(v) && Math.abs(v) <= MAX_SANDBOX_RANGE;
+  const operand = (v: unknown): v is string | number => scalar(v) || (typeof v === 'string' && ids.has(v));
+  const params: SandboxParam[] = [];
+  for (const raw of data.params) {
+    const p = parseParam(raw);
+    if (!isRecord(raw) || !p || !idOK(p.id) || !scalar(p.min) || !scalar(p.max)
+      || (raw.unit !== undefined && !text(raw.unit)) || (p.step !== undefined && (p.step < 1e-8 || p.step > p.max - p.min))) return bad;
+    if (raw.options !== undefined) {
+      if (!Array.isArray(raw.options) || raw.options.length < 2 || raw.options.length > 8) return bad;
+      p.options = [];
+      for (const option of raw.options) {
+        if (!isRecord(option) || !text(option.label) || !scalar(option.value)
+          || option.value < p.min || option.value > p.max || p.options.some(o => o.value === option.value)) return bad;
+        p.options.push({ label: option.label, value: option.value });
+      }
+      if (!p.options.some(o => o.value === p.value)) return bad;
+    }
+    params.push(p);
+    ids.add(p.id);
+  }
+  const steps: CalculationStep[] = [];
+  for (const raw of data.steps) {
+    if (!isRecord(raw) || !idOK(raw.id) || !text(raw.label) || (raw.unit !== undefined && !text(raw.unit))
+      || !Array.isArray(raw.args) || raw.args.length !== 2 || !raw.args.every(operand)) return bad;
+    const op = operations.find(o => o === raw.op);
+    if (!op) return bad;
+    const step: CalculationStep = { id: raw.id, label: raw.label, op, args: [raw.args[0], raw.args[1]] };
+    if (text(raw.unit)) step.unit = raw.unit;
+    const c = raw.condition;
+    if (c !== undefined) {
+      if (!isRecord(c) || !operand(c.value) || !text(c.yes) || !text(c.no)) return bad;
+      const test = SANDBOX_OPS.find(o => o === c.op);
+      if (!test) return bad;
+      step.condition = { op: test, value: c.value, yes: c.yes, no: c.no };
+    }
+    ids.add(step.id);
+    steps.push(step);
+  }
+  return parsedModel({
+    version: 1, kind: 'rule-sandbox', template: 'calculation', title, params, steps, sources,
+  }, data.layout);
 }
 
 /**
@@ -354,6 +444,15 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
   }
   if (!isRecord(data)) return { ok: false, error: 'sandbox payload must be an object' };
 
+  // Optional alternatives are separate from the immutable model. Validate
+  // them against its final controls before admitting any local scenarios.
+  const parsed = parseSandboxModel(data);
+  // A discarded rule could turn an unknown outcome into a default verdict.
+  if (!parsed.ok || parsed.invalidVerdicts.length || data.alternatives === undefined) return parsed;
+  return { ...parsed, rawAlternatives: data.alternatives };
+}
+
+function parseSandboxModel(data: Record<string, unknown>): ParseRuleSandboxResult {
   if (data.version !== SANDBOX_PROTOCOL_VERSION) {
     return { ok: false, error: 'unsupported sandbox version' };
   }
@@ -364,15 +463,16 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
     return { ok: false, error: 'sandbox title is invalid' };
   }
 
+  if (data.template === 'calculation') return parseCalculation(data, data.title.trim());
   if (data.template === 'plane-geometry') {
     const { shape, points } = data;
     const sources = parseSources(data.sources);
     if ((shape !== 'triangle' && shape !== 'right-triangle' && shape !== 'circle') || !validPoints(shape, points) || !sources) {
       return { ok: false, error: 'invalid plane figure, coordinates or sources' };
     }
-    return { ok: true, invalidVerdicts: [], sandbox: {
+    return parsedModel({
       version: 1, kind: 'rule-sandbox', template: 'plane-geometry', title: data.title.trim(), shape, points, sources,
-    } };
+    }, data.layout);
   }
   if (data.template === 'geometry-2d') return parseGeometry(data, data.title.trim());
   if (data.template !== 'threshold-axis') {
@@ -440,7 +540,7 @@ export function parseRuleSandbox(raw: string): ParseRuleSandboxResult {
     verdicts,
     defaultVerdict,
   };
-  return { ok: true, sandbox, invalidVerdicts };
+  return parsedModel(sandbox, data.layout, invalidVerdicts);
 }
 
 /** 把拖动得到的值收窄到 [min, max]。NaN 落到 min（渲染不出 NaN 轨道）。 */
@@ -466,6 +566,21 @@ export function snapSandboxValue(input: number, p: SandboxParam): number {
   };
   const digits = Math.max(0, decimals(p.min), decimals(step));
   return clampSandboxValue(digits <= 100 ? Number(nearest.toFixed(digits)) : nearest, p.min, p.max);
+}
+
+// The plot and slider must agree at off-grid inputs and on a shorter final interval.
+export function sandboxKeyValue(param: SandboxParam, value: number, key: string): number | null {
+  const step = param.step ?? (param.max - param.min) / 100;
+  const index = (value - param.min) / step;
+  if (key === 'ArrowRight' || key === 'ArrowUp') {
+    return snapSandboxValue(param.min + (Math.floor(index + 1e-9) + 1) * step, param);
+  }
+  if (key === 'ArrowLeft' || key === 'ArrowDown') {
+    return snapSandboxValue(param.min + (Math.ceil(index - 1e-9) - 1) * step, param);
+  }
+  if (key === 'Home') return param.min;
+  if (key === 'End') return param.max;
+  return null;
 }
 
 function compare(left: number, op: SandboxOp, right: number): boolean {

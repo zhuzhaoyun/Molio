@@ -112,6 +112,8 @@ describe('reconcileBundledSync', () => {
     assert.ok(md.includes('<!-- molio:sandbox-suggest -->'), 'sandbox-suggest rule present when effective');
     assert.ok(md.includes('拖动几何图形'));
     assert.ok(md.includes('勾股定理'));
+    assert.ok(md.includes('多参数试算'));
+    assert.ok(md.includes('对比同一规则下的多组输入'));
     assert.ok(md.includes('sandbox-suggest:'), 'rule documents the marker format');
     assert.match(md, /二次函数的参数变化/);
     assert.ok(md.includes('要求演示时'), 'rule scopes itself to unrequested demos');

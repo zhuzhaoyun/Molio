@@ -36,7 +36,7 @@
 // page between folders does not break its images. The viewer also supports
 // ordinary Markdown images, whose destinations are relative to the note.
 
-import { baseDir, recordGenerated } from './lib/workspace.mjs';
+import { baseDir, recordGenerated, sourceProof } from './lib/workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -506,6 +506,7 @@ function cmdPages(opts) {
   }
 
   const args = [helper, path.resolve(pdf), imgDir, String(dpi)];
+  const input = managed ? sourceProof(vault, pdf) : undefined;
   if (opts.pages) args.push(opts.pages);
   if (opts.force) args.push('--force');
   const r = spawnSync('python', args, { encoding: 'utf8' });
@@ -524,7 +525,7 @@ function cmdPages(opts) {
   let files = [];
   try { files = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { files = []; }
   if (!Array.isArray(files)) files = [];
-  recordGenerated(vault, files.map(f => path.join(imgDir, f)));
+  recordGenerated(vault, files.map(f => path.join(imgDir, f)), false, input);
   process.stdout.write([
     `[media] ${path.basename(pdf)} → ${relativeDir}`,
     `  整页渲染: ${files.length} 页 @ ${dpi}dpi`,

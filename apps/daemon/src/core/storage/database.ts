@@ -41,12 +41,27 @@ function pinStateRowids(db: SqliteDb) {
 }
 
 export async function reclaimDatabase(db: SqliteDb, sweep: Sweep, manual: boolean, busy: () => boolean) {
-  const idle = () => sweep.enabled() && !busy();
+  const idle = () => !sweep.preview && sweep.enabled() && !busy();
   if (!idle()) return;
   // Old releases removed the vault but left behind its embeddings.
-  const prune = db.prepare(`DELETE FROM vault_files_vec WHERE rowid IN
-    (SELECT rowid FROM vault_files_vec WHERE vault_id NOT IN (SELECT id FROM vaults) LIMIT 512)`);
-  while (idle() && prune.run().changes === 512) await next();
+  const orphans = db.prepare(`SELECT rowid,vault_id,file_path FROM vault_files_vec
+    WHERE vault_id NOT IN (SELECT id FROM vaults) LIMIT 512`);
+  const prune = db.prepare(
+    'DELETE FROM vault_files_vec WHERE rowid = ? AND vault_id NOT IN (SELECT id FROM vaults)',
+  );
+  const batch = db.transaction(() => {
+    const rows = orphans.all() as { rowid: number; vault_id: string; file_path: string }[];
+    if (!rows.length) return 0;
+    sweep.audit?.write('intent', { action: 'prune-orphan-index', database: db.name, rows });
+    for (const { rowid } of rows) prune.run(rowid);
+    return rows.length;
+  });
+  while (idle()) {
+    const rows = batch();
+    if (rows) sweep.audit?.write('deleted', { action: 'prune-orphan-index', rows });
+    if (rows < 512) break;
+    await next();
+  }
   if (!idle()) return;
   const unused = reusable(db);
   if (!unused || (!manual && unused < 64 * MiB)) return;
@@ -62,17 +77,25 @@ export async function reclaimDatabase(db: SqliteDb, sweep: Sweep, manual: boolea
       sweep.failed++;
       return;
     }
+    sweep.audit?.write('intent', { action: 'vacuum', database: db.name, size });
     pinStateRowids(db);
     db.exec('PRAGMA auto_vacuum=INCREMENTAL; VACUUM');
   } else if (mode === 2) {
+    sweep.audit?.write('intent', { action: 'incremental-vacuum', database: db.name, size });
     // Bound a maintenance turn to 256 MiB at the default page size.
     for (let i = 0; i < 256 && idle() && reusable(db); i++) {
       db.exec('PRAGMA incremental_vacuum(256)');
       await next();
     }
   }
-  if (!idle()) return;
+  if (!idle()) {
+    sweep.audit?.write('stopped', { action: 'database', reason: 'busy-or-disabled' });
+    return;
+  }
+  sweep.audit?.write('intent', { action: 'checkpoint', database: db.name });
   const checkpoint = db.pragma('wal_checkpoint(PASSIVE)') as { log: number; checkpointed: number }[];
   if (checkpoint[0]?.log === checkpoint[0]?.checkpointed) db.pragma('wal_checkpoint(TRUNCATE)');
-  sweep.bytes += Math.max(0, size - footprint());
+  const released = Math.max(0, size - footprint());
+  sweep.bytes += released;
+  sweep.audit?.write('maintained', { action: 'database', database: db.name, mode, released });
 }

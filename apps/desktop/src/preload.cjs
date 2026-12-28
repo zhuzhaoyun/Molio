@@ -50,7 +50,7 @@ const desktopAPI = {
     moveDatabase: () => ipcRenderer.invoke('storage:move'),
     storage: {
       cacheSize: () => ipcRenderer.invoke('storage:desktop','size'),
-      clearCache: () => ipcRenderer.invoke('storage:desktop','clear'),
+      clearCache: (receiptId) => ipcRenderer.invoke('storage:desktop','clear',receiptId),
       showHistory: () => ipcRenderer.invoke('storage:desktop','history'),
     },
   } : {}),

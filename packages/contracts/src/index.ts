@@ -297,6 +297,16 @@ export interface LegacyScan {
   blocked: number;
   failed: number;
 }
+export type VaultStorageReason = 'unavailable' | 'busy' | 'locked' | 'changed';
+export interface VaultStorage {
+  id: string;
+  name: string;
+  path: string;
+  bytes: number | null;
+  free: number | null;
+  eligible: number;
+  reason?: VaultStorageReason;
+}
 export interface StorageReceipt {
   id: string;
   at: number;
@@ -304,9 +314,13 @@ export interface StorageReceipt {
   total: number;
   failed: number;
   manual: boolean;
+  vault?: string;
+  deferred?: { name: string; reason: VaultStorageReason }[];
   details: Partial<Record<Exclude<StorageScope, 'all'> | 'legacy' | 'cache', number>>;
 }
 export interface StorageReport {
+  auditDir: string;
+  auditWarning: boolean;
   preview: string;
   history: StorageReceipt[];
   searchModel: number;
@@ -323,7 +337,9 @@ export interface StorageReport {
   runtimes: number;
   recovery: number;
   cache: number;
-  vaults: { id: string; name: string; path: string; bytes: number; free: number | null }[];
+  vaults: VaultStorage[];
+  /** Shared with other programs. Excluded from totals and cleanup. */
+  doclingShared: number | null;
   pending: number;
   eligible: number;
   skipped: number;

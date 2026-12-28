@@ -40,7 +40,7 @@ interface VoiceAPI {
 interface DesktopAPI {
   storage?: {
     cacheSize(): Promise<number>;
-    clearCache(): Promise<number>;
+    clearCache(receiptId?: string): Promise<number>;
     showHistory(): Promise<void>;
   };
   moveDatabase?: () => Promise<void>;
