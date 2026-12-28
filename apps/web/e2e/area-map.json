@@ -64,9 +64,18 @@
         "apps/web/src/hooks/useWikiLinkClick.*",
         "apps/web/src/components/SandboxCard.*",
         "apps/web/src/components/SandboxLayout.*",
-        "apps/web/src/components/SandboxTrend.*",
         "apps/web/src/utils/sandboxLayout.*",
+        "apps/web/src/components/openui/*",
+        "apps/web/src/components/kb/kbChatPrompts.*",
+        "apps/web/src/components/ParameterControl.*",
+        "apps/web/src/components/trialMemory.*",
+        "apps/web/src/components/SandboxTrend.*",
+        "apps/web/src/components/SandboxSources.*",
         "apps/web/src/utils/sandboxTrend.*",
+        "apps/web/src/utils/calculationViews.*",
+        "apps/web/src/utils/openUIEnabled.*",
+        "apps/daemon/src/core/runtimes/openui-hint.*",
+        "packages/contracts/src/kbQuery.*",
         "apps/web/src/components/SandboxGraph.*",
         "apps/web/src/components/SandboxPlane.*",
         "apps/web/src/components/RightTriangle.*",
@@ -114,6 +123,7 @@
         "session-output-history",
         "quiz",
         "sandbox",
+        "openui",
         "chat-autoscroll",
         "chat-scroll-memory",
         "chat-doc-ref-chip",
@@ -762,6 +772,10 @@
     "kb-vault-list-search": {
       "priority": "P1",
       "file": "kb-vault-list-search.spec.ts"
+    },
+    "openui": {
+      "priority": "P1",
+      "file": "openui.spec.ts"
     },
     "sandbox": {
       "priority": "P0",

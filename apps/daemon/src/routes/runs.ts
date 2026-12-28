@@ -62,6 +62,7 @@ export function runsRoutes(
         history: body.history,
         cwd: body.cwd,
         model: body.model,
+        openUIVersion: body.openUIVersion,
       });
 
       return c.json({

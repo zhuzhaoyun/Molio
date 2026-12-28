@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { calculate, calculationTrial, displayAmount } from '../src/utils/sandboxCalculation.ts';
 import { parseRuleSandbox, type CalculationSandbox } from '../src/utils/ruleSandbox.ts';
 import { scenarioComparison } from '../src/utils/sandboxScenarios.ts';
-import { readAlternatives, readSnapshot, snapshotMarker, type Scenario, type Snapshot } from '../src/utils/sandboxSnapshot.ts';
+import { encodeTrialMarker, readAlternatives, readSharedSnapshot, sharedPrefix, readSnapshot, snapshotMarker, type Scenario, type Snapshot } from '../src/utils/sandboxSnapshot.ts';
 
 const model: CalculationSandbox = {
   version: 1, kind: 'rule-sandbox', template: 'calculation', title: '试算',
@@ -161,4 +161,23 @@ it('rejects non-numeric, duplicate and incomplete graph presets without coercing
     [{ values: { a: 2 } }], [{ values: { a: 1, b: 0, c: { toString: 10 } } }], [{ values: { a: 1e-11, b: 0, c: 2 } }]]) {
     assert.equal(readAlternatives(parsed.sandbox, initial, raw), null);
   }
+});
+
+it('shared notes reuse rule validation and reject foreign or out-of-range inputs', () => {
+  const saved = { calculation: snapshot, code: 'root = Col([])', values: { $ready: true } };
+  const marker = encodeTrialMarker(sharedPrefix, saved)!;
+  const trial = readSharedSnapshot(marker);
+  assert.ok(trial);
+  assert.deepEqual(trial.snapshot.values, values);
+  assert.deepEqual(trial.values, saved.values);
+  assert.equal(readSnapshot(marker), null);
+  assert.equal(readSharedSnapshot(snapshotMarker(snapshot)!), null);
+  for (const invalid of [
+    { ...saved, order: [] }, { ...saved, values: null }, { ...saved, values: [] },
+    { ...saved, calculation: { ...snapshot, order: [] } },
+    { ...saved, calculation: { ...snapshot, scenarios: [{ id: 'A', values: { ...values, days: 13 }, expanded: false }] } },
+    { ...saved, calculation: { ...snapshot, values: { ...values, days: 13 } } },
+    { ...saved, calculation: { ...snapshot, values: { ...values, days: '5' } } },
+    { ...saved, calculation: { ...snapshot, values: { ...values, other: 7 } } },
+  ]) assert.equal(readSharedSnapshot(encodeTrialMarker(sharedPrefix, invalid)!), null);
 });

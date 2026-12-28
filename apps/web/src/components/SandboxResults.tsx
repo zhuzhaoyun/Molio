@@ -6,13 +6,13 @@ import type { Arrange } from './SandboxLayout';
 
 type Values = Record<string, number>;
 export function SandboxResults({ model, readings, values, initial, onChange, arrange }: {
-  model: CalculationSandbox; readings: Reading[]; values: Values; initial?: Values; onChange: (values: Values) => void;
+  model: CalculationSandbox; readings: Reading[]; values: Values; initial?: Values; onChange?: (values: Values) => void;
   arrange?: Arrange;
 }) {
   const { t } = useI18n();
   const baseline = initial && calculate(model, initial);
   const final = readings[readings.length - 1];
-  const trial = calculationTrial(model, values, final);
+  const trial = onChange && calculationTrial(model, values, final);
   const output = (r: Reading) => r.result ? displayAmount(r.result) + (r.step.unit ?? '') : '—';
   const rows = readings.map((r, i) => {
     const previous = baseline?.[i];
@@ -31,8 +31,8 @@ export function SandboxResults({ model, readings, values, initial, onChange, arr
       </div>
     );
   });
-  const prediction = (
-    <SandboxPrediction state={values} apply={onChange} trial={trial && {
+  const prediction = onChange && trial && (
+    <SandboxPrediction state={values} apply={onChange} trial={{
       next: trial.next, direction: trial.after.comparedTo(trial.before),
       question: t('sandbox.predictValue', { name: trial.param.label, from: parameterText(trial.param, trial.from),
         to: parameterText(trial.param, trial.to), result: final.step.label }),

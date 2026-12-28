@@ -102,6 +102,12 @@ function scriptFor(markdown: string) {
   ];
 }
 
+// An ordinary chat explicitly has no owning vault and can save to the active one.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/conversations/test-conv-1', route =>
+    route.fulfill({ json: { id: 'test-conv-1', vaultId: null, createdAt: 0, updatedAt: 0 } }));
+});
+
 test.describe('Rule sandbox interaction block', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript((vid) => {

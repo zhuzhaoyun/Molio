@@ -56,6 +56,7 @@ interface KnowledgeBasePageProps {
 }
 
 interface UrlFileNavigation {
+  focusReader?: boolean;
   keepFileTab?: boolean;
   vaultId: string;
   filePath: string;
@@ -229,14 +230,14 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
 
   // Handle location.state for in-app navigation (e.g., from graph double-click)
   useEffect(() => {
-    const state = location.state as { openFile?: string; vaultId?: string } | null;
+    const state = location.state as { openFile?: string; vaultId?: string; focusReader?: boolean } | null;
     if (!state?.openFile) return;
     if (kb.vaults.length === 0) return;
 
     const vaultId = state.vaultId || kb.activeVault?.id;
     if (!vaultId) return;
 
-    setPendingUrlNav({ vaultId, filePath: state.openFile });
+    setPendingUrlNav({ vaultId, filePath: state.openFile, focusReader: state.focusReader });
     vaultStore.setActiveVaultId(vaultId);
     // Clear state to prevent re-processing on re-renders
     navigate('.', { replace: true, state: {} });
@@ -867,19 +868,18 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
 
     const controller = new AbortController();
     const { vaultId, filePath } = pendingUrlNav;
-    api.resolveFilePath(vaultId, filePath)
-      .then((canonical) => {
-        if (controller.signal.aborted) return;
-        setPendingUrlNav(null);
-        handleSelectFileRef.current(canonical ?? filePath, { keepFileTab: pendingUrlNav.keepFileTab });
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        // Daemon unreachable / resolve errored — degrade to raw path (pre-fix
-        // behavior for this click; file may still open via readFile fallback).
-        setPendingUrlNav(null);
-        handleSelectFileRef.current(filePath, { keepFileTab: pendingUrlNav.keepFileTab });
-      });
+    const open = (path: string) => {
+      if (controller.signal.aborted) return;
+      setPendingUrlNav(null);
+      // The /chat exit restores a docked conversation. For an explicit reading
+      // action, make room for the document without closing its session.
+      if (pendingUrlNav.focusReader && window.matchMedia('(max-width: 1024px)').matches) {
+        kbChatSessionsStore.setPanelOpen(false);
+        filePanelRef.current?.makeRoomFor(path);
+      }
+      handleSelectFileRef.current(path, { keepFileTab: pendingUrlNav.keepFileTab });
+    };
+    api.resolveFilePath(vaultId, filePath).then(canonical => open(canonical ?? filePath), () => open(filePath));
     return () => controller.abort();
     // Opening a tab changes the selection callback. Keep that callback out of
     // the dependencies so applying navigation cannot restart its own request.
