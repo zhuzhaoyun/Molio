@@ -5,11 +5,11 @@ import { plainAlgebra } from '../utils/markdown';
 import { disambiguateLabels } from '../utils/workSteps';
 import type { ChatMessage } from '../hooks/useChatCore';
 import { SaveSandbox } from './SaveSandbox';
+import { SandboxScenarios } from './SandboxScenarios';
 import { SandboxResults } from './SandboxResults';
 import { calculate, displayAmount, parameterText } from '../utils/sandboxCalculation';
-import { readSnapshot, type Snapshot } from '../utils/sandboxSnapshot';
+import { readAlternatives, readSnapshot, validInputs, type Scenario, type Snapshot } from '../utils/sandboxSnapshot';
 import { SandboxPlane, describeFigure } from './SandboxPlane';
-import type { Point } from '../utils/planeGeometry';
 import { SandboxGraph } from './SandboxGraph';
 import { coefficientControls, equation, landmark, type Polynomial } from '../utils/sandboxGeometry';
 import { SandboxLayout, type Arrange } from './SandboxLayout';
@@ -29,7 +29,7 @@ import {
 
 // Both chat views share the same immutable message. Keep only local UI state
 // for its lifetime, distinguishing identical fences by their position.
-type Adjustment = { values: Record<string, number>; compare: boolean; expanded: boolean; points?: Point[] };
+type Adjustment = Omit<Snapshot, 'sandbox'>;
 const adjustments = new WeakMap<ChatMessage, Map<string, Adjustment>>();
 
 interface Props {
@@ -74,7 +74,8 @@ export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed }:
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，
   // 不会把上一块的取值残留过来。
-  return <SandboxBody key={raw} memory={memory} sandbox={parsed.sandbox} invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} />;
+  return <SandboxBody key={raw} memory={memory} sandbox={parsed.sandbox} rawAlternatives={parsed.rawAlternatives}
+    invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} />;
 }
 
 function ParameterControl({ param, value, fixed = [], onChange }: {
@@ -237,9 +238,10 @@ export function SandboxNote({ content }: { content: string }) {
   );
 }
 
-function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
+function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory, replay }: {
   memory?: Props['memory'];
   replay?: Snapshot;
+  rawAlternatives?: unknown;
   sandbox: Sandbox;
   invalidVerdicts: InvalidSandboxVerdict[];
   onAsk?: Props['onAsk'];
@@ -259,12 +261,15 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
   const [points, setPoints] = useState(saved?.points ?? plane?.points);
   const [compare, setCompare] = useState(saved?.compare ?? false);
   const [expanded, setExpanded] = useState(saved?.expanded ?? false);
+  const [proposals] = useState(() => readAlternatives(sandbox,
+    { values: initial, points: plane?.points, expanded: false }, rawAlternatives));
+  const [scenarios, setScenarios] = useState<Scenario[]>(saved?.scenarios ?? proposals ?? []);
   useLayoutEffect(() => {
     if (!message || slot === undefined) return;
     const blocks = adjustments.get(message) ?? new Map<string, Adjustment>();
-    blocks.set(slot, { values, compare, expanded, points });
+    blocks.set(slot, { values, compare, expanded, points, scenarios });
     adjustments.set(message, blocks);
-  }, [message, slot, values, compare, expanded, points]);
+  }, [message, slot, values, compare, expanded, points, scenarios]);
   const changed = plane && points
     ? points.some(([x, y], i) => x !== plane.points[i][0] || y !== plane.points[i][1])
     : all.some(p => values[p.id] !== p.value);
@@ -306,6 +311,8 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
   const before = plane ? describeFigure(plane.shape, plane.points, t) : original ? equation(original) : describe(initial);
   const after = plane && points ? describeFigure(plane.shape, points, t) : current ? equation(current) : describe(values);
   const question = t('sandbox.question', { before, after });
+  const inputs = { values, points, expanded };
+  const valid = !invalidVerdicts.length && validInputs(sandbox, inputs);
   const initialVerdict = sandbox.template === 'threshold-axis' ? evaluateRuleSandbox(sandbox, initial) : null;
   // A pointer event can also blur a different numeric input. Merge both
   // edits into the latest state instead of replacing it with a rendered snapshot.
@@ -396,6 +403,7 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
           onClick={() => setCompare(!compare)} >{t(graph || plane ? 'sandbox.compare' : 'sandbox.compareValues')}</button>
         {replay && <button type="button" data-testid="sandbox-restore" onClick={() => {
           setValues(replay.values); setPoints(replay.points); setCompare(replay.compare); setExpanded(replay.expanded);
+          setScenarios(replay.scenarios ?? []);
         }}>{t('sandbox.trialRestore')}</button>}
         <button type="button" data-testid="sandbox-reset" disabled={!changed && !compare}
           onClick={() => { setValues(initial); setPoints(plane?.points); setCompare(false); }}>{t('sandbox.reset')}</button>
@@ -430,7 +438,16 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
         </div>
       )}
 
+      {proposals === null && !scenarios.length && (
+        <div className="sandbox-invalid" data-testid="sandbox-bad-scenarios">{t('sandbox.badScenarios')}</div>
+      )}
       <div className="sandbox-footer">
+        <SandboxScenarios sandbox={sandbox} current={inputs} valid={valid} scenarios={scenarios}
+          onChange={setScenarios} onAsk={onAsk} onApply={state => {
+            setValues(state.values);
+            setPoints(state.points);
+            setExpanded(state.expanded);
+          }} />
         {sources.length > 0 && (
           <div className="sandbox-sources" data-testid="sandbox-sources" onClick={handleProseClick}>
             <div className="quiz-section-label">{t('quiz.sources')}</div>
@@ -450,9 +467,9 @@ function SandboxBody({ sandbox, invalidVerdicts, onAsk, memory, replay }: {
             ))}
           </div>
         )}
-        {!replay && <SaveSandbox snapshot={{ sandbox, values, points, compare, expanded }} before={before} after={after}
+        {!replay && <SaveSandbox snapshot={{ sandbox, ...inputs, compare, scenarios }} before={before} after={after}
           sources={[...sources, ...(initialVerdict?.sources ?? [])]}
-          valid={!invalidVerdicts.length && !readings?.some(r => !r.result)} />}
+          valid={valid} />}
         {onAsk && (
           <button type="button" className="sandbox-ask" data-testid="sandbox-ask" disabled={!changed} title={question}
             onClick={() => onAsk(question)}>{t('sandbox.ask')}</button>
