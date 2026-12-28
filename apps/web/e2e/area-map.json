@@ -69,6 +69,8 @@
         "apps/web/src/components/SaveSandbox.*",
         "apps/web/src/components/SandboxResults.*",
         "apps/web/src/components/SandboxPrediction.*",
+        "apps/web/src/components/SandboxScenarios.*",
+        "apps/web/src/utils/sandboxScenarios.*",
         "apps/web/src/utils/sandboxSnapshot.*",
         "apps/web/src/utils/sandboxCalculation.*",
         "apps/web/src/utils/triangleExperiment.*",
