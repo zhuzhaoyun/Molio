@@ -14,6 +14,7 @@
  *   1. 点击外链触发 popup（新标签页/新窗口），目标 URL 正确
  *   2. 当前页面停留在 /knowledge，应用未被导航走
  *   3. 同源/相对链接不触发 popup（行为不变）
+ *   4. 来源链接声明的 noreferrer 生效，目标站点收不到 Referer
  */
 
 import { test, expect } from '@playwright/test';
@@ -54,9 +55,9 @@ async function openLinksFile(page: import('@playwright/test').Page) {
 test.describe('外部链接在新页面打开（不劫持应用窗口）', () => {
   test.beforeAll(async () => {
     /* 跨源目标：本地临时 HTTP 服务（端口不同 = 跨源），避免依赖外网 */
-    extServer = createServer((_req, res) => {
+    extServer = createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'text/plain' });
-      res.end('external target');
+      res.end(req.headers.referer ?? 'no-referrer');
     });
     await new Promise<void>((r) => extServer.listen(0, '127.0.0.1', r));
     extPort = (extServer.address() as AddressInfo).port;
@@ -64,6 +65,7 @@ test.describe('外部链接在新页面打开（不劫持应用窗口）', () =>
     testVaultPath = mkdtempSync(join(tmpdir(), 'molio-e2e-extlink-'));
     writeFileSync(
       join(testVaultPath, 'links.md'),
+      `---\ntype: source\nsource: http://127.0.0.1:${extPort}/source\n---\n\n` +
       `# Links\n\n[External](http://localhost:${extPort}/ext) 外链。\n\n[Relative](links.md) 同源相对链接。\n`,
     );
 
@@ -94,9 +96,24 @@ test.describe('外部链接在新页面打开（不劫持应用窗口）', () =>
       link.click(),
     ]);
     await popup.waitForURL(`http://localhost:${extPort}/ext`, { timeout: 10_000 });
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
 
     // 应用窗口未被导航走：仍停留在知识库页面
     expect(page.url()).toContain('/knowledge');
+    await expect(page.locator('.kb-shell')).toBeVisible();
+    await popup.close();
+  });
+
+  test('知识库来源链接保留 noreferrer，目标站点收不到 Referer', async ({ page, context }) => {
+    await openLinksFile(page);
+    const source = page.getByTestId('kb-fm-expanded').locator('a[href$="/source"]');
+    const [popup] = await Promise.all([
+      context.waitForEvent('page', { timeout: 5_000 }),
+      source.click(),
+    ]);
+    await popup.waitForURL(`http://127.0.0.1:${extPort}/source`);
+    expect(await popup.locator('body').textContent()).toBe('no-referrer');
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true);
     await expect(page.locator('.kb-shell')).toBeVisible();
     await popup.close();
   });

@@ -53,6 +53,10 @@ export function installExternalLinkHandler(
     if (!(event.target instanceof Element)) return;
     const anchor = event.target.closest('a[href]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
+    // Native _blank preserves noreferrer and referrerpolicy. Keep isolating links
+    // that explicitly request access to the opener.
+    if (anchor.target.toLowerCase() === '_blank' &&
+        !anchor.rel.toLowerCase().split(/\s+/).includes('opener')) return;
     // anchor.href is the resolved absolute URL (unlike getAttribute('href')).
     if (!isExternalHttpUrl(anchor.href, currentOrigin)) return;
     event.preventDefault();

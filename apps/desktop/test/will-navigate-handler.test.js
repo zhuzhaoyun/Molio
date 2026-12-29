@@ -5,15 +5,17 @@
  * Molio with the knowledge base unusable.
  *
  * 判定逻辑抽在 src/navigation-policy.js（纯函数），这里直接喂 URL 验证分类；
- * 另加一条接线检查，确保 main.js 的 will-navigate 处理器真的用上了它。
+ * 另通过模拟 webContents 验证 will-navigate 的拦截、放行和错误处理。
  */
 
 import { describe, it } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideNavigation, shouldClearReadiness } from '../src/navigation-policy.js';
+import { registerExternalLinkHandlers } from '../src/external-links.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mainSource = readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf-8');
@@ -115,27 +117,41 @@ describe('shouldClearReadiness（取消的导航不清 readiness）', () => {
 });
 
 describe('main.js will-navigate 接线', () => {
-  it('注册 will-navigate 并调用 decideNavigation(APP_ORIGINS)', () => {
-    assert.ok(mainSource.includes("on('will-navigate'"), '必须注册 will-navigate 处理器');
-    assert.match(
-      mainSource,
-      /decideNavigation\(targetUrl,\s*APP_ORIGINS\)/,
-      'will-navigate 必须使用 navigation-policy 的判定结果',
-    );
+  function setup(openExternal, onError = assert.fail) {
+    const webContents = new EventEmitter();
+    webContents.setWindowOpenHandler = () => {};
+    registerExternalLinkHandlers(webContents, {
+      shell: { openExternal }, appOrigins: APP_ORIGINS, onError,
+    });
+    return webContents;
+  }
+
+  it('放行应用来源，阻止不支持的协议，兼容旧版 URL 参数', () => {
+    const calls = [];
+    const webContents = setup(async (url) => calls.push(url));
+    const event = { preventDefault: () => calls.push('prevent') };
+    webContents.emit('will-navigate', event, 'http://localhost:3100/knowledge');
+    assert.deepEqual(calls, []);
+    webContents.emit('will-navigate', event, 'file:///tmp/local');
+    assert.deepEqual(calls, ['prevent']);
+    webContents.emit('will-navigate', event, 'mailto:hello@example.org');
+    assert.deepEqual(calls, ['prevent', 'prevent', 'mailto:hello@example.org']);
   });
 
-  it('非 allow 的导航先 preventDefault，优先读取 event.url，再按 external 交给系统并捕获失败', () => {
-    const body = mainSource.match(
-      /will-navigate',\s*\(event,\s*legacyUrl\)\s*=>\s*\{([\s\S]*?)\n\s*\}\);/,
-    )?.[1];
-    assert.ok(body, 'will-navigate 处理器体必须可提取');
-    assert.match(body, /event\?\.url\s*\?\?\s*legacyUrl/, '应优先读取 event.url（兼容 Electron 40+ 弃用第二参数）');
-    const preventAt = body.indexOf('event.preventDefault()');
-    const openAt = body.indexOf('shell.openExternal(targetUrl)');
-    assert.ok(preventAt >= 0, '必须调用 event.preventDefault() 阻止原地导航');
-    assert.ok(openAt >= 0, 'external 分支必须调用 shell.openExternal');
-    assert.ok(preventAt < openAt, '必须先阻止导航，再交给系统浏览器');
-    assert.match(body, /openExternal\(targetUrl\)\.catch\(/, 'shell.openExternal 必须捕获 rejection 并记录日志');
+  it('优先读取 event.url，先阻止原地导航，再交给系统并捕获失败', async () => {
+    const calls = [];
+    const failure = new Error('No browser available');
+    const webContents = setup(async (url) => {
+      calls.push(url);
+      throw failure;
+    }, (err) => calls.push(err));
+    const url = 'https://example.org/article';
+    webContents.emit('will-navigate', {
+      url, preventDefault: () => calls.push('prevent'),
+    }, 'http://localhost:3100/knowledge');
+    assert.deepEqual(calls, ['prevent', url]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, ['prevent', url, failure]);
   });
 
   it('did-start-navigation 清 readiness 前先过 shouldClearReadiness', () => {
