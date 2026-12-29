@@ -29,8 +29,8 @@ function withSandbox(fn) {
   }
 }
 
-function runScript(args, tempDir) {
-  return spawnSync(process.execPath, [SCRIPT_PATH, ...args], {
+function runScript(args, tempDir, nodeArgs = []) {
+  return spawnSync(process.execPath, [...nodeArgs, SCRIPT_PATH, ...args], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -93,6 +93,63 @@ test('deletes old dir, keeps fresh dir and dir with fresh direct child, ignores 
   });
 });
 
+test('an in-place edit deep inside a reused vault protects the entire tree until it expires', () => {
+  withSandbox((sandbox) => {
+    const vault = join(sandbox, 'molio-e2e-fixture-vault');
+    const wiki = join(vault, 'wiki');
+    const nested = join(wiki, 'notes');
+    const file = join(nested, 'current.md');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(file, 'old');
+    const now = Date.now();
+    for (const path of [file, nested, wiki, vault]) setMtime(path, now - 10 * DAY_MS);
+    writeFileSync(file, 'active');
+
+    for (const args of [['--dry-run'], []]) {
+      const res = runScript(args, sandbox);
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(existsSync(file), true, 'must keep the active vault');
+      assert.match(res.stdout, /保留 1 个/);
+    }
+
+    setMtime(file, now - 8 * DAY_MS);
+    const preview = runScript(['--dry-run'], sandbox);
+    assert.match(preview.stdout, /\[dry-run\] molio-e2e-fixture-vault\s+8\.0 天/);
+    assert.equal(existsSync(file), true);
+    const expired = runScript([], sandbox);
+    assert.equal(expired.status, 0, expired.stderr);
+    assert.equal(existsSync(vault), false);
+  });
+});
+
+test('an incomplete scan skips the whole candidate and still cleans other directories', () => {
+  withSandbox((sandbox) => {
+    const keep = join(sandbox, 'molio-e2e-keep', 'wiki', 'unreadable');
+    mkdirSync(keep, { recursive: true });
+    const file = join(keep, 'note.md');
+    writeFileSync(file, 'keep');
+    const other = join(sandbox, 'molio-e2e-other');
+    mkdirSync(other);
+
+    // Simulate a read error even on Windows or when tests run with elevated permissions.
+    const preload = join(sandbox, 'deny-read.cjs');
+    writeFileSync(preload, `
+      const fs = require('node:fs');
+      const read = fs.readdirSync;
+      fs.readdirSync = (path, ...args) => {
+        if (path === ${JSON.stringify(keep)}) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return read(path, ...args);
+      };
+      require('node:module').syncBuiltinESMExports();
+    `);
+    const res = runScript(['--days=0'], sandbox, ['--require', preload]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(existsSync(file), true, 'scan failure must prevent deletion');
+    assert.match(res.stdout, /跳过 molio-e2e-keep.*EACCES/);
+    assert.equal(existsSync(other), false);
+  });
+});
+
 test('skips symlink / NTFS Junction and leaves target intact', () => {
   withSandbox((sandbox) => {
     const targetDir = join(sandbox, 'real-target');
@@ -102,10 +159,15 @@ test('skips symlink / NTFS Junction and leaves target intact', () => {
 
     const linkPath = join(sandbox, 'molio-e2e-link');
     symlinkSync(targetDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    const expired = join(sandbox, 'molio-e2e-expired');
+    mkdirSync(expired);
+    symlinkSync(targetDir, join(expired, 'nested-link'), process.platform === 'win32' ? 'junction' : 'dir');
+    setMtime(sentinel, Date.now() + 2 * DAY_MS);
 
     const res = runScript(['--days=0'], sandbox);
     assert.equal(res.status, 0, res.stderr);
     assert.equal(existsSync(linkPath), true, 'symlink/junction itself should be kept');
+    assert.equal(existsSync(expired), false, 'must not inspect future timestamps through a nested link');
     assert.equal(existsSync(sentinel), true, 'target contents must remain intact');
     assert.match(res.stdout, /跳过链接 molio-e2e-link/);
   });

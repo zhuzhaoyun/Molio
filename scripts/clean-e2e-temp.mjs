@@ -17,11 +17,8 @@
  * 设计取舍：
  * - 只匹配 `molio-e2e-` 前缀，不碰临时目录里别人的东西。
  * - 使用 lstatSync 跳过符号链接 / NTFS Junction，不跟随链接目标。
- * - 过期判定取目录顶层与其直接子项 `mtimeMs` 的最大值：Windows NTFS 与
- *   POSIX 的目录 `mtimeMs` 均只反映直接子项增删/重命名，不反映子文件原地修改；
- *   检查直接子项可降低误删活跃目录的风险，但更深层子目录变化仍无法覆盖，
- *   使用 `--days=0` 或极小值前请确认无运行中的 E2E 进程（尤其是固定名复用目录
- *   `molio-e2e-fixture-vault`）。
+ * - 原地修改文件不会刷新父目录的 mtime。检查整棵目录树，任一项未到期就保留，
+ *   检查不完整时跳过整个目录。扫描无法排除并发写入，清理前请确认 E2E 已停止。
  * - 跳过占用或无权限目录时不改变退出码，仍以 0 退出；非法参数或无法读取临时目录时以 1 退出。
  * - 不做 Playwright globalTeardown：跑挂那次的目录要留给人排查（trace、debug
  *   日志），清理时机交给使用者；Windows 上 daemon 句柄未释放时删除会 EPERM，
@@ -75,45 +72,25 @@ function usage() {
   ].join('\n');
 }
 
-/** 取目录自身及直接子项的最新 mtimeMs；不跟随符号链接。 */
-function latestMtimeMs(dir, rootMtimeMs) {
+/** 一次遍历检查过期时间并统计大小。遇到新内容返回 null，读取错误交给调用方。 */
+function inspectExpiredTree(dir, rootMtimeMs, cutoff) {
+  if (rootMtimeMs > cutoff) return null;
   let latest = rootMtimeMs;
-  let entries;
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return latest;
-  }
-  for (const name of entries) {
-    try {
-      const st = lstatSync(join(dir, name));
-      if (st.mtimeMs > latest) latest = st.mtimeMs;
-    } catch {
-      /* 子项刚被删掉或无权限，跳过 */
+  let size = 0;
+  const pending = [dir];
+  while (pending.length) {
+    const current = pending.pop();
+    for (const name of readdirSync(current)) {
+      const path = join(current, name);
+      const st = lstatSync(path);
+      if (st.mtimeMs > cutoff) return null;
+      latest = Math.max(latest, st.mtimeMs);
+      // lstat 只检查链接本身的时间，不进入符号链接或 Junction 的目标。
+      if (st.isDirectory()) pending.push(path);
+      else if (st.isFile()) size += st.size;
     }
   }
-  return latest;
-}
-
-/** 递归统计目录字节数；读不到的部分按 0 计，不影响删除。 */
-function dirSize(dir) {
-  let total = 0;
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const entry of entries) {
-    const p = join(dir, entry.name);
-    try {
-      if (entry.isDirectory()) total += dirSize(p);
-      else if (entry.isFile()) total += lstatSync(p).size;
-    } catch {
-      /* 文件刚被删掉或没权限，跳过 */
-    }
-  }
-  return total;
+  return { latest, size };
 }
 
 function formatSkipReason(e) {
@@ -139,6 +116,7 @@ function main() {
 
   const root = tmpdir();
   const now = Date.now();
+  const cutoff = now - opts.keepDays * DAY_MS;
   let deleted = 0;
   let freed = 0;
   let skipped = 0;
@@ -170,14 +148,21 @@ function main() {
     }
     if (!st.isDirectory()) continue;
 
-    const latest = latestMtimeMs(full, st.mtimeMs);
-    const ageDays = (now - latest) / DAY_MS;
-    if (ageDays < opts.keepDays) {
+    let tree;
+    try {
+      tree = inspectExpiredTree(full, st.mtimeMs, cutoff);
+    } catch (e) {
+      skipped++;
+      console.log(`跳过 ${name}（无法完整检查）：${e?.code ?? e?.message ?? e}`);
+      continue;
+    }
+    if (!tree) {
       kept++;
       continue;
     }
 
-    const size = dirSize(full);
+    const { latest, size } = tree;
+    const ageDays = (now - latest) / DAY_MS;
 
     if (opts.dryRun) {
       deleted++;
@@ -199,7 +184,7 @@ function main() {
 
   const action = opts.dryRun ? '待删' : '已删';
   console.log(
-    `\n${action} ${deleted} 个（${mb(freed)} MB），跳过 ${skipped} 个（未删完或无权限），保留 ${kept} 个（未到期）。临时目录：${root}`,
+    `\n${action} ${deleted} 个（${mb(freed)} MB），跳过 ${skipped} 个（检查或删除失败），保留 ${kept} 个（未到期）。临时目录：${root}`,
   );
 }
 
