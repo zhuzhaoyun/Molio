@@ -55,6 +55,27 @@ test('refuse an invalid option set as a whole, including collisions, cycles, mis
   ]) assert.equal(parseViews({ ...sample, ...bad }), null, JSON.stringify(bad));
 });
 
+test('a linked explanation can use only one input from its own view and a bounded threshold', () => {
+  const note = { param: 'rate', at: 0, below: '下降', equal: '不变', above: '上升' };
+  const withNote = (value: unknown) => ({ ...sample, views: [
+    { ...sample.views[0], note: value }, { ...sample.views[1], note: '分母不能为零' },
+  ] });
+  const linked = parseViews(withNote(note));
+  assert(linked);
+  assert.deepEqual(linked.spec.views.map(v => v.note), [note, '分母不能为零']);
+  assert.deepEqual(parseViews(linked.spec), linked);
+  assert(parseViews(withNote({ ...note, param: 'x', at: -1.5 })));
+  for (const invalid of [
+    null, [], 3, '', '   ', 'x'.repeat(241), { ...note, equal: '' }, { ...note, above: 1 },
+    { ...note, param: 'a' }, { ...note, param: 'missing' }, { ...note, param: '$view' },
+    { ...note, at: '0' }, { ...note, at: NaN }, { ...note, at: 1e7 }, { ...note, onClick: 'save' },
+  ]) assert.equal(parseViews(withNote(invalid)), null);
+  const data = { spec: linked.spec, inputs: initialInputs(linked), code: 'card', values: { $view: '相乘' } };
+  const saved = (spec: unknown) => encodeTrialMarker(viewsPrefix, { ...data, spec })!;
+  assert.deepEqual(readViewNote(saved(linked.spec))?.group, linked);
+  assert.equal(readViewNote(saved(withNote({ ...note, param: 'a' }))), null);
+});
+
 test('a malformed deeply nested calculation cannot interrupt note replay', () => {
   const deep = JSON.parse('['.repeat(12000) + '0' + ']'.repeat(12000));
   assert.equal(parseViews({ ...sample, views: [{ ...sample.views[0], steps: deep }, sample.views[1]] }), null);
@@ -108,6 +129,9 @@ test('plot strokes stay clipped and the label uses the same signs and grouping a
   const descriptive = { ...plot.params[0], label: '横坐标 x' };
   assert.equal(viewFormula(plot, descriptive, values), 'y = −2x² − 1');
   assert.equal(viewFormula(plot, { ...descriptive, label: '横坐标 X' }, values), 'y = −2X² − 1');
+  assert.equal(viewFormula(plot, { ...descriptive, label: '共用横坐标 x（避开 0）' }, values), 'y = −2x² − 1');
+  assert.equal(viewFormula(plot, { ...descriptive, label: '输入 X (单位)' }, values), 'y = −2X² − 1');
+  assert.equal(viewFormula(plot, { ...descriptive, label: '箱数 max' }, values), 'y = −2 × (箱数 max)² − 1');
   const scaled = { ...plot, steps: [...plot.steps.slice(0, 2),
     { id:'f', label:'y', op:'mul' as const, args:[.5,'q'] as [number,string] },
   ] };

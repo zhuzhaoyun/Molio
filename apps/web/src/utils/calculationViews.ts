@@ -7,6 +7,7 @@ interface View extends Pick<CalculationSandbox, 'params' | 'steps'> {
   label: string;
   axis: string;
   yRange?: GraphRange;
+  note?: string | { param: string; at: number; below: string; equal: string; above: string };
 }
 export interface CalculationViews {
   spec: Omit<CalculationSandbox, 'steps'> & { views: View[] };
@@ -26,6 +27,14 @@ function only(value: Record<string, unknown>, allowed: string[]) {
 function range(v: unknown): v is GraphRange {
   return Array.isArray(v) && v.length === 2 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 1e12)
     && v[1] - v[0] >= 1e-8;
+}
+
+function validNote(note: unknown, model: CalculationSandbox): note is NonNullable<View['note']> {
+  const short = (v: unknown) => typeof v === 'string' && !!v.trim() && v.length <= 240;
+  return short(note) || (record(note) && only(note, ['param', 'at', 'below', 'equal', 'above']) &&
+    model.params.some(p => p.id === note.param) &&
+    typeof note.at === 'number' && Math.abs(note.at) <= 1e6 &&
+    short(note.below) && short(note.equal) && short(note.above));
 }
 
 // Walk backwards from the plotted reading. A constant chart caused by an
@@ -57,7 +66,7 @@ function normalizeViews(raw: unknown): CalculationViews | null {
   if (!Array.isArray(common) || common.length > 6) return null;
   const models: CalculationSandbox[] = [], views: View[] = [];
   for (const view of raw.views) {
-    if (!record(view) || !only(view, ['label', 'axis', 'params', 'steps', 'yRange']) ||
+    if (!record(view) || !only(view, ['label', 'axis', 'params', 'steps', 'yRange', 'note']) ||
         typeof view.label !== 'string' || !view.label.trim() || view.label.length > 40 ||
         view.label.trim() !== view.label || views.some(v => v.label === view.label) ||
         (view.yRange !== undefined && !range(view.yRange))) return null;
@@ -71,13 +80,15 @@ function normalizeViews(raw: unknown): CalculationViews | null {
     }));
     if (!parsed.ok || parsed.sandbox.template !== 'calculation') return null;
     const model = parsed.sandbox;
+    if (view.note !== undefined && !validNote(view.note, model)) return null;
     const axis = model.params.find(p => p.id === view.axis);
     if (!axis || axis.options || axis.max - axis.min < 1e-8 || !usesAxis(model, axis.id) ||
         model.sources.length !== raw.sources.length ||
         model.params.some(p => p.id === 'result' || p.id === 'view')) return null;
     models.push(model);
     views.push({ label: view.label, axis: axis.id, params: model.params.slice(common.length),
-      steps: model.steps, ...(view.yRange ? { yRange: view.yRange } : {}) });
+      steps: model.steps, ...(view.yRange ? { yRange: view.yRange } : {}),
+      ...(view.note !== undefined ? { note: view.note } : {}) });
   }
   const { version, template, kind, title, sources, params } = models[0];
   return { models, spec: { version, kind, template, title, sources, params: params.slice(0, common.length), views } };
@@ -90,6 +101,12 @@ export function initialInputs({ spec }: CalculationViews): ViewInputs {
 export function activeInputs(inputs: ViewInputs, index: number): Numbers {
   return { ...inputs.shared, ...inputs.local[index] };
 }
+
+// Equally named local axes can point to different values.
+export function hasSharedAxis({ params, views }: CalculationViews['spec']) {
+  return params.some(p => views.every(v => v.axis === p.id));
+}
+
 export function changeInput(group: CalculationViews, state: ViewInputs, index: number, key: string, value: number) {
   const param = group.models[index]?.params.find(p => p.id === key);
   if (!param || !Number.isFinite(value) || value < param.min || value > param.max ||
@@ -157,9 +174,14 @@ function expression(op: CalculationSandbox['steps'][number]['op'], a: Term, b: T
   const right = b.text.startsWith('−') ? '(' + b.text + ')' : displayTerm(b, op === 'div' ? 3 : 2);
   return { rank: 2, text: displayTerm(a, 2) + (op === 'div' ? ' ÷ ' : ' × ') + right };
 }
+// Keep the full label beside the control. A trailing hint such as "t (seconds)"
+// is not an operand, and a partial ID match must not rename a parameter.
+export function viewSymbol({ label, id }: SandboxParam) {
+  const tail = label.replace(/[（(][^()（）]*[）)]\s*$/, '').trim().split(/\s+/).at(-1)!;
+  return tail.toLowerCase() === id.toLowerCase() ? tail : label;
+}
 export function viewFormula(model: CalculationSandbox, axis: SandboxParam, values: Numbers) {
-  const tail = axis.label.trim().split(/\s+/).at(-1)!;
-  const symbol = tail.toLowerCase() === axis.id.toLowerCase() ? tail : axis.label;
+  const symbol = viewSymbol(axis);
   const names = new Map(model.params.map(p => [p.id,
     p.id === axis.id ? product(symbol, 1, 1) : literal(values[p.id])]));
   for (const step of model.steps) {

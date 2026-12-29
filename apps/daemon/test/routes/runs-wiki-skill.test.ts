@@ -61,7 +61,7 @@ describe('POST /api/runs — wiki retrieval is skill-based, not injected', () =>
   });
 
   it('passes the renderer version only for this request, outside chat history', async () => {
-    for (const openUIVersion of [1, undefined]) {
+    for (const openUIVersion of [2, 1, undefined]) {
       const res = await app.request('/api/runs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agentId: 'codex', cwd: vaultPath, message: '交互', openUIVersion }),

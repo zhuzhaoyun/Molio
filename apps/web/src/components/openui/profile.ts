@@ -10,8 +10,8 @@ import type { CalculationViews } from '../../utils/calculationViews.ts';
 // as a rule sandbox. Other than the host slot the widgets come from OpenUI.
 const source = defineComponent({
   name: 'Source',
-  props: z.object({ path: z.string() }),
-  description: 'Relative path of a vault document used in this answer.',
+  props: z.object({ path: z.string(), quote: z.string().optional() }),
+  description: 'Relative path of a vault document and an optional verbatim excerpt.',
   component: () => null,
 });
 // The slot displays the existing, controlled Molio calculation view. No second
@@ -117,8 +117,9 @@ export function inspectProgram(code: string, partial = false, group?: Calculatio
       if (name === 'Calculation') requireValid(!args.length && ++slots === 1);
       if (name === 'Title' && !title && first?.k === 'Str') title = first.v;
       if (name === 'Source') {
-        requireValid(first?.k === 'Str');
-        sources.push({ path: first.v });
+        requireValid(first?.k === 'Str' && args.length <= 2);
+        if (second) requireValid(second.k === 'Str' && second.v.trim() && second.v.length <= 240);
+        sources.push({ path: first.v, ...(second ? { quote: second.v } : {}) });
       }
       if (name === 'Flashcard') {
         requireValid(first?.k === 'Str' && second?.k === 'Str');

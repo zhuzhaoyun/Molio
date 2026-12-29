@@ -19,7 +19,10 @@ export function readDocuments(tools?: ToolEvent[], vaultPath?: string) {
       const command = typeof input === 'string' ? input : (input as { command?: unknown } | null)?.command;
       if (typeof command !== 'string' || /\|\||(?:^|[\s"';&|])(?:cd|pushd|popd|for|if|case|while|until)\s/.test(command)) continue;
     }
-    for (const { kind, path, navigable } of groupInlineSources([tool], { vaultPath }).primary) {
+    for (const { kind, path, navigable, bucket } of groupInlineSources([tool], { vaultPath }).ordered) {
+      // The navigation chips group plain text with media. Accept .txt reads
+      // for evidence without admitting other media, metadata or outside paths.
+      if (bucket && !(bucket === 'media' && /\.txt$/i.test(path))) continue;
       if (kind !== 'file' || !navigable || !parseSources([{ path }])) continue;
       const seen = byPath.get(path) ?? [];
       seen.push({ result: tool.result, direct: tool.name === 'Read' });

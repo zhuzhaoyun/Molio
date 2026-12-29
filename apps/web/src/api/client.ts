@@ -109,7 +109,7 @@ export interface FeishuConfig {
 const BASE = '/api';
 
 function runPayload(req: CreateRunRequest | RewindResendRequest) {
-  return JSON.stringify({ ...req, openUIVersion: openUIEnabled ? 1 : undefined });
+  return JSON.stringify({ ...req, openUIVersion: openUIEnabled ? 2 : undefined });
 }
 
 /**

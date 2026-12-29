@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { calculate, displayAmount, parameterText, type Reading } from '../../utils/sandboxCalculation';
 import {
-  activeInputs, changeInput, initialInputs, validViewInputs, viewFormula, viewsPrefix,
+  activeInputs, changeInput, hasSharedAxis, initialInputs, validViewInputs, viewFormula, viewSymbol, viewsPrefix,
   type CalculationViews, type ViewInputs,
 } from '../../utils/calculationViews';
 import { encodeTrialMarker } from '../../utils/sandboxSnapshot';
@@ -11,6 +11,7 @@ import { ParameterControl } from '../ParameterControl';
 import { SandboxSources } from '../SandboxSources';
 import { SandboxTrend } from '../SandboxTrend';
 import { plain, SaveTrial } from '../SaveSandbox';
+import { defaultPanel } from './viewPanel';
 import { OpenUIBlock, type SharedControls } from './OpenUIBlock';
 
 interface Props {
@@ -19,19 +20,6 @@ interface Props {
   memory?: TrialOwner;
   onAsk?: (text: string) => void;
   replay?: { values: unknown; inputs: ViewInputs };
-}
-
-// An explicit views collection already specifies an ordered set of choices.
-// A lone collection can use the same OpenUI controls without a second fence.
-// Validate this projection through the same AST gate as a supplied panel.
-function defaultPanel({ spec }: CalculationViews) {
-  const labels = spec.views.map(v => v.label);
-  const sources = spec.sources.map(s => 'Source(' + JSON.stringify(s.path) + ')');
-  return [
-    'root = Col([Title(' + JSON.stringify(spec.title) + '), SegmentedControl($view, ' +
-      JSON.stringify(labels) + ', true), Calculation(), Text($result), ' + sources.join(', ') + '])',
-    '$view = ' + JSON.stringify(labels[0]), '$result = ""',
-  ].join('\n');
 }
 
 export function LinkedViews(props: Props) {
@@ -59,19 +47,25 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
   const view = spec.views[index], model = models[index];
   const axis = model.params.find(p => p.id === view.axis)!;
   const params = model.params.filter(p => p.id !== axis.id);
-  const current = activeInputs(inputs, index);
-  const final = calculate(model, current).at(-1)!;
-  const reading = ({ step, result, verdict }: Reading) => step.label + ' = ' +
-    (result ? displayAmount(result) + (step.unit ?? '') : t('sandbox.unavailable')) +
-    (verdict ? ' · ' + verdict : '');
-  const describe = (i: number, last?: Reading) => {
+  const readings = useMemo(() => models.map((m, i) => {
     const values = activeInputs(inputs, i);
+    const steps = calculate(m, values);
+    return { values, last: steps.at(-1)!, unavailable: steps.some(step => !step.result) };
+  }), [models, inputs]);
+  const { values: current, last: final } = readings[index];
+  const reading = ({ step, result, verdict }: Reading, compact = false, withVerdict = true) => {
+    const amount = result ? displayAmount(result, compact ? 6 : 12) + (step.unit ?? '') : t('sandbox.unavailable');
+    return step.label + (amount.startsWith('≈ ') ? ' ' : ' = ') + amount +
+      (withVerdict && verdict ? ' · ' + verdict : '');
+  };
+  const describe = (i: number) => {
+    const { values, last } = readings[i];
     return [spec.views[i].label, ...models[i].params.map(p => p.label + ' = ' + parameterText(p, values[p.id])),
-      reading(last ?? calculate(models[i], values).at(-1)!)].join(' · ');
+      reading(last)].join(' · ');
   };
   const adjust = (id: string, value: number) => setInputs(prev => changeInput(group, prev, index, id, value));
   const valid = useMemo(() => validViewInputs(group, inputs), [group, inputs]);
-  const question = t('openui.graphQuestion', { after: describe(index, final), summary: controls.summary });
+  const question = t('openui.graphQuestion', { after: describe(index), summary: controls.summary });
   const result = axis.label + ' = ' + parameterText(axis, current[axis.id]) + ' · ' + reading(final);
   const formula = viewFormula(model, axis, current);
   const graph = <div key={index} className={params.length ? 'sandbox-explorer' : undefined}>
@@ -79,6 +73,13 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
       {formula && <strong data-testid="sandbox-equation">{formula}</strong>}
       <SandboxTrend model={model} values={current} axis={axis} curve={{ range: view.yRange, reading: final }}
         onChange={value => adjust(axis.id, value)} />
+      {hasSharedAxis(spec) && <dl className="sandbox-view-readings" data-testid="sandbox-view-readings"
+        aria-label={axis.label + ' = ' + parameterText(axis, current[axis.id])}>
+        {spec.views.map((v, i) => <div key={v.label} aria-current={index === i ? 'true' : undefined}>
+          <dt>{v.label}</dt>
+          <dd title={reading(readings[i].last, false, index === i)}>{reading(readings[i].last, true, index === i)}</dd>
+        </div>)}
+      </dl>}
     </div>
     {params.length > 0 && <div className="sandbox-controls sandbox-expanded">
       {params.map(p => <div key={p.id} data-scope={Object.hasOwn(inputs.shared, p.id) ? 'shared' : 'local'}>
@@ -90,12 +91,12 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
   return <section className="sandbox-card sandbox-views" data-testid="sandbox-views" data-chat-local="">
     {controls.render(graph, result, current)}
     {!valid && <div className="sandbox-invalid" role="status" data-testid="sandbox-view-invalid">
-      {t('openui.invalidGraph', { names: models.flatMap((m, i) =>
-        calculate(m, activeInputs(inputs, i)).some(r => !r.result) ? [spec.views[i].label] : []).join('、') })}
+      {t('openui.invalidGraph', { names: readings.flatMap((r, i) =>
+        r.unavailable ? [spec.views[i].label] : []).join('、') })}
     </div>}
     <div className="sandbox-view-actions">
       {spec.params.length > 0 && <span data-testid="sandbox-shared-inputs">
-        {t('openui.sharedInputs', { names: spec.params.map(p => p.label).join(' · ') })}
+        {t('openui.sharedInputs', { names: spec.params.map(viewSymbol).join(' · ') })}
       </span>}
       <button type="button" className="sandbox-ask" data-testid="sandbox-reset"
         disabled={!controls.changed && JSON.stringify(inputs) === JSON.stringify(initial)}
@@ -103,7 +104,7 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
       {replay && <button type="button" className="sandbox-ask" data-testid="sandbox-restore"
         onClick={() => { setInputs(replay.inputs); controls.reset(true); }}>{t('sandbox.trialRestore')}</button>}
     </div>
-    <div className="sandbox-footer">
+    {!memory?.message.streaming && <div className="sandbox-footer">
       <SandboxSources sources={spec.sources} evidence={memory ?? null} collapsibleQuotes />
       {!replay && <SaveTrial name={spec.title} trial={trial} showPrevious ready={valid}
         inputs={[identity, inputs, controls.values]} build={() => ({
@@ -113,6 +114,6 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
         })} />}
       {onAsk && <button type="button" className="sandbox-ask" data-testid="sandbox-ask"
         title={question} onClick={() => onAsk(question)}>{t('openui.ask')}</button>}
-    </div>
+    </div>}
   </section>;
 }

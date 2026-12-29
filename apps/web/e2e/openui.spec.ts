@@ -53,7 +53,7 @@ async function ask(page: Page, answer: string, panel = false) {
 test('OpenUI composes native switches and checkboxes locally, saves and replays the chosen values', async ({ page }) => {
   const first = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/runs'));
   await ask(page, '试试两种天气。\n\n' + fence(tour), true);
-  expect((await first).postDataJSON().openUIVersion).toBe(1);
+  expect((await first).postDataJSON().openUIVersion).toBe(2);
   const card = page.getByTestId('openui-card');
   await expect(card).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId('user-message')).not.toContainText('OpenUI');
@@ -431,6 +431,27 @@ test('check citations against this answer’s successful reads and keep original
   await expect(page.locator('.kb-content-area').first()).toContainText('Hello world');
 });
 
+test('a standalone card verifies partial plain-text excerpts without treating the entire file as read', async ({ page }) => {
+  writeFileSync(join(vault.path, 'guide.txt'), '第一段\n从南门出发\n另一段未读到的文字');
+  const source = (quote?: string) => fence(tour.replace('Source("test.md")',
+    `Source("guide.txt"${quote ? ', ' + JSON.stringify(quote) : ''})`));
+  await mockChatRun(page, { script: [
+    { type: 'status', label: 'running' },
+    { type: 'tool_use', id: 'part', name: 'Bash', input: { command: "sed -n '2p' guide.txt" } },
+    { type: 'tool_result', toolUseId: 'part', content: '从南门出发' },
+    { type: 'text_delta', delta: [source('从南门出发'), source('另一段未读到的文字'), source()].join('\n\n') },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '逐条核对');
+  const cards = page.getByTestId('openui-card');
+  await expect(cards).toHaveCount(3, { timeout: 12000 });
+  await expect(cards.first().getByTestId('source-status')).toHaveAttribute('data-status', 'quoted');
+  await cards.first().getByTestId('sandbox-quote-toggle').click();
+  await expect(cards.first().getByTestId('sandbox-quote')).toHaveText('从南门出发');
+  for (const i of [1, 2]) await expect(cards.nth(i).getByTestId('source-status')).toHaveAttribute('data-status', 'unconfirmed');
+});
+
 test('an invented quotation is never confirmed by a matching path', async ({ page }) => {
   const cb = calculation.replace('"path":"test.md"', '"path":"test.md","quote":"invented quotation"');
   await mockChatRun(page, { script: [
@@ -733,6 +754,161 @@ test('a mismatched view binding cannot label a different graph or attach to a di
   await expect(page.getByTestId('openui-invalid')).toBeVisible({ timeout: 10000 });
   await expect(page.getByTestId('sandbox-views')).toHaveCount(0);
   await expect(page.getByTestId('sandbox-save-trial')).toHaveCount(0);
+});
+
+const inlineGraph = {
+  ...graphSet,
+  views: [
+    { ...graphSet.views[0], note: { param: 'k', at: 0, below: '向右下降', equal: '水平线', above: '向右上升' } },
+    { ...graphSet.views[1], note: '分母不能为零' },
+  ],
+};
+const graphFence = (spec: unknown) => ['```rule-sandbox', JSON.stringify(spec), '```'].join('\n');
+
+function holdFrame(page: Page) {
+  const gate = Promise.withResolvers<void>();
+  page.once('close', () => gate.resolve());
+  return gate;
+}
+
+test('one complete graph responds before turn end and keeps the selection and values through save and replay', async ({ page }) => {
+  const raw = graphFence(inlineGraph);
+  const close = holdFrame(page), finish = holdFrame(page);
+  await mockChatRun(page, { frameDelay: 25,
+    beforeFrame: seq => seq === 3 ? close.promise : seq === 4 ? finish.promise : undefined, script: [
+    { type: 'status', label: 'running' },
+    { type: 'text_delta', delta: '试试两个视图。\n' + raw.slice(0, -3) },
+    { type: 'text_delta', delta: '```\n' },
+    { type: 'text_delta', delta: '还可以切换回来。' },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '先试一下');
+  const card = page.getByTestId('sandbox-views');
+  const save = card.getByTestId('sandbox-save-trial');
+  await expect(page.getByTestId('sandbox-generating')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  close.resolve();
+  await expect(card).toContainText('向右上升', { timeout: 15000 });
+  const axis = card.getByTestId('sandbox-trend-axis');
+  const slider = card.getByTestId('sandbox-handle');
+  await axis.press('ArrowRight');
+  await expect(card).toContainText('输出 = 3');
+  await slider.press('ArrowLeft');
+  await slider.press('ArrowLeft');
+  await expect(card).toContainText('水平线');
+  await slider.press('ArrowLeft');
+  await expect(card).toContainText('向右下降');
+  await card.getByRole('radio').last().click();
+  await expect(card).toContainText('分母不能为零');
+  await expect(card).not.toContainText('向右下降');
+  await expect(save).toHaveCount(0);
+  await expect(card.getByTestId('sandbox-ask')).toHaveCount(0);
+  finish.resolve();
+  await expect(save).toBeEnabled({ timeout: 10000 });
+  await expect(page.getByTestId('assistant-prose')).toContainText('还可以切换回来');
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole('radio').last()).toHaveAttribute('aria-checked', 'true');
+  await expect(axis).toHaveAttribute('aria-valuenow', '1.5');
+  await expect(card.getByTestId('sandbox-ask')).toHaveAttribute('title', /反比.*输出 = -2/);
+  await save.click();
+  await expect(save).toHaveAttribute('title', /[.]md$/);
+  await save.click();
+  const replay = page.getByTestId('sandbox-replay');
+  await expect(replay).toContainText('分母不能为零');
+  await replay.getByRole('radio').first().click();
+  await expect(replay).toContainText('向右下降');
+  await expect(replay).toContainText('输出 = -1.5');
+  await replay.getByTestId('sandbox-restore').click();
+  await expect(replay).toContainText('输出 = -2');
+});
+
+test('a late OpenUI panel and a later read keep the graph already in use', async ({ page }) => {
+  const panel = holdFrame(page);
+  const [head, tail] = graphProgram.replace('\n$view = "正比"', '').split('Calculation()');
+  await mockChatRun(page, { frameDelay: 30, beforeFrame: seq => seq === 3 ? panel.promise : undefined, script: [
+    { type: 'status', label: 'running' },
+    { type: 'text_delta', delta: graphFence(graphSet) + '\n' },
+    { type: 'text_delta', delta: '```openui\n$view = "正比"\n' + head },
+    { type: 'text_delta', delta: 'Calculation()' + tail + '\n', delayMs: 400 },
+    { type: 'text_delta', delta: '```\n' },
+    { type: 'tool_use', id: 'trailing', name: 'Read', input: { file_path: vault.path + '/test.md' } },
+    { type: 'tool_result', toolUseId: 'trailing', content: '# Test\nHello world\n' },
+    { type: 'text_delta', delta: '已核对资料。' },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '试算并核对');
+  const card = page.getByTestId('sandbox-views');
+  await card.getByRole('radio').last().click();
+  await card.getByTestId('sandbox-trend-axis').press('ArrowRight');
+  await expect(card).toContainText('输出 = -2');
+  await expect(card.getByRole('checkbox')).toHaveCount(0);
+  await expect(card.getByTestId('sandbox-save-trial')).toHaveCount(0);
+  const observed = await page.evaluateHandle(() => {
+    const state = { duplicate: false };
+    const observer = new MutationObserver(() => {
+      if (document.querySelectorAll('[data-testid="openui-live"]').length > 1) state.duplicate = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => { observer.disconnect(); return state.duplicate; };
+  });
+  panel.resolve();
+  await expect(card.getByRole('checkbox')).toBeVisible({ timeout: 10000 });
+  await expect(card.getByTestId('source-status')).toHaveAttribute('data-status', 'read');
+  expect(await observed.evaluate(done => done())).toBe(false);
+  await expect(card).toContainText('分支不降');
+  await expect(card).toContainText('输出 = -2');
+  await expect(card.getByRole('radio')).toHaveCount(2);
+  await expect(page.getByTestId('openui-invalid')).toHaveCount(0);
+  await expect(page.getByTestId('sandbox-save-trial')).toHaveCount(1);
+});
+
+test('shared-axis readings move together with units, handle a pole, and never mix independent cursors', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const shared = {
+    ...inlineGraph, views: inlineGraph.views.map((v, i) => ({
+      ...v, steps: [{ ...v.steps[0], unit: i ? 'kg' : 'm' }],
+    })),
+  };
+  const separate = { ...graphSet, params: [], views: graphSet.views.map(v => ({
+    ...v, params: [...graphSet.params, ...v.params],
+  })) };
+  await ask(page, graphFence(shared) + '\n\n' + graphFence(separate));
+  const cards = page.getByTestId('sandbox-views');
+  await expect(cards).toHaveCount(2, { timeout: 15000 });
+  const card = cards.first();
+  const row = card.getByTestId('sandbox-view-readings');
+  const values = row.locator('dd');
+  await expect(values).toHaveText(['输出 = 2m', '输出 = -3kg']);
+  await expect(cards.last().getByTestId('sandbox-view-readings')).toHaveCount(0);
+  await card.getByTestId('sandbox-handle').press('ArrowRight');
+  await expect(values).toHaveText(['输出 = 3m', '输出 = -3kg']);
+  const cursor = card.getByTestId('sandbox-trend-axis');
+  await cursor.press('ArrowRight');
+  await expect(values).toHaveText(['输出 = 4.5m', '输出 = -2kg']);
+  await card.getByRole('radio').last().click();
+  await expect(row.locator('[aria-current="true"]')).toContainText('反比');
+  for (let i = 0; i < 3; i++) await cursor.press('ArrowLeft');
+  await expect(values).toHaveText(['输出 = 0m', '输出 = 无法计算，请检查除数或数值范围']);
+  await expect(card.getByTestId('sandbox-save-trial')).toBeDisabled();
+  await card.getByTestId('sandbox-reset').click();
+  await expect(values).toHaveText(['输出 = 2m', '输出 = -3kg']);
+  expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('compact readings keep descriptive axis hints outside formulas and mark rounded numbers once', async ({ page }) => {
+  const spec = { ...inlineGraph, params: [{ ...graphSet.params[0], label: '共用横坐标 x（避开 0）', value: 3.5 }] };
+  await ask(page, graphFence(spec));
+  const card = page.getByTestId('sandbox-views');
+  await expect(card.getByTestId('sandbox-equation')).toHaveText('输出 = 2x', { timeout: 12000 });
+  await expect(card.getByTestId('sandbox-shared-inputs')).toHaveText('各图共用 x');
+  await expect(card.getByTestId('sandbox-trend')).toContainText('避开 0');
+  await card.getByRole('radio').last().click();
+  await expect(card.getByTestId('sandbox-view-readings').locator('dd').last()).toHaveText('输出 ≈ -0.857143');
+  await expect(card.getByTestId('sandbox-ask')).toHaveAttribute('title', /输出 ≈ -0.857142857143/);
+  await expect(card.getByTestId('sandbox-trend-axis')).toHaveAttribute('aria-valuetext', '3.5 · ≈ -0.857142857143');
+  await expect(card).not.toContainText('= ≈');
 });
 
 test('an explicit group alone uses the OpenUI selector with the original calculation model', async ({ page }) => {

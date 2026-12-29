@@ -39,8 +39,8 @@ export function detachOpenUI(text: string) {
   // Require an explicit slot and a single adjacent rule. Do not merge by
   // topic, file name or position alone. The lazy renderer validates the AST.
   const [rule, panel] = fences;
-  const paired = fences.length === 2 && rule.lang === 'rule-sandbox' && rule.complete &&
-    panel.lang === 'openui' && panel.complete && !text.slice(rule.blockEnd, panel.openStart).trim() &&
-    /\bCalculation\s*\(\s*\)/.test(panel.body);
-  return { text: (rest + text.slice(start)).trim(), blocks, paired };
+  const adjacent = fences.length === 2 && rule.lang === 'rule-sandbox' && rule.complete &&
+    panel.lang === 'openui' && !text.slice(rule.blockEnd, panel.openStart).trim();
+  const paired = adjacent && panel.complete && /\bCalculation\s*\(\s*\)/.test(panel.body);
+  return { text: (rest + text.slice(start)).trim(), blocks, paired, pending: adjacent && !panel.complete };
 }
