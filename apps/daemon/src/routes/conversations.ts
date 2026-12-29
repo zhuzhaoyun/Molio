@@ -177,6 +177,7 @@ export function conversationRoutes(
         history,
         cwd: body.cwd,
         model: body.model,
+        openUIVersion: body.openUIVersion,
       });
       return c.json({ runId, conversationId: convId }, 200);
     } catch (err) {

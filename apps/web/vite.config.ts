@@ -1,11 +1,29 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { readFileSync } from 'node:fs';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
+
+let openUIBuild = false;
 
 export default defineConfig({
   plugins: [
     react(),
+    {
+      // This profile has no dynamic icon picker. Avoid shipping the whole
+      // lucide catalog (over 1,600 chunks) for a handful of local controls.
+      name: 'molio-openui-static-icons',
+      enforce: 'pre',
+      apply: 'build',
+      resolveId(source, importer) {
+        if (importer?.includes('/@openuidev/react-components/') && source === 'lucide-react/dynamicIconImports.mjs') {
+          return '\0molio:openui-icons';
+        }
+      },
+      load(id) {
+        if (id === '\0molio:openui-icons') return 'export default {};';
+      },
+    },
     {
       name: 'molio-desktop-entry',
       transformIndexHtml: {
@@ -14,10 +32,28 @@ export default defineConfig({
           ? html.replace('/src/main.tsx', '/src/harness-main.tsx') : html,
       },
     },
+    {
+      name: 'molio-openui-notices',
+      apply: 'build',
+      configResolved(config) {
+        // Match the same resolved env as import.meta.env, including .env files.
+        openUIBuild = config.env.VITE_MOLIO_OPENUI === '1';
+      },
+      generateBundle() {
+        if (!openUIBuild) return;
+        // The pinned @openuidev packages share the same Thesys MIT notice.
+        for (const [name, pkg] of [['OpenUI', '@openuidev/intelligent-ui-library'], ['Zod', 'zod']]) {
+          this.emitFile({ type: 'asset', fileName: 'licenses/' + name + '.txt',
+            source: readFileSync(path.resolve(__dirname, 'node_modules', pkg, 'LICENSE')) });
+        }
+      },
+    },
     // pdf.js CJK 字形映射 —— 构建期拷一次；pdfCMapOptions() 通过 BASE_URL + 'cmaps/' 引用
     viteStaticCopy({
       // v4 始终保留目录结构，stripBase 平铺到 dist/cmaps/，与 pdfCMapOptions() 的 /cmaps/ 引用一致
-      targets: [{ src: 'node_modules/pdfjs-dist/cmaps/*', dest: 'cmaps', rename: { stripBase: true } }],
+      targets: [
+        { src: 'node_modules/pdfjs-dist/cmaps/*', dest: 'cmaps', rename: { stripBase: true } },
+      ],
     }),
   ],
   resolve: {
@@ -39,6 +75,8 @@ export default defineConfig({
         // lazy（App.tsx / HomePage.tsx）拆出首屏，这里只做归拢。
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
+          // Keep OpenUI's optional math fonts out of the normal Markdown chunk.
+          if (openUIBuild && id.includes('/node_modules/katex/')) return undefined;
           if (/node_modules\/(react|react-dom|scheduler|react-router|react-router-dom)\//.test(id)) {
             return 'vendor-react';
           }

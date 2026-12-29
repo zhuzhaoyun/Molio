@@ -20,6 +20,7 @@ import {
 import { buildSpawnEnv, createStderrDecoder } from './runtimes/env.js';
 import { codexLaunch, codexSettings } from './runtimes/codex-settings.js';
 import { classifyStderrChunk } from './runtimes/stderr.js';
+import { openUIHint } from './runtimes/openui-hint.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
 import { checkShimArgs, FILE_PROPOSAL_HINT } from './runtimes/file-policy.js';
 import {
@@ -177,6 +178,7 @@ export interface CreateRunOptions {
   projectId?: string;
   conversationId?: string;
   assistantMessageId?: string;
+  openUIVersion?: number;
   /** Prior conversation messages for transcript building (multi-turn). */
   history?: ChatMessage[];
   /**
@@ -807,6 +809,10 @@ export class RunManager {
     // CLI knows which runtime it is running as inside Molio.
     // FILE_PROPOSAL_HINT 只在「只读 + 挂库会话」注入（设计稿 §5.3）。
     const runtimeHint = buildRuntimeHint(def)
+      // The opted-in KB client owns the available controls. A newly selected
+      // stdin runtime needs their schema even when its transcript starts empty.
+      + (opts.cwd && opts.conversationId
+        ? openUIHint(opts.message, opts.history, opts.openUIVersion) : '')
       + (permissionMode === 'readonly' && opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
 
     if (def.promptViaStdin && child.stdin) {
