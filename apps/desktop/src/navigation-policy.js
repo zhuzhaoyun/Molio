@@ -3,7 +3,7 @@
  *
  * 背景：KB / 聊天渲染出的普通 <a href> 点击后会让 Electron 窗口原地导航，
  * 应用被外部网站替换、知识库不可用。运行时副作用（event.preventDefault /
- * shell.openExternal）留在 main.js；这里只做纯判定，单测可以直接喂 URL，
+ * shell.openExternal）留在 external-links.js；这里只做纯判定，单测可以直接喂 URL，
  * 不必加载 Electron。
  *
  * 返回值：
