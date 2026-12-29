@@ -61,3 +61,17 @@ describe('splitContent — sandbox segments', () => {
     assert.equal(segs[2].type === 'sandbox' && segs[2].complete, true);
   });
 });
+
+describe('Codex algebra in chat', () => {
+  it('keeps code, unsupported expressions and ordinary amounts verbatim', async () => {
+    const { renderMarkdown, plainAlgebra } = await import('../src/utils/markdown.ts');
+    const text = '\\(x^2\\) and ' + String.fromCharCode(96) + '\\(x^2\\)' + String.fromCharCode(96);
+    assert.ok(renderMarkdown(text).includes('x² and <code>\\(x^2\\)</code>'));
+    assert.equal(plainAlgebra('\\((2,0)、(4,0)\\)'), '(2,0)、(4,0)');
+    assert.equal(plainAlgebra('\\[\ny=(x-3)^2+c-9\n\\]'), 'y=(x-3)²+c-9');
+    assert.equal(plainAlgebra('\\(x^2.5\\)'), '\\(x^2.5\\)');
+    assert.equal(plainAlgebra('$a>0$，$|a|$'), 'a>0，|a|');
+    assert.equal(plainAlgebra('\\(x^20\\) and $20 to $50'), '\\(x^20\\) and $20 to $50');
+    assert.equal(plainAlgebra('\\(\\href{url}{text}\\)'), '\\(\\href{url}{text}\\)');
+  });
+});

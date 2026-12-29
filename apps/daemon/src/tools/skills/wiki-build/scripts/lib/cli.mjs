@@ -20,6 +20,7 @@
 //     }
 //   Absent = empty rules (scripts are no-ops where rules were the only input).
 
+import { workspace, baseDir } from './workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -42,12 +43,12 @@ export function resolveVault(opts) {
 
 /** Build workdir shared by all wiki-build scripts. */
 export function buildDir(vault) {
-  return path.join(vault, '.molio', 'wiki-build');
+  return workspace(vault);
 }
 
 /** Read optional corpus rules; returns {} when absent. Throws on malformed JSON. */
 export function loadRules(vault) {
-  const file = path.join(buildDir(vault), 'rules.json');
+  const file = path.join(baseDir(vault), 'rules.json');
   if (!fs.existsSync(file)) return {};
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));

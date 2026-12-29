@@ -37,11 +37,13 @@ export function useVoiceInput(
   const [seconds, setSeconds] = useState(0);
   const meter = useRef<VoiceMeter>(null);
   const composing = useRef(false);
+  const pendingCaret = useRef<{ draft: string; pos: number } | null>(null);
   const operation = useRef<AbortController | null>(null);
   const stop = useRef<(() => void) | null>(null);
   const busy = ['checking', 'permission', 'recording', 'processing'].includes(phase);
 
   const cancel = useCallback(() => {
+    pendingCaret.current = null;
     operation.current?.abort();
     operation.current = null;
     stop.current = null;
@@ -54,6 +56,19 @@ export function useVoiceInput(
     setHidden(false);
     return cancel;
   }, [cancel, key, conversationId, vault, enabled]);
+
+  // Restore the caret in the commit that writes the draft. Waiting for a frame
+  // could collapse a selection the user has already made in the new text.
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    if (!caret) return;
+    pendingCaret.current = null;
+    const el = input.current;
+    if (el && el.value === caret.draft) {
+      el.focus();
+      el.setSelectionRange(caret.pos, caret.pos);
+    }
+  });
 
   // Any edit invalidates the recorded offsets, including programmatic changes.
   useLayoutEffect(() => {
@@ -89,24 +104,19 @@ export function useVoiceInput(
   function insert(text: string) {
     const el = input.current;
     if (!el || composing.current) return;
-    writeDictation(el, el.value.slice(0, el.selectionStart), text, el.value.slice(el.selectionEnd));
+    writeDictation(el.value.slice(0, el.selectionStart), text, el.value.slice(el.selectionEnd));
   }
 
-  function writeDictation(el: HTMLTextAreaElement, prefix: string, text: string, suffix: string) {
+  function writeDictation(prefix: string, text: string, suffix: string) {
     const pos = prefix.length + text.length;
     const draft = prefix + text + suffix;
-    setText(draft);
     cancel();
+    pendingCaret.current = { draft, pos };
+    setText(draft);
     if (voiceSuggestions(text).length) {
       setDictation({ prefix, text, suffix });
       setPhase('suggest');
     }
-    requestAnimationFrame(() => {
-      if (el === input.current && el.isConnected && el.value === draft) {
-        el.focus();
-        el.setSelectionRange(pos, pos);
-      }
-    });
   }
 
   function accept(index: number, from: string, to: string) {
@@ -115,7 +125,7 @@ export function useVoiceInput(
     const { prefix, text, suffix } = dictation;
     if (el.value !== prefix + text + suffix) return cancel();
     const corrected = text.slice(0, index) + to + text.slice(index + from.length);
-    writeDictation(el, prefix, corrected, suffix);
+    writeDictation(prefix, corrected, suffix);
   }
 
   async function start(manage = false) {

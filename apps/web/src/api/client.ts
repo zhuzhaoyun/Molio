@@ -1,3 +1,4 @@
+import { openUIEnabled } from '../utils/openUIEnabled.ts';
 import type {
   AgentInfo, InstallEvent, RunInfo, CreateRunRequest, ToolResultRequest,
   RewindResendRequest,
@@ -107,6 +108,10 @@ export interface FeishuConfig {
 
 const BASE = '/api';
 
+function runPayload(req: CreateRunRequest | RewindResendRequest) {
+  return JSON.stringify({ ...req, openUIVersion: openUIEnabled ? 2 : undefined });
+}
+
 /**
  * /api/auth/* 统一 fetch 包装：非 2xx 一律抛 AuthApiError（UI 按 code 映射文案，
  * 见 components/account/authErrors.ts）。6 个 auth 端点共用，避免各自
@@ -215,7 +220,7 @@ export const api = {
     const res = await fetch(`${BASE}/runs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
+      body: runPayload(req),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -451,7 +456,7 @@ export const api = {
     const res = await fetch(`${BASE}/conversations/${conversationId}/rewind-resend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
+      body: runPayload(req),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -769,6 +774,17 @@ export const api = {
   rawFileUrl(vaultId: string, filePath: string): string {
     const encoded = encodeURIComponent(filePath);
     return `${BASE}/knowledge/vaults/${vaultId}/raw/${encoded}`;
+  },
+
+  /**
+   * Build URL for the .xmind export (mind map output, phase 3): markdown
+   * outline folded into a standard .xmind download. Path rides as a query
+   * parameter (unlike rawFileUrl's path segment, %2F needs no unescaping
+   * here — Hono decodes query params wholesale).
+   */
+  exportXmindUrl(vaultId: string, filePath: string): string {
+    const encoded = encodeURIComponent(filePath);
+    return `${BASE}/knowledge/vaults/${vaultId}/export-xmind?path=${encoded}`;
   },
 
   async writeFile(vaultId: string, filePath: string, content: string): Promise<void> {
@@ -1313,4 +1329,3 @@ export const api = {
     return res.json();
   },
 };
-

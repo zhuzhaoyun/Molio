@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+import { freeBytes } from './storage/files.js';
 import { loadConfig, mergeConfig, saveConfig } from './config.js';
 
 // ─── 模型清单与本地就绪判定 ─────────────────────────────────────────────────
@@ -134,6 +135,8 @@ export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
     opts.onProgress?.(Math.floor((doneBytes / TOTAL_BYTES) * 100), msg);
     fs.mkdirSync(path.dirname(partAbs), { recursive: true });
 
+    const available = await freeBytes(path.dirname(partAbs));
+    if (available !== null && available < 1024 ** 3) throw Error('磁盘剩余不足 1 GiB，请释放空间后再下载向量模型。');
     const failures: string[] = [];
     let ok = false;
     for (const mirror of mirrors) {
@@ -144,9 +147,9 @@ export async function downloadVecModel(opts: DownloadOpts = {}): Promise<void> {
       } catch (err) {
         // 外层 abort（用户跳过/停机）不换腿，直接向上——落 .part 留给下次续传
         if (opts.signal?.aborted) throw err;
-        // 目录态 .part（异常残留）是毒源：不清掉换多少腿都 EISDIR
+        // 只回收异常空目录。非空目录和链接一律保留。
         try {
-          if (fs.statSync(partAbs).isDirectory()) fs.rmSync(partAbs, { recursive: true, force: true });
+          if (fs.lstatSync(partAbs).isDirectory()) fs.rmdirSync(partAbs);
         } catch { /* 无所谓——下一腿 statSync 自会按不存在处理 */ }
         failures.push(`${mirror.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -167,7 +170,9 @@ async function downloadOneViaMirror(
   msg: string,
   opts: DownloadOpts,
 ): Promise<void> {
-  const partLen = fs.existsSync(partAbs) ? fs.statSync(partAbs).size : 0;
+  const partial = fs.lstatSync(partAbs, { throwIfNoEntry: false });
+  if (partial && (!partial.isFile() || partial.nlink !== 1)) throw Error('下载残片路径不可用，已保留原件');
+  const partLen = partial?.size ?? 0;
   // 残段超过预期（损坏）→ 弃段；恰等或小于预期才值得续
   const resumeFrom = partLen > 0 && partLen < f.size ? partLen : 0;
   if (partLen >= f.size) fs.rmSync(partAbs, { force: true });

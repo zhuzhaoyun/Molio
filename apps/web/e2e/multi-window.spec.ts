@@ -1,15 +1,15 @@
 /**
  * @area kb
- * @priority P2
+ * @priority P1
  *
- * Multi-window: URL-driven vault isolation. ⚠️ P2（nightly-only）：CI 上 1 条红（切库后首轮 POST 未发生，根因待查），
- * 本地 mac 隔离跑 9/12 秒败——环境病，修好后升回 P1。 Each Playwright context is one
+ * Multi-window: URL-driven vault isolation. Each Playwright context is one
  * "window" — contexts share nothing but the daemon + (if same browser context)
  * localStorage. Two separate contexts approximate two Electron windows.
  *
  * Prerequisites: `pnpm dev` running (daemon :3100, web :5173).
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { mockChatRun, mockUnavailableAgents, SCRIPTS } from './helpers/mock-sse';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 
 /** web 基址：自建 context（browser.newContext）不继承 config 的 baseURL，必须绝对地址；
@@ -150,60 +150,51 @@ test.describe('multi-window vault isolation', () => {
     await ctx.close();
   });
 
-  test('KB chat does not continue the old vault conversation after switching vault', async ({ browser }) => {
-    // Deterministic: mock POST /api/runs so conversationIdRef is populated
-    // without a real agent (daemon returns conversationId synchronously on run
-    // creation). The SSE subscription to the mock run id hits the real daemon,
-    // 404s, and force-unlocks the composer — so the second send creates a fresh
-    // POST /api/runs rather than a multi-turn follow-up.
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    const runs: Array<{ cwd?: string; conversationId?: string }> = [];
-    let mockRunCounter = 0;
-    await page.route('**/api/runs', async (route) => {
-      if (route.request().method() === 'POST') {
-        const body = route.request().postDataJSON();
-        runs.push({ cwd: body.cwd, conversationId: body.conversationId });
-        mockRunCounter += 1;
-        await route.fulfill({
-          status: 201,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            runId: `mock-run-${mockRunCounter}`,
-            conversationId: `mock-conv-${mockRunCounter}`,
-          }),
-        });
-      } else {
-        await route.continue();
-      }
-    });
+  async function openVaultChat(page: Page, vaultId: string, name: string, file: string) {
+    await page.goto(`${WEB}/knowledge?vault=${vaultId}`);
+    await expect(page.locator('.kb-vault-bar__name')).toHaveText(name);
+    await page.locator('.kb-tree-item', { hasText: file }).first().click();
+    await page.getByTestId('kb-btn-ask-tab').click();
+    return page.getByTestId('kb-chat-panel');
+  }
 
-    await page.goto(`${WEB}/knowledge?vault=${vaultAId}`);
-    await expect(page.locator('.kb-vault-bar__name')).toHaveText('mw-a');
-    await page.locator('.kb-tree-item', { hasText: 'alpha.md' }).first().click();
-    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
-    const input = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
-    await input.fill('hello');
-    await input.press('Enter');
-    await expect.poll(() => runs.length).toBeGreaterThanOrEqual(1);
+  test('KB chat offers runtime settings when no agent is available', async ({ page }) => {
+    await mockUnavailableAgents(page);
+    const panel = await openVaultChat(page, vaultAId, 'mw-a', 'alpha.md');
+    await expect(panel.getByTestId('composer-input')).toBeDisabled();
+    await expect(panel.getByTestId('kb-chat-runtime-settings')).toHaveAttribute('href', '/settings?tab=runtimes');
+  });
 
-    // Switch to vault B (URL navigation — the vault-switcher modal now opens a
-    // new window by design) and send again.
-    await page.goto(`${WEB}/knowledge?vault=${vaultBId}`);
-    await expect(page.locator('.kb-vault-bar__name')).toHaveText('mw-b');
-    await page.locator('.kb-tree-item', { hasText: 'gamma.md' }).first().click();
-    await page.locator('[data-testid="kb-btn-ask-tab"]').click();
-    const input2 = page.locator('[data-testid="kb-chat-panel"] [data-testid="composer-input"]');
-    await input2.fill('hello again');
-    await input2.press('Enter');
-    await expect.poll(() => runs.length).toBeGreaterThanOrEqual(2);
-    const secondRun = runs[1]!;
+  test('KB chat does not continue the old vault conversation after switching vault', async ({ page }) => {
+    async function send(vaultId: string, name: string, file: string, text: string) {
+      // 首屏就会读取代理和默认配置。导航前注册完整模拟，等本轮回复落地再切库。
+      const conversationId = `conv-${name}`;
+      await mockChatRun(page, {
+        runId: `run-${name}`,
+        conversationId,
+        script: [...SCRIPTS.simpleTextReply, { type: 'status', label: 'completed' }],
+      });
+      const panel = await openVaultChat(page, vaultId, name, file);
+      const input = panel.getByTestId('composer-input');
+      await expect(input).toBeEditable();
+      await input.fill(text);
+      const request = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === '/api/runs');
+      await input.press('Enter');
+      const body = (await request).postDataJSON();
+      await expect(panel.getByTestId('assistant-prose')).toBeVisible();
+      await expect(panel.getByTestId('composer-stop')).toHaveCount(0);
+      const sessions = await page.evaluate(() => JSON.parse(localStorage.getItem('molio.kb.chatSessions') ?? '[]'));
+      expect(sessions).toContainEqual(expect.objectContaining({ vaultId, conversationId }));
+      return body;
+    }
 
-    // The second run re-targets the new vault's cwd.
-    expect(secondRun.cwd).toContain('molio-e2e-mw-b');
-    // And must NOT continue the first run's conversation thread.
+    const firstRun = await send(vaultAId, 'mw-a', 'alpha.md', 'hello');
+    expect(firstRun.cwd).toContain(dirA);
+    expect(firstRun.conversationId).toBeFalsy();
+
+    const secondRun = await send(vaultBId, 'mw-b', 'gamma.md', 'hello again');
+    expect(secondRun.cwd).toContain(dirB);
     expect(secondRun.conversationId).toBeFalsy();
-    await ctx.close();
   });
 
   test('tabs are scoped per vault across windows', async ({ browser }) => {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -202,6 +202,10 @@ export function createVoiceModels(dir, files = manifest, request = fetch) {
   }
 
   async function install(signal) {
+    const disk = await fs.statfs(dir).catch(() => null);
+    if (disk && disk.bavail * disk.bsize < 1024 ** 3) {
+      throw Object.assign(new Error('Low disk space'), { code: 'ENOSPC' });
+    }
     let done = 0;
     for (const file of files) {
       signal.throwIfAborted();

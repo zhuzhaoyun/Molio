@@ -63,6 +63,34 @@
         "packages/contracts/src/messageSegments.*",
         "apps/web/src/hooks/useWikiLinkClick.*",
         "apps/web/src/components/SandboxCard.*",
+        "apps/web/src/components/SandboxLayout.*",
+        "apps/web/src/utils/sandboxLayout.*",
+        "apps/web/src/components/openui/*",
+        "apps/web/src/components/kb/kbChatPrompts.*",
+        "apps/web/src/components/ParameterControl.*",
+        "apps/web/src/components/trialMemory.*",
+        "apps/web/src/components/SandboxTrend.*",
+        "apps/web/src/components/SandboxSources.*",
+        "apps/web/src/utils/sandboxTrend.*",
+        "apps/web/src/utils/calculationViews.*",
+        "apps/web/src/utils/openUIEnabled.*",
+        "apps/daemon/src/core/runtimes/openui-hint.*",
+        "packages/contracts/src/kbQuery.*",
+        "apps/web/src/components/SandboxGraph.*",
+        "apps/web/src/components/SandboxPlane.*",
+        "apps/web/src/components/RightTriangle.*",
+        "apps/web/src/components/SaveSandbox.*",
+        "apps/web/src/components/SandboxResults.*",
+        "apps/web/src/components/SandboxPrediction.*",
+        "apps/web/src/components/SandboxScenarios.*",
+        "apps/web/src/utils/sandboxScenarios.*",
+        "apps/web/src/utils/sandboxSnapshot.*",
+        "apps/web/src/utils/sandboxCalculation.*",
+        "apps/web/src/utils/triangleExperiment.*",
+        "apps/web/src/utils/planeGeometry.*",
+        "apps/web/src/utils/sandboxGeometry.*",
+        "apps/web/src/styles/chat.css",
+        "apps/daemon/src/tools/skills/rule-sandbox/*",
         "apps/web/src/utils/ruleSandbox.*",
         "apps/web/src/stores/chatScrollMemory.*",
         "apps/web/src/components/MessageRail.*",
@@ -95,6 +123,7 @@
         "session-output-history",
         "quiz",
         "sandbox",
+        "openui",
         "chat-autoscroll",
         "chat-scroll-memory",
         "chat-doc-ref-chip",
@@ -278,6 +307,10 @@
         "apps/web/src/hooks/useSkillHub*",
         "apps/web/src/stores/skillPrefillStore.*",
         "apps/web/src/styles/settings.css",
+        "apps/web/src/styles/preferences.css",
+        "apps/web/src/components/PreloadToast.tsx",
+        "apps/daemon/src/routes/preload.ts",
+        "apps/daemon/src/core/preload-manager.ts",
         "apps/web/e2e/skill-hub.spec.ts",
         "apps/daemon/src/core/skills/*",
         "apps/daemon/src/routes/skills.ts"
@@ -746,6 +779,10 @@
       "priority": "P1",
       "file": "kb-vault-list-search.spec.ts"
     },
+    "openui": {
+      "priority": "P1",
+      "file": "openui.spec.ts"
+    },
     "sandbox": {
       "priority": "P0",
       "file": "sandbox.spec.ts"
@@ -771,7 +808,7 @@
       "file": "kb-doc-context-menu.spec.ts"
     },
     "multi-window": {
-      "priority": "P2",
+      "priority": "P1",
       "file": "multi-window.spec.ts"
     },
     "activity-tree": {

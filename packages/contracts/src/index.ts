@@ -167,7 +167,8 @@ export type {
   QuizGrade,
 } from './quiz.js';
 
-export { splitContent, stripQuizFences } from './messageSegments.js';
+export { WIKI_QUERY_DIRECTIVE } from './kbQuery.js';
+export { scanFences, splitContent, stripQuizFences } from './messageSegments.js';
 export type { Segment } from './messageSegments.js';
 
 export type {
@@ -283,3 +284,64 @@ export type {
   DiagnosticsReport,
   SupportBundleResult,
 } from './diagnostics.js';
+
+export type StorageScope = 'all' | 'logs' | 'downloads' | 'wiki' | 'database';
+export interface StoragePressure {
+  path: string;
+  free: number;
+}
+export interface LegacyScan {
+  items: { token: string; vault: string; file: string; copy: string; bytes: number }[];
+  retained: number;
+  blocked: number;
+  failed: number;
+}
+export type VaultStorageReason = 'unavailable' | 'busy' | 'locked' | 'changed';
+export interface VaultStorage {
+  id: string;
+  name: string;
+  path: string;
+  bytes: number | null;
+  free: number | null;
+  eligible: number;
+  reason?: VaultStorageReason;
+}
+export interface StorageReceipt {
+  id: string;
+  at: number;
+  bytes: number;
+  total: number;
+  failed: number;
+  manual: boolean;
+  vault?: string;
+  deferred?: { name: string; reason: VaultStorageReason }[];
+  details: Partial<Record<Exclude<StorageScope, 'all'> | 'legacy' | 'cache', number>>;
+}
+export interface StorageReport {
+  auditDir: string;
+  auditWarning: boolean;
+  preview: string;
+  history: StorageReceipt[];
+  searchModel: number;
+  voiceModel: number;
+  breakdown: Record<'logs' | 'downloads' | 'wiki', number>;
+  pressure: StoragePressure | null;
+  enabled: boolean;
+  dataDir: string;
+  free: number | null;
+  database: number;
+  reusable: number;
+  logs: number;
+  models: number;
+  runtimes: number;
+  recovery: number;
+  cache: number;
+  vaults: VaultStorage[];
+  /** Shared with other programs. Excluded from totals and cleanup. */
+  doclingShared: number | null;
+  pending: number;
+  eligible: number;
+  skipped: number;
+  busy: boolean;
+  last: StorageReceipt | null;
+}

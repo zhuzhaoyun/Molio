@@ -19,6 +19,7 @@
  * annoy the user.
  */
 
+import { diskBytes, freeBytes, measuredBytes } from './storage/files.js';
 import { spawn, execSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
@@ -107,6 +108,8 @@ const SKILL_META: Record<PreloadableSkill, SkillMeta> = {
       return computeLocateDocling() !== null;
     },
     async preload(onProgress, signal) {
+      const available = await freeBytes(os.homedir());
+      if (available !== null && available < 1024 ** 3) throw Error('用户目录所在磁盘剩余不足 1 GiB，请释放空间后再下载文档解析工具。');
       const venvPy = venvPythonPath();
       const isWin = process.platform === 'win32';
       // The located path can change as we install; keep the cache honest so the
@@ -441,16 +444,8 @@ function deletePartial(skill: PreloadableSkill): void {
     if (skill === 'docling') {
       // The venv holds the partial pip install (packages + PyTorch).
       fs.rmSync(venvRoot(), { recursive: true, force: true });
-      // Half-downloaded HuggingFace models live here. Only remove docling's
-      // model dirs (models--docling-project--*), not other tools' models.
-      const hub = path.join(os.homedir(), '.cache', 'huggingface', 'hub');
-      if (fs.existsSync(hub)) {
-        for (const entry of fs.readdirSync(hub)) {
-          if (entry.startsWith('models--docling-project--')) {
-            fs.rmSync(path.join(hub, entry), { recursive: true, force: true });
-          }
-        }
-      }
+      // HF caches are shared. Even .incomplete files can belong to another
+      // downloader, and model directory names do not establish ownership.
       // 中断的自动 Python 供给留下的 staging 目录也清掉；**保留**已完成的
       // ~/.molio/python —— 它是可复用基建（重试免下载，未来其他 skill 也可用）。
       const molioDir = path.join(os.homedir(), '.molio');
@@ -663,6 +658,34 @@ export function getPreloadLocations(): { docling: string | null } {
   return {
     docling: computeLocateDocling(),
   };
+}
+
+// Storage and the offline settings panel use the same read-only cache inventory.
+export async function measureDoclingCache(
+  hub = process.env.HF_HUB_CACHE ||
+    process.env.HUGGINGFACE_HUB_CACHE ||
+    path.join(
+      process.env.HF_HOME ||
+        path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'huggingface'),
+      'hub',
+    ),
+) {
+  const entries = await fs.promises.readdir(hub, { withFileTypes: true }).catch((err) => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  });
+  const caches = entries.filter((e) => e.isDirectory() && e.name.startsWith('models--docling-project--'));
+  const models = await Promise.all(caches.map((e) => measuredBytes(path.join(hub, e.name))));
+  return models.reduce((total, bytes) => total + bytes, 0);
+}
+
+export async function measureDoclingFiles(root = path.join(os.homedir(), '.molio'), hub?: string) {
+  const [environment, python, shared] = await Promise.all([
+    diskBytes(path.join(root, 'venv')),
+    diskBytes(path.join(root, 'python')),
+    measureDoclingCache(hub),
+  ]);
+  return { environment, python, shared };
 }
 
 // ─── Helper: run a child process with timeout + line callback ────────────────
@@ -898,7 +921,7 @@ export class PreloadManager {
    */
   async startPreload(skill: PreloadableSkill): Promise<void> {
     const current = this.statuses.get(skill);
-    if (current?.status === 'preloading') {
+    if (this.runningTasks.has(skill) || current?.status === 'preloading') {
       throw new Error(`${skill} 正在预下载中`);
     }
     // A fresh start must not inherit a stale pause/stop intent from a previous
@@ -978,6 +1001,9 @@ export class PreloadManager {
    * (paused skill has no live task, so we clean up directly here).
    */
   stopPreload(skill: PreloadableSkill): void {
+    // A delayed stop from another window may arrive after installation.
+    if (!this.runningTasks.has(skill) && doclingVenvBinaryPresent() &&
+        !['paused', 'failed'].includes(this.getStatus(skill).status)) return;
     this.stopRequested.add(skill);
     const ac = this.runningTasks.get(skill);
     if (ac) {
@@ -1007,7 +1033,8 @@ export class PreloadManager {
    *  don't orphan detached child processes (pip keeps running otherwise). */
   stopAll(): void {
     for (const skill of this.runningTasks.keys()) {
-      this.stopPreload(skill);
+      // Quitting is not a request to discard an installation.
+      this.pausePreload(skill);
     }
   }
 
@@ -1016,6 +1043,9 @@ export class PreloadManager {
    * Persisted to config.json.
    */
   dismissSkill(skill: PreloadableSkill): void {
+    // A different window may still be displaying the pre-install prompt.
+    // Reminder actions must not replace a live transfer's status or controller.
+    if (this.runningTasks.has(skill)) return;
     this.statuses.set(skill, { status: 'dismissed' });
     invalidateDoclingLoc();
     this.emitStatus();
@@ -1035,6 +1065,7 @@ export class PreloadManager {
 
   /** Reset a dismissed skill so it shows as missing again (for settings page). */
   undismissSkill(skill: PreloadableSkill): void {
+    if (this.runningTasks.has(skill)) return;
     const config = loadConfig();
     const preload: { dismissed: string[] } = (config as any).preload ?? { dismissed: [] };
     preload.dismissed = preload.dismissed.filter((s: string) => s !== skill);

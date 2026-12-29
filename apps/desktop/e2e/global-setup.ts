@@ -50,7 +50,7 @@ export default async function globalSetup() {
         candidates.map((c) => `  - ${c}`).join('\n') +
         `\n\nBuild it first:\n` +
         `  pnpm build\n` +
-        `  cd apps/desktop && npx electron-builder --win --dir`,
+        `  cd apps/desktop && pnpm exec electron-builder --win --dir`,
     );
   }
 

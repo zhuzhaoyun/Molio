@@ -562,6 +562,15 @@ describe('下载器写流错误边界', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  test('下载失败不得清空非空 .part 目录', async () => {
+    const dir = path.join(tmp, 'Xenova', 'bge-small-zh-v1.5', 'config.json.part');
+    fs.mkdirSync(dir, { recursive: true });
+    const note = path.join(dir, 'my-note.md');
+    fs.writeFileSync(note,'keep');
+    await assert.rejects(downloadVecModel({mirrors:[{name:'offline',fileUrl:()=>{throw Error('offline');}}]}));
+    assert.equal(fs.readFileSync(note, 'utf8'), 'keep');
+  });
+
   test('写流失败（.part 是目录）→ 换下一镜像补位，不崩不悬挂', async () => {
     const a = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
     const b = await startFakeMirror(VEC_MODEL_FILES.map((f) => ({ rel: f.path, body: fakeBody(f.size) })));
@@ -647,4 +656,12 @@ describe('终审修复：failed 闩复位与 abort 误报', () => {
     // 第一轮 abort 拒绝落地后，不得把已重启的会话标成 failed
     assert.notEqual(mgr.status().state, 'failed', 'abort from dismissed round must not poison new run');
   });
+});
+
+test('low space pauses vector downloads before a mirror is contacted', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'molio-low-'));
+  __setVecModelsRootForTest(dir);
+  t.after(()=>{__setVecModelsRootForTest(null); fs.rmSync(dir,{recursive:true,force:true});});
+  t.mock.method(fs.promises,'statfs',async()=>({bavail:500,bsize:1024**2}));
+  await assert.rejects(downloadVecModel({mirrors:[]}),/1 GiB/);
 });

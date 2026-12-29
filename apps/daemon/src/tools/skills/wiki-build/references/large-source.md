@@ -6,16 +6,17 @@
 
 ---
 
-## 步骤 0：断点检查 + 获取构建锁（每次进入必做）
+## 步骤 0：获取构建锁与断点检查
+
+先按 SKILL.md 构建工作区规范获取锁。下文 <workDir> 为返回的任务目录（旧版为 .molio/wiki-build）。
 
 ```bash
 node "<wiki_build_dir>/scripts/prep.mjs" status "<源文件>" --vault "<vault_path>"
-node "<wiki_build_dir>/scripts/build-lock.mjs" acquire "build-<x>-<日期>" --vault "<vault_path>"
+
 ```
 
-- 若 `.molio/wiki-build/` 下已有 `curation-<x>.tsv` 或 `batches/`：这是**断点续传**——不要重跑 prep/curation，直接从断点继续建页。
+- 若 `<workDir>/` 下已有 `curation-<x>.tsv` 或 `batches/`：这是**断点续传**——不要重跑 prep/curation，直接从断点继续建页。
 - 同一 vault 一次只允许一个构建会话。label 固定用 `"build-<源文件主名>-<日期>"`（ingest 用 `"ingest-<源文件主名>-<日期>"`），续传保持同一 label。异 label 锁返回 exit 1，不要强抢。
-- 构建/入库结束时**必须释放锁**：`node "<wiki_build_dir>/scripts/build-lock.mjs" release "build-<x>-<日期>" --vault "<vault_path>"`。
 
 ---
 
@@ -27,7 +28,7 @@ node "<wiki_build_dir>/scripts/prep.mjs" "<源文件>" --vault "<vault_path>" [-
 
 - **profile 选择**：prep 自动检测（检测到章节结构会选 `novel` 并在 stderr warnings 注明）；若通读源文件开头判断体裁不同（如访谈实录/史料），用 `--profile default` 覆盖。自定义 profile 放 `scripts/profiles/*.json`。若回退 default 且 candidates 为 0，必须定制 profile 而非盲目继续。
 - **编码**：GBK/Big5 等自动探测转码；若 warnings 报有损解码或 PUA 字符，用 `--charset` 指定后重跑。
-- **产物**（位于 `<vault_path>/.molio/wiki-build/`）：`transcode-<x>.txt`（行号稳定地址）、`segments-<x>.json`（分段+范围）、`census-<x>.json`（频率普查+别名线索）。
+- **产物**（位于 `<workDir>/`）：`transcode-<x>.txt`（行号稳定地址）、`segments-<x>.json`（分段+范围）、`census-<x>.json`（频率普查+别名线索）。
 
 ---
 
@@ -109,7 +110,7 @@ node "<wiki_build_dir>/scripts/place.mjs" <x> --vault "<vault_path>" --append
 ## 步骤 7：链接对账（硬性门禁，exit 0 才通过）
 
 ```bash
-node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<vault_path>/.molio/wiki-build/batches"
+node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<workDir>/batches"
 node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
 ```
 
@@ -125,4 +126,4 @@ node "<wiki_build_dir>/scripts/sweep.mjs" <x> --vault "<vault_path>"
 ```
 
 - `sweep.mjs` 将不匹配引文分为 `wikilink` / `blockquote` / `pua` / `real` 四类；**只修 `real` 真错**（写入 `rules.json` 的 `repair.repl` 后跑 `repair.mjs`），其余三类及旁批图片转写文字属预期机械噪音。
-- 收尾运行 `index-audit.mjs recount` 与 `index-audit.mjs check` 更新核对根 `wiki/INDEX.md`，写 `log.md` 与 `hot.md`，最后 `build-lock.mjs release` 释放锁。
+- 收尾运行 `index-audit.mjs recount` 与 `index-audit.mjs check` 更新核对根 `wiki/INDEX.md`，写 `log.md` 与 `hot.md`，最后按 SKILL.md 的工作区规则 complete，失败时 release。

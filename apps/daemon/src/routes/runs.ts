@@ -1,3 +1,4 @@
+import { getAgentDef } from '../core/runtimes/registry.js';
 import { assertPermissionSupported } from '../core/runtimes/permission.js';
 import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
@@ -61,6 +62,7 @@ export function runsRoutes(
         history: body.history,
         cwd: body.cwd,
         model: body.model,
+        openUIVersion: body.openUIVersion,
       });
 
       return c.json({
@@ -108,6 +110,12 @@ export function runsRoutes(
         return c.json({ error: { code: 'RUN_INACTIVE', message: '原任务已结束。' } }, 409);
       }
       if (!runManager.canAcceptMessage(runId)) {
+        // Codex may spend seconds exiting after turn_end. Its answer has
+        // already flushed and a single-turn child cannot take another prompt.
+        const def = getAgentDef(info.agentId);
+        if (info.lastStopReason === 'end_turn' && def && !def.multiTurn) {
+          return c.json({ error: { code: 'RUN_INACTIVE', message: '原任务已结束。' } }, 409);
+        }
         return c.json({ error: { code: 'RUN_BUSY', message: '原任务暂时无法接收消息。' } }, 409);
       }
       const runContext = runManager.getRunContext(runId);

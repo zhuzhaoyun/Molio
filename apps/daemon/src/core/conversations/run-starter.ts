@@ -8,6 +8,7 @@ export interface StartRunOptions {
   message: string;
   conversationId: string;
   history?: ChatMessage[];
+  openUIVersion?: number;
   cwd?: string;
   model?: string;
 }
@@ -46,6 +47,7 @@ export async function startConversationRun(
     cwd: opts.cwd,
     conversationId,
     history: opts.history,
+    openUIVersion: opts.openUIVersion,
     onTurnComplete: (text, tools, rid) => {
       // Defense-in-depth: if the run has already been cancelled (e.g. by the
       // rewind-resend endpoint), drop the late reply so it cannot land after

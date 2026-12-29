@@ -1,9 +1,11 @@
+import { registerDatabaseMove, registerStorageActions, scheduleMaintenance } from './storage.js';
 import { registerVoice } from './voice/ipc.js';
 import { app, session, BrowserWindow, dialog, ipcMain, safeStorage, shell, Menu } from 'electron';
+import { createDraftSetting } from './file-review-setting.js';
 import { registerFileReview } from './file-review-ipc.js';
 import { spawn, execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setupAutoUpdater } from './updater.js';
@@ -90,17 +92,11 @@ app.setAppUserModelId('com.molio.desktop'); // molio:aumid-call
 
 /** All open application windows (feishu login windows are NOT tracked here). */
 const appWindows = new Set();
-const readOnlyFlag = path.join(app.getPath('userData'), 'ai-files-read-only');
-function isFileReviewReadOnly() {
-  try {
-    lstatSync(readOnlyFlag);
-    return true;
-  } catch (error) {
-    return error.code !== 'ENOENT';
-  }
-}
+const draftSetting = createDraftSetting({ userData: app.getPath('userData'), dialog, base: DAEMON_BASE });
+let pruneHistory;
 const showFileHistory = registerFileReview({
-  isReadOnly: isFileReviewReadOnly,
+  onMaintenanceReady: prune => { pruneHistory = prune; },
+  isReadOnly: draftSetting.isBlocked,
   ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE, shell, Menu,
   origin: () => isDevMode() ? 'http://localhost:5173' : DAEMON_BASE,
   storage: path.join(app.getPath('userData'), 'file-history'),
@@ -345,20 +341,7 @@ function buildAppMenu() {
       role: 'fileMenu',
       submenu: [
         { label: '新窗口', click: () => openNewWindowFromFocused() },
-        {
-          label: 'AI 文件只读（禁止写回）',
-          type: 'checkbox',
-          checked: isFileReviewReadOnly(),
-          click: (item) => {
-            try {
-              if (item.checked) writeFileSync(readOnlyFlag, '1', { flag: 'wx', mode: 0o600 });
-              else unlinkSync(readOnlyFlag);
-            } catch (error) {
-              item.checked = isFileReviewReadOnly();
-              dialog.showErrorBox('无法保存文件保护设置', errMsg(error));
-            }
-          },
-        },
+        draftSetting.menuItem(),
         { label: 'AI 文件历史与恢复', click: () => void showFileHistory(BrowserWindow.getFocusedWindow()) },
         ...(isMac ? [] : [{ role: 'quit', label: '退出' }]),
       ],
@@ -934,6 +917,7 @@ ipcMain.on('app:get-info', (event) => {
   const os = platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : 'linux';
   event.returnValue = {
     version: app.getVersion(),
+    packaged: app.isPackaged,
     os,
   };
 });
@@ -1122,6 +1106,23 @@ app.whenReady().then(async () => {
   //    updater, which is already wired by now.
   if (!isDevMode()) {
     daemonReady = (await daemonStartPromise) === true;
+    if (daemonReady) {
+      const auditRoot = path.resolve(process.env.MOLIO_DATA_DIR?.trim() || path.join(app.getPath('home'), '.molio'));
+      scheduleMaintenance({auditRoot, base: DAEMON_BASE, prune: pruneHistory, version: app.getVersion(), session: session.defaultSession, log});
+      registerStorageActions({
+        auditRoot, version: app.getVersion(),
+        ipcMain, BrowserWindow, appWindows, base: DAEMON_BASE,
+        session: session.defaultSession, showHistory: showFileHistory,
+      });
+      registerDatabaseMove({app, ipcMain, dialog, BrowserWindow, appWindows, base: DAEMON_BASE,
+        root: auditRoot,
+        stop: async () => {
+          const proc = daemonProcess;
+          await killDaemon();
+          if (!proc || proc.exitCode !== 0) throw Error('后台服务未正常退出，已停止迁移。');
+        },
+      });
+    }
 
     // ⑥ Poll login state so ARMS events carry the Molio userId.
     //    Gated on daemonReady && armsRum: no daemon → nothing to poll;

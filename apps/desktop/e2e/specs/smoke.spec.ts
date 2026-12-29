@@ -11,7 +11,7 @@ import { launchMolioApp, closeMolioApp, expectAnyVisible, gotoChatSpa, type Laun
  * localized (zh by default) and user-configurable, so they are not stable.
  *
  * Prerequisites:
- *   pnpm build && npx electron-builder --win --dir
+ *   pnpm build && pnpm exec electron-builder --win --dir
  *
  * Run:
  *   pnpm test:e2e          (headless)

@@ -476,3 +476,34 @@ for (const motion of ['no-preference', 'reduce']) {
       motion === 'reduce' ? 'none' : 'section-enter');
   });
 }
+
+for (const width of [320, 390, 768, 1024, 1440]) {
+  test('pricing and service links at ' + width, async t => {
+    const page = await open(t, { width, touch: width < 721, ua: 'Windows NT 10.0; Win64; x64' });
+    await page.locator('.plan-jump').click();
+    assert.equal(new URL(page.url()).hash, '#pricing');
+    assert.equal(await page.locator('#pricing article').count(), 3);
+    const actions = page.locator('#pricing .plan-action');
+    assert.ok(await page.locator('#member-feedback').isHidden());
+    await actions.nth(0).click();
+    assert.equal(new URL(page.url()).hash, '#download');
+    await actions.nth(1).click();
+    const feedback = page.locator('#member-feedback');
+    await feedback.waitFor({ state: 'visible' });
+    const mail = new URL(await feedback.locator('a[href^="mailto:"]').getAttribute('href'));
+    assert.equal(mail.searchParams.get('subject'), 'Molio 个人会员需求反馈');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await feedback.locator('a[href="#pricing"]').click();
+    await feedback.waitFor({ state: 'hidden' });
+    await actions.nth(2).click();
+    await page.locator('#services .fees-wrap').waitFor();
+    assert.equal(new URL(page.url()).hash, '#services');
+    assert.equal(await page.locator('#services dt').count(), 6);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('.fee-links .plan-action').click();
+    assert.equal(new URL(page.url()).hash, '#contact');
+    await page.locator('.fee-links a[href="index.html#pricing"]').click();
+    await page.locator('#pricing').waitFor();
+    assert.equal(new URL(page.url()).hash, '#pricing');
+  });
+}

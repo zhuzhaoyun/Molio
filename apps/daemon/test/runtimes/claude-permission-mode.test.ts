@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { protectedCodexArgs } from '../../src/core/runtimes/file-policy.js';
+import { FILE_PROPOSAL_HINT, protectedCodexArgs } from '../../src/core/runtimes/file-policy.js';
 
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -159,4 +159,12 @@ it('refuses shell metacharacters in Windows shim arguments', async () => {
   for (const value of ['demo&more', 'line\nbreak', '%PATH%', 'demo|other']) {
     assert.throws(() => checkShimArgs(['--model', value]), /文件保护/);
   }
+});
+
+it('只读挂库允许 Codex 在现有沙箱内查教材和技能，同时禁止任何写入', () => {
+  assert.match(FILE_PROPOSAL_HINT, /只读检索/);
+  assert.match(FILE_PROPOSAL_HINT, /SKILL\.md/);
+  assert.doesNotMatch(FILE_PROPOSAL_HINT, /禁止尝试执行命令/);
+  assert.match(FILE_PROPOSAL_HINT, /禁止.*写入/);
+  assert.match(FILE_PROPOSAL_HINT, /molio-files/);
 });

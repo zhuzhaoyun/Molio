@@ -18,8 +18,8 @@
     "run:unpacked": "node scripts/package.mjs --win --dir && echo 'Run: ./dist/win-unpacked/墨流 Molio.exe'",
     "typecheck": "echo 'desktop: no TS to check'",
     "test": "node --test \"test/**/*.test.js\"",
-    "test:e2e": "npx playwright test --config e2e/playwright.config.ts",
-    "test:e2e:headed": "npx playwright test --config e2e/playwright.config.ts --headed"
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "test:e2e:headed": "playwright test --config e2e/playwright.config.ts --headed"
   },
   "dependencies": {
     "electron-updater": "^6.8.3"

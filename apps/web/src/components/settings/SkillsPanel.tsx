@@ -390,12 +390,23 @@ export function SkillsPanel() {
   return (
     <div className="sk-shell">
       <div className="sk-header">
-        <div className="sk-header__left">
-          <h1 className="sk-header__title">{t('skills.title')}</h1>
-          <span className="sk-header__subtitle">
-            {t('skills.subtitle', { count: String(skills.length), enabled: String(enabledCount) })}
-          </span>
+        <div className="sk-seg">
+          <button
+            className={`sk-seg__item${view === 'mine' ? ' sk-seg__item--active' : ''}`}
+            data-testid="skills-view-mine"
+            onClick={() => setView('mine')}
+          >
+            {t('skills.viewMine')}
+          </button>
+          <button
+            className={`sk-seg__item${view === 'hub' ? ' sk-seg__item--active' : ''}`}
+            data-testid="skills-view-hub"
+            onClick={() => { setHubVisited(true); setView('hub'); }}
+          >
+            {t('skills.viewHub')}
+          </button>
         </div>
+
         <div className="sk-header__actions">
           {view === 'mine' && (
             <button className="rt-btn" data-testid="skill-new-btn" onClick={openNew}>
@@ -403,23 +414,6 @@ export function SkillsPanel() {
             </button>
           )}
         </div>
-      </div>
-
-      <div className="sk-seg">
-        <button
-          className={`sk-seg__item${view === 'mine' ? ' sk-seg__item--active' : ''}`}
-          data-testid="skills-view-mine"
-          onClick={() => setView('mine')}
-        >
-          {t('skills.viewMine')}
-        </button>
-        <button
-          className={`sk-seg__item${view === 'hub' ? ' sk-seg__item--active' : ''}`}
-          data-testid="skills-view-hub"
-          onClick={() => { setHubVisited(true); setView('hub'); }}
-        >
-          {t('skills.viewHub')}
-        </button>
       </div>
 
       {/* Safety-net banner: cold-start events collapse into ONE aggregated
@@ -468,6 +462,12 @@ export function SkillsPanel() {
           with CSS. Unmounting SkillHubPanel on every tab flip would lose its
           search keyword / category / pagination state and refetch the catalog. */}
       <div data-testid="skills-pane-mine" className={`sk-content${view === 'hub' ? ' sk-content--hidden' : ''}`}>
+          <h2 className="rt-section-title">
+            {t('skills.title')}
+            <span className="preferences-count">
+              {t('skills.subtitle', { count: String(skills.length), enabled: String(enabledCount) })}
+            </span>
+          </h2>
           {error && (
             <div className="rt-error">
               <span>{error}</span>

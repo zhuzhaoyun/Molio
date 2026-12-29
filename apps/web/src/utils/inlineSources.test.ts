@@ -184,3 +184,13 @@ describe('groupInlineSources · 分层', () => {
     assert.ok(s.minor.every((i) => i.bucket === 'meta'));
   });
 });
+
+test('Codex shell reads expose documents, excluding runtime skill instructions', () => {
+  const sources = groupInlineSources([
+    doneTool('Bash', { command: `/bin/zsh -lc 'cat "notes/a b.md"; rg -n "x|y" notes/c.md'` }),
+    doneTool('Bash', { command: 'cat .agents/skills/rule-sandbox/SKILL.md' }),
+    doneTool('Read', { file_path: '/vault/.claude/skills/wiki-query/SKILL.md' }),
+    doneTool('Read', { file_path: 'notes/SKILL.md' }),
+  ], opts);
+  assert.deepEqual(sources.ordered.map(s => s.path), ['notes/a b.md', 'notes/c.md', 'notes/SKILL.md']);
+});

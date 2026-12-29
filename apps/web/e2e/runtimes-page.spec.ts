@@ -94,6 +94,7 @@ test.describe('Runtimes page', () => {
     const dshCard = page.locator('.rt-agent-card').filter({
       has: page.locator('.rt-agent-card__name', { hasText: /DeepSeek Harness/i }),
     });
+    if (!(await dshCard.isVisible())) await page.getByTestId('runtime-uninstalled').click();
     await expect(dshCard.locator('.agent-icon--light')).toBeHidden();
     await expect(dshCard.locator('.agent-icon--dark')).toBeVisible();
   });
@@ -147,4 +148,60 @@ test.describe('Runtimes page', () => {
     await expect(page.locator('[data-testid="settings-tab-runtimes"]')).toHaveClass(/is-active/);
     await expect(page.locator('.rt-shell')).toBeVisible({ timeout: 5_000 });
   });
+});
+
+test('installed runtimes align Codex and standard actions at all window sizes', async ({ page }) => {
+  await page.route(/\/api\/agents(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        agents: ['claude', 'codex', 'hermes', 'dsh'].map((id) => ({
+          id,
+          name: id,
+          available: true,
+          installable: true,
+          version: '1.0',
+          binary: '/very-long-path/'.repeat(20),
+          models: [{ id: 'model', label: 'Model' }],
+        })),
+      },
+    }),
+  );
+  await page.route('**/api/agents/codex/provider', (route) =>
+    route.fulfill({
+      json: {
+        presetHint: 'official',
+        auth: 'native',
+        model: 'a-long-model-'.repeat(9),
+        models: [],
+      },
+    }),
+  );
+  await page.route('**/api/agents/codex/test', (route) => route.fulfill({ json: { ok: true, elapsed: 15 } }));
+  await openRuntimesPanel(page);
+  const codex = page.getByTestId('codex-test');
+  await expect(codex).toBeVisible();
+  const cards = page.locator('.rt-agent-card');
+  await expect(cards).toHaveCount(4);
+  for (const width of [1280, 820, 490]) {
+    await page.setViewportSize({ width, height: 860 });
+    const edges = await cards.evaluateAll((rows) =>
+      rows.map(
+        (row) => row.querySelector('.rt-agent-card__actions .rt-test-button')!.getBoundingClientRect().right,
+      ),
+    );
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(1);
+    expect(Math.max(...edges)).toBeLessThan(width);
+    const panel = page.locator('.settings-content');
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await codex.click();
+  await expect(page.getByTestId('codex-test-result')).toBeVisible();
+  await page.getByTestId('codex-expand').click();
+  await expect(page.getByTestId('codex-editor')).toBeVisible();
+  await expect(codex).toHaveCount(1);
+  const panel = page.locator('.settings-content');
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByTestId('runtime-claude').locator('.rt-provider-toggle').click();
+  await expect(page.getByTestId('runtime-claude').locator('.rt-provider-config')).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });

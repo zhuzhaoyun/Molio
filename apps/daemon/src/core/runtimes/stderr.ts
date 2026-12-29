@@ -120,6 +120,23 @@ function isCodexInfoLine(line: string): boolean {
     line.startsWith("- To change the thread's saved reviewer, pass `--config ") ||
     line.startsWith('- To disable approval prompts for this and future turns, pass `--config ') ||
     /^\S+\s+WARN codex_skills::interface: ignoring interface\.icon_(small|large):/.test(line) ||
+    // Optional plugin recommendations can be unavailable on a successful turn.
+    /^\S+\s+WARN codex_core_plugins::manager: failed to load recommended plugins$/.test(line) ||
+    // Codex falls back to the rollout file and repairs the thread index before a normal turn.
+    /^\S+\s+WARN codex_rollout::list: state db discrepancy during find_thread_path_by_id_str_in_subdir: falling_back$/.test(line) ||
+    /^\S+\s+WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed \(slow path\)$/.test(line) ||
+    // Concurrent Codex turns can clean up the same obsolete shell snapshot.
+    // Only a missing file during deletion is benign, not permission or creation failures.
+    /^\S+\s+WARN codex_core::shell_snapshot: Failed to delete shell snapshot at .+: Os \{ code: 2, kind: NotFound, message: "[^"]*" \}$/.test(line) ||
+    // A stream retry is still in flight. Let turn.failed or process exit report a final failure.
+    /^\S+\s+WARN codex_core::responses_retry: retrying response stream\b/.test(line) ||
+    // Telemetry delivery can fail mid-answer independently of the model request.
+    /^\S+\s+WARN codex_analytics::client: failed to send events request: /.test(line) ||
+    // A denied filesystem access is logged even if Codex recovers with another read.
+    /^\S+\s+WARN codex_sandboxing::violation: recorded sandbox violation: resource=filesystem backend=\S+ reason=policy_denied path=/.test(line) ||
+    // A single image-tool invocation can fail while the turn continues via text.
+    // Do not end streaming early. JSON turn.failed and process exit stay authoritative.
+    /^\S+\s+ERROR codex_core::tools::router: error=unable to process image: invalid or unsupported image data$/.test(line) ||
     // A catalog refresh can time out while inference succeeds using cached models.
     // Keep this specific timeout in the log and wait for the turn or process exit.
     /^\S+\s+ERROR codex_models_manager::manager: failed to refresh available models: request timed out$/.test(line)

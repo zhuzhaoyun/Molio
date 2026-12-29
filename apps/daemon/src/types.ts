@@ -62,6 +62,8 @@ export interface RunState {
   assistantMessageId: string | null;
   events: BufferedEvent[];
   nextEventId: number;
+  eventsLogBytes?: number;
+  betweenTurns?: boolean;
   eventsLogPath: string | null;
   eventsLogStream: WriteStream | null;
   updatedAt: number;

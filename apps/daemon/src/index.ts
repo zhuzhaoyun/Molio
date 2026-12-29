@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { app, db, runManager, weixinService, feishuService, vaultWatcher, preloadManager, authClient } from './server.js';
+import { app, db, storage, runManager, weixinService, feishuService, vaultWatcher, preloadManager, authClient } from './server.js';
 import { getVecPreload } from './core/vec-preload.js';
 import { initSkillLibrary } from './core/skills/builtin.js';
 import { reconcileAllVaultsAsync, cleanupLegacyGlobalSync } from './core/skills/vault-config.js';
@@ -9,7 +9,6 @@ import { quarantineRetiredWithOverlay } from './core/skills/retire-guard.js';
 import { cleanupExpiredQuarantine } from './core/skills/quarantine.js';
 import { isKillablePortOccupant } from './core/port-check.js';
 import { startMemoryMonitor } from './core/memory-monitor.js';
-import { pruneRunLogsAsync } from './core/runs-log-prune.js';
 import { maybeCreateDefaultVault } from './core/default-vault.js';
 
 const execFileAsync = promisify(execFile);
@@ -183,16 +182,8 @@ async function runDeferredStartupChores(): Promise<void> {
     console.error('[startup] preload check failed:', err instanceof Error ? err.message : err);
   }
 
-  // Delete per-run JSONL logs older than 7 days (nothing cleaned them up
-  // before; they accumulate indefinitely under ~/.molio/runs). The async
-  // variant yields to the event loop in chunks.
-  try {
-    const t = Date.now();
-    await pruneRunLogsAsync();
-    console.log(`[startup] phase=run-log-prune elapsedMs=${Date.now() - t} atMs=${elapsedMs()}`);
-  } catch (err) {
-    console.error('[startup] run-log prune failed:', err instanceof Error ? err.message : err);
-  }
+  // Deferred, single-flight housekeeping also runs after long sessions.
+  storage.start();
 
   // Fan the effective skills into every vault's <vault>/.claude/skills/ —
   // bundled (whole-dir) + library (molio-- single file) + CLAUDE.md rules.
@@ -309,6 +300,7 @@ const stopMemoryMonitor = startMemoryMonitor({
 // Graceful shutdown
 function shutdown(): void {
   console.log('\nShutting down, canceling active runs...');
+  storage.stop();
   stopMemoryMonitor();
   weixinService.stop();
   void vaultWatcher.stop();

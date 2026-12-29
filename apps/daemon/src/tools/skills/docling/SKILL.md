@@ -1,7 +1,7 @@
 ---
 name: docling
 description: "按需使用 Docling 将本地复杂版面、扫描 PDF、图片、表格或音视频转成 Markdown。普通 Office 阅读与入库优先使用宿主已有技能。在 DSH 中仅当用户明确指定 Docling 时使用。"
-version: 1.2.1
+version: 1.2.2
 metadata:
   requires:
     bins: ["docling"]
@@ -105,7 +105,7 @@ docling "slides.pptx" --from pptx --to md --output .molio/docling
 docling "report.xlsx" --from xlsx --to md --output .molio/docling
 ```
 
-Output: creates a `.md` file in the specified output directory. **统一用 `.molio/docling` 作为输出目录**（Molio 工作区，文件树扫描会跳过，不污染 vault 根）。
+Output: creates a `.md` file in the specified output directory. 普通转换用 `.molio/docling`，托管 Wiki 构建按下文「Wiki 插图导出」使用任务目录（Molio 工作区，文件树扫描会跳过，不污染 vault 根）。
 
 ### PDF with specific options
 
@@ -292,10 +292,10 @@ See [references/cli-reference.md](references/cli-reference.md) for complete opti
 
 ## Wiki 插图导出
 
-将 `<vault_path>` 换成知识库根目录。导出独立图片供 `wiki-build/scripts/media.mjs collect` 使用，避免把图片作为 base64 嵌入 Markdown。
+托管的 Wiki 任务将 `<output_dir>` 换成 build-lock 返回的 `<workDir>/docling`，每批导出结束立即按 Wiki 工作区规范执行 capture，确认全部转换进程退出后再 complete。独立转换沿用 `<vault_path>/.molio/docling`。导出独立图片供 `wiki-build/scripts/media.mjs collect` 使用，避免把图片作为 base64 嵌入 Markdown。
 
 ```bash
-docling "<源文件>" --to md --image-export-mode referenced --output "<vault_path>/.molio/docling"
+docling "<源文件>" --to md --image-export-mode referenced --output "<output_dir>"
 ```
 
 - **长文档按 20–30 页分块 + 脱离进程运行**：docling 只在整批跑完才落盘，长文档不分块一旦超时中断算力全丢。慢任务用脱离进程跑（Windows 用 PowerShell `Start-Process -WindowStyle Hidden -RedirectStandardOutput ...`，POSIX 用 `nohup ... &`），轮询产物目录判断完成。中文扫描件带 `--ocr-lang ch_sim,en`，国内下载模型设 `HF_ENDPOINT=https://hf-mirror.com`。

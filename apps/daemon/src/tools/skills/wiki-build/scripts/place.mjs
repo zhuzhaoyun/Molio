@@ -12,6 +12,7 @@
 //   --append（ingest）：只追加新页条目到现有 INDEX.md，不重写既有条目
 //
 // 零 LLM，确定性。
+import { recordGenerated } from './lib/workspace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, resolveVault, buildDir } from './lib/cli.mjs';
@@ -63,6 +64,7 @@ for (const f of drafts) {
     : path.join(vault, 'wiki', 'entities');
   fs.mkdirSync(targetDir, { recursive: true });
   fs.copyFileSync(src, path.join(targetDir, f));
+  recordGenerated(vault, [src]);
   placed[type].push(name);
 }
 

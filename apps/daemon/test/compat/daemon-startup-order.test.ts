@@ -30,7 +30,7 @@ describe('daemon startup order: HTTP listen must precede heavy chores', () => {
     // Each heavy chore appears exactly once in the whole file — inside the
     // deferred function — and nowhere else (i.e. no top-level pre-listen call).
     for (const call of [
-      'pruneRunLogsAsync(',
+      'storage.start(',
       'reconcileAllVaultsAsync(',
       'cleanupLegacyGlobalSync(',
       'preloadManager.checkSkills(',

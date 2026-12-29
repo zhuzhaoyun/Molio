@@ -57,11 +57,11 @@ python "<wiki_build_dir>/scripts/lib/fontmap.py" clean "<pdf>" "<out.md>" --map 
 - **必须用 `![[ ]]` 嵌入**（不带 `!` 会被图谱判为死链）；
 - **必须写完整 vault 相对路径**（正斜杠，不带前导 `/`）；
 - **caption 写在图片下一行用 `*...*` 斜体**（`|400` 竖线后只放尺寸，不放说明文字）；
-- **图片绝不放进 `.molio/`**（隐藏目录在界面不可见）；单目录图数不超过 `5000`（`MAX_DIR_ENTRIES` 上限）。
+- **正式图片绝不放进 `.molio/`**（隐藏目录在界面不可见）；单目录图数不超过 `5000`（`MAX_DIR_ENTRIES` 上限）。
 
 ### 步骤 A（可选）　提取含图资料
 
-已通过宿主导出插图时直接进入步骤 B。若选择 Docling 且同级技能可用，读取 `docling/SKILL.md` 的“Wiki 插图导出”一节，输出 Markdown 和独立图片。
+已通过宿主导出插图时直接进入步骤 B。若选择 Docling 且同级技能可用，读取 `docling/SKILL.md` 的“Wiki 插图导出”一节，输出 Markdown 和独立图片。托管任务写入 `<workDir>/docling`，每批完成后立即用 build-lock capture 登记。
 
 ### 步骤 B：归置与规范化（`media.mjs`）
 
@@ -78,7 +78,7 @@ node "<wiki_build_dir>/scripts/media.mjs" collect "<分块目录>/chunk-2" "<源
   ```bash
   node "<wiki_build_dir>/scripts/media.mjs" pages "<源PDF>" "<主名>-整页" --vault "<vault_path>" [--pages 42,57-60] [--dpi 110]
   ```
-  整页图仅供建页 agent 阅读还原公式或漏裁兜底，不要成批贴进普通页面；收尾汇报时单独说明整页图带来的预期孤儿图数量。
+  整页图仅供建页 agent 阅读还原公式或漏裁兜底，不要成批贴进普通页面；托管任务在 `<workDir>/pages` 渲染，引用前复制到 `wiki/images/`，页面只使用正式图片路径。
 
 ### 步骤 C：建页时看图分类与写准 caption
 

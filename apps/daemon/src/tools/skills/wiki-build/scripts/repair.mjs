@@ -22,10 +22,10 @@ const DEQUOTE = rules.dequote || [];
 
 // 镜像返回"相对 vault 根"的路径（.molio/wiki-build/...），applyFile 统一 path.join(root, p) 解析。
 // 不要用绝对路径——path.join(root, 绝对路径) 会把绝对路径当相对段拼接成 root/abs（见 wiki-build-pipeline 复盘）。
-const draftMirror = (p) => p.startsWith('wiki/entities/') ? path.join('.molio', 'wiki-build', 'drafts', path.basename(p))
-  : p.startsWith('wiki/concepts/') ? path.join('.molio', 'wiki-build', 'drafts-concept', path.basename(p))
+const draftMirror = (p) => p.startsWith('wiki/entities/') ? path.join(path.relative(root, wd), 'drafts', path.basename(p))
+  : p.startsWith('wiki/concepts/') ? path.join(path.relative(root, wd), 'drafts-concept', path.basename(p))
   : p.startsWith('wiki/') && !p.startsWith('wiki/entities/') && !p.startsWith('wiki/concepts/')
-    ? path.join('.molio', 'wiki-build', 'drafts-concept', path.basename(p)) : null;
+    ? path.join(path.relative(root, wd), 'drafts-concept', path.basename(p)) : null;
 
 const report = [];
 function applyFile(rel, fn) {

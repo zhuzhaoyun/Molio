@@ -13,22 +13,21 @@ export function ThemeSettings() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <section className="settings-section">
-      <h2 className="rt-section-title">{t('settings.theme')}</h2>
-      <div className="settings-choice-card">
-        <div className="settings-choice-pills">
-          {THEME_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              data-testid={`theme-${opt.value}`}
-              className={`settings-choice-pill${theme === opt.value ? ' is-active' : ''}`}
-              onClick={() => setTheme(opt.value)}
-            >
-              {t(opt.labelKey)}
-            </button>
-          ))}
-        </div>
+    <section className="preference-row">
+      <h3>{t('settings.theme')}</h3>
+      <div className="settings-choice-pills">
+        {THEME_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            data-testid={`theme-${opt.value}`}
+            aria-pressed={theme === opt.value}
+            className={`settings-choice-pill${theme === opt.value ? ' is-active' : ''}`}
+            onClick={() => setTheme(opt.value)}
+          >
+            {t(opt.labelKey)}
+          </button>
+        ))}
       </div>
     </section>
   );

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { loadConfig, saveConfig, getAgentConfig, setAgentConfig, mergeConfig } from '../core/config.js';
+import { getAiPermissionMode, loadConfig, saveConfig, getAgentConfig, setAgentConfig, mergeConfig } from '../core/config.js';
 import type { AppConfig, AgentConfig } from '../core/config.js';
 import { AI_PERMISSION_MODES } from '@molio/contracts';
 
@@ -19,6 +19,12 @@ export function configRoutes(hooks: ConfigRoutesHooks = {}): Hono {
   // GET /api/config
   app.get('/', (c) => {
     return c.json(loadConfig());
+  });
+
+  // Desktop draft setting displays the policy for new runs, never agent credentials.
+  app.get('/ai-permission-mode', (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ mode: getAiPermissionMode() });
   });
 
   // PUT /api/config — merge with existing config to prevent partial

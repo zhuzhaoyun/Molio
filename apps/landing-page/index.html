@@ -23,6 +23,7 @@
 <!-- Styles：styles.css（全站基底）→ home.css（首页专属） -->
 <link rel="stylesheet" href="styles.css?v=20261214d">
 <link rel="stylesheet" href="home.css?v=20261218a">
+<link rel="stylesheet" href="plans.css?v=20261222a">
 
 <!-- Open Graph -->
 <meta property="og:title" content="Molio 墨流 — 让你的积累，在 AI 时代持续产生价值">
@@ -148,7 +149,7 @@
       </div>
       <a class="home-ghost-btn" href="resources.html">获取领域知识</a>
     </div>
-    <p class="home-hero-hint" data-dl-hint>支持 Windows x64、macOS（Apple 芯片）和 Docker 部署。</p>
+    <p class="home-hero-hint"><span data-dl-hint>支持 Windows x64、macOS（Apple 芯片）和 Docker 部署。</span><a class="plan-jump" href="#pricing">免费使用 · 版本与价格</a></p>
   </div>
 
   <div class="home-hero-stage">
@@ -341,6 +342,58 @@
   </div>
 </section>
 
+<!-- 软件、个人会员和企业服务的范围。付费资源单独销售。 -->
+<section class="home-section reveal" id="pricing" aria-labelledby="plans-title">
+  <div class="home-container">
+    <header class="home-section-head">
+      <h2 id="plans-title">版本与价格</h2>
+      <p class="lead">个人与组织内部使用 Molio 免费。部署、适配和维护服务可按需购买。</p>
+    </header>
+    <div class="plans-grid">
+      <article>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2zm0 14a2 2 0 0 1 2-2h13M8 3v14m3-9h5"/></svg>免费版</h3>
+        <strong>¥0</strong>
+        <p>随时用自己的资料提问和写作。</p>
+        <ul>
+          <li>打开本地笔记，导入 PDF 和文档</li>
+          <li>用自己的 AI 助手查出处、存答案</li>
+          <li>构建 Wiki 和知识图谱，自建技能</li>
+        </ul>
+        <a class="plan-action" href="#download">免费下载</a>
+      </article>
+      <article>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 10a9 9 0 1 0 0 4M21 4v6h-6M12 7v5l3 2"/></svg>个人会员</h3>
+        <strong>规划中</strong>
+        <p>订阅价格待定，暂未开放购买。</p>
+        <ul>
+          <li>按周自动整理新增资料</li>
+          <li>生成附带原文出处的周报草稿</li>
+          <li>查看记录，重试失败任务</li>
+        </ul>
+        <a class="plan-action" href="#member-feedback" aria-controls="member-feedback">说说你的需求</a>
+      </article>
+      <article>
+        <h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 21h20M4 21V4l10-2v19m0-13h6v13M8 7h2m-2 4h2m-2 4h2m7-3h.5m-.5 4h.5"/></svg>企业定制</h3>
+        <strong>按项目报价</strong>
+        <p>按业务需求约定交付物和验收方式。</p>
+        <ul>
+          <li>适配部署环境，排查运行问题</li>
+          <li>定制 AI 工作流，验证检索效果</li>
+          <li>另行评估权限对接和内网适配</li>
+        </ul>
+        <a class="plan-action" href="enterprise.html#services">查看服务与参考价<span aria-hidden="true"> ↗</span></a>
+      </article>
+    </div>
+    <p class="plan-note">资源库中的付费内容可<a href="resources.html">单独购买</a>。第三方模型费用以服务商的计费规则为准。</p>
+    <div id="member-feedback" tabindex="-1">
+      <h3>哪件事，你希望交给 Molio 定期做？</h3>
+      <p>比如“每周五把本周的会议记录整理成待办清单”。欢迎告诉我们你用什么资料、多久做一次、希望得到什么结果。请勿发送敏感文件。</p>
+      <a href="mailto:dlutyaol@qq.com?subject=Molio%20%E4%B8%AA%E4%BA%BA%E4%BC%9A%E5%91%98%E9%9C%80%E6%B1%82%E5%8F%8D%E9%A6%88">邮件反馈 · dlutyaol@qq.com</a>
+      <a href="#pricing">收起</a>
+    </div>
+  </div>
+</section>
+
 <!-- ======== 下载（设备自适应） ======== -->
 <section class="home-section reveal" id="download">
   <div class="home-container home-dl-grid">
@@ -428,6 +481,7 @@
       <h4>产品</h4>
       <a href="index.html">首页</a>
       <a href="index.html#download">下载</a>
+      <a href="index.html#pricing">版本与价格</a>
       <a href="enterprise.html">定制服务</a>
       <a href="https://github.com/zhuzhaoyun/Molio" target="_blank" rel="noopener noreferrer">GitHub 开源</a>
     </div>

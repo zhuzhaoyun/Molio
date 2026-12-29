@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
 
+# 仅新提交取代同一 PR 的旧任务。重跑不能取消新提交的检查。
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
 jobs:
   build-and-test:
     strategy:
@@ -11,24 +16,60 @@ jobs:
       matrix:
         # main 按矩阵生成的检查名保护分支。调整这两个标签前需同步必需检查（#480）。
         os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # 保留 main 要求的 macos-latest 检查名，执行机与 release.yml 的 ARM64 镜像对齐。
+    # 仅允许指定的同仓库作者在第二次自动重试时使用备用 Mac。
+    # Ubuntu 只核验隔离 Mac 的实测结果，不运行 PR 代码，也不把 Linux 测试当成 Mac 测试。
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' &&
+          (github.run_attempt == '3' && github.triggering_actor == 'github-actions[bot]' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           vars.MOLIO_MAC_BACKUP_USER_ID != '' && github.actor_id == vars.MOLIO_MAC_BACKUP_USER_ID &&
+           github.event.pull_request.user.id == github.actor_id && 'ubuntu-24.04' || 'macos-15')
+          || matrix.os }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
     # 35：windows 侧含 NSIS 安装器真打包验证（installer.nsh 语法只有真编译才验得
     # 出，本地 mac 打不了 win 包），electron-builder 首次下载 NSIS 工具链需数分钟
     timeout-minutes: 35
 
     steps:
+      - name: Get verifier from trusted base
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/mac-backup/
+
+      - name: Verify isolated macOS result
+        if: runner.os == 'Linux'
+        run: node scripts/mac-backup/verify.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOLIO_MAC_BACKUP_USER_ID: ${{ vars.MOLIO_MAC_BACKUP_USER_ID }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+
       - uses: actions/checkout@v4
+        if: runner.os != 'Linux'
 
       - uses: pnpm/action-setup@v4
+        if: runner.os != 'Linux'
         with:
           run_install: false
 
       - uses: actions/setup-node@v4
+        if: runner.os != 'Linux'
         with:
           node-version: '24'
           cache: 'pnpm'
 
       - name: Install dependencies
+        if: runner.os != 'Linux'
         run: pnpm install --frozen-lockfile
         env:
           # CI runners are outside China — use the official npm registry instead of
@@ -36,26 +77,33 @@ jobs:
           npm_config_registry: https://registry.npmjs.org
 
       - name: Build all packages
+        if: runner.os != 'Linux'
         run: pnpm build
 
       - name: Run daemon tests
+        if: runner.os != 'Linux'
         run: pnpm --filter @molio/daemon test
 
       - name: Run CLI tests
+        if: runner.os != 'Linux'
         run: pnpm --filter @molio/cli test
 
       - name: Test standalone DSH plugin and bundled service
+        if: runner.os != 'Linux'
         run: |
           pnpm --filter dsh-plugin-molio test
           node --test packages/dsh-plugin-molio/test/bundle.test.mjs
 
       - name: Run desktop tests (updater regression)
+        if: runner.os != 'Linux'
         run: pnpm --filter @molio/desktop test
 
       - name: Run web tests (unit)
+        if: runner.os != 'Linux'
         run: pnpm --filter @molio/web test
 
       - name: Verify desktop resources build
+        if: runner.os != 'Linux'
         shell: bash
         run: |
           cd apps/desktop
@@ -80,14 +128,15 @@ jobs:
         run: pnpm --filter @molio/desktop package:win
 
       - name: Typecheck
+        if: runner.os != 'Linux'
         run: pnpm typecheck
 
   e2e-affected:
+    # 本任务自行构建，独立执行，避免 macOS 等待分配时连带跳过浏览器测试。
     # 钉 24.04：2026-10-20 起 ubuntu-latest 升到 26.04，Playwright 1.60 装不上
     # chromium（"does not support chromium on ubuntu26.04-x64"），所有 PR 的本 job
     # 50 秒假红。26.04 支持随 Playwright 升级落地后再解除。
     runs-on: ubuntu-24.04
-    needs: [build-and-test]
     # 40：大面积 PR（如 #438，daemon 诊断 + kb + chat 全被 area-map 选中）affected
     # 集合约 100 条 spec，20 分钟在第 542 条（全 ✓）被掐——超时取消非用例失败。
     timeout-minutes: 40

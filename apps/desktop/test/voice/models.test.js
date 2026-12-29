@@ -258,3 +258,16 @@ test('corrupt bundled data never replaces a valid partial or bypasses verificati
   assert.deepEqual(calls, [['first', 'bytes=2-']]);
   assert.equal(await readFile(join(dir, 'model'), 'utf8'), 'hello');
 });
+
+test('low disk prevents a new voice download without discarding partial data', async t=>{
+  const fs=(await import('node:fs')).default;
+  t.mock.method(fs.promises,'statfs',async()=>({bavail:500,bsize:1024**2}));
+  let requests=0;
+  const {dir,models}=await setup(t,async()=>{requests++;return new Response('hello');});
+  await writeFile(join(dir,'model.part'),'he');
+  await models.download();
+  await wait(models,'failed');
+  assert.equal((await models.status()).error,'space');
+  assert.equal(requests,0);
+  assert.equal(await readFile(join(dir,'model.part'),'utf8'),'he');
+});

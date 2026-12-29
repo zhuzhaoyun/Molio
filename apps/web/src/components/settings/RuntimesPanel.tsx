@@ -1,9 +1,9 @@
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import type { AgentInfo, RunInfo } from '@molio/contracts';
 import { useRuntimes } from '../../hooks/useRuntimes';
 import { useI18n, type Locale } from '../../i18n';
 import { InstallButton } from '../runtimes/InstallButton';
-import { ProviderConfig } from '../runtimes/ProviderConfig';
+import { ProviderConfig, type ProviderHeader } from '../runtimes/ProviderConfig';
 import { AgentIcon } from '../runtimes/agentIcons';
 import { InboxIcon, SearchIcon } from '../icons';
 
@@ -97,65 +97,98 @@ function AgentCard({
   onRescan: () => void;
 }) {
   const { t } = useI18n();
-  const sourceLabel = agent.source === 'not-found' ? t('runtimes.notFound') : agent.source ?? 'unknown';
+  const sourceLabel = agent.source === 'not-found' ? t('runtimes.notFound') : (agent.source ?? 'unknown');
 
-  const handleDoubleClick = () => {
-    if (agent.available) onSetDefault();
-  };
+  const configurable = agent.available && (agent.installable || agent.id === 'codex');
+  const version = agent.version?.replace(/^(?:codex-cli )?v?(?=\d)/, '').replace(/ \(Claude Code\)$/, '');
+  const renderHeader: ProviderHeader = ({ summary, configure, test, result, expanded }) => (
+    <>
+      <div
+        className="runtime-line"
+        onDoubleClick={(e) => {
+          if (agent.available && !(e.target as Element).closest('button, a, input, select')) onSetDefault();
+        }}
+      >
+        <div className="rt-agent-card__icon">
+          <AgentIcon agentId={agent.id} size={34} />
+        </div>
+        <div className="rt-agent-card__body">
+          <div className="rt-agent-card__header">
+            <span className="rt-agent-card__name">{agent.name}</span>
+            {isDefault && <span className="rt-badge rt-badge--default">{t('runtimes.default')}</span>}
+            <span className={'rt-badge ' + (agent.available ? 'rt-badge--ok' : 'rt-badge--off')}>
+              {t(agent.available ? 'runtimes.available' : 'runtimes.unavailable')}
+            </span>
+          </div>
+          <div className="rt-agent-card__meta">
+            {version && <span>v{version}</span>}
+            {summary}
+            {agent.id !== 'codex' && agent.models.length > 0 && (
+              <span>
+                {agent.models.length === 1
+                  ? agent.models[0]?.label
+                  : t('runtimes.modelCount', { count: agent.models.length })}
+              </span>
+            )}
+            {!agent.available && <span>{sourceLabel}</span>}
+          </div>
+          {result ?? <TestResult test={testState} />}
+        </div>
+        <div className="rt-agent-card__actions">
+          {configure}
+          {agent.available ? (
+            agent.id === 'codex' ? (
+              test
+            ) : (
+              <button
+                className="rt-btn rt-test-button"
+                onClick={onTest}
+                disabled={testState.status === 'running'}
+              >
+                {t('runtimes.test')}
+              </button>
+            )
+          ) : (
+            <InstallOrLink agent={agent} onInstalled={onRescan} key={agent.id} />
+          )}
+        </div>
+      </div>
+      {(expanded || (agent.available && !configurable)) && (
+        <div className="runtime-details">
+          <div>
+            <small>
+              {agent.binary} · {sourceLabel}
+            </small>
+            {agent.id !== 'codex' && (
+              <div className="rt-agent-card__models">
+                {agent.models.map((m) => (
+                  <span key={m.id} className="rt-chip">
+                    {m.label}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          {!isDefault && (
+            <button className="rt-btn" data-testid="runtime-default" onClick={onSetDefault}>
+              {t('runtimes.makeDefault')}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div
-      className={`rt-agent-card${agent.available ? '' : ' rt-agent-card--unavailable'}${isDefault ? ' rt-agent-card--default' : ''}`}
-      onDoubleClick={handleDoubleClick}
+      className={
+        'rt-agent-card' +
+        (agent.available ? '' : ' rt-agent-card--unavailable') +
+        (isDefault ? ' rt-agent-card--default' : '')
+      }
+      data-testid={'runtime-' + agent.id}
     >
-      <div className="rt-agent-card__icon"><AgentIcon agentId={agent.id} size={30} /></div>
-      <div className="rt-agent-card__body">
-        <div className="rt-agent-card__header">
-          <span className="rt-agent-card__name">{agent.name}</span>
-          {isDefault && <span className="rt-badge rt-badge--default">{t('runtimes.default')}</span>}
-          {agent.available ? (
-            <span className="rt-badge rt-badge--ok">{t('runtimes.available')}</span>
-          ) : (
-            <span className="rt-badge rt-badge--off">{t('runtimes.unavailable')}</span>
-          )}
-        </div>
-        <div className="rt-agent-card__meta">
-          {agent.version ? (
-            <span className="rt-agent-card__version">{agent.id === 'codex' ? agent.version.replace(/^codex-cli /, 'v') : 'v' + agent.version}</span>
-          ) : null}
-          {agent.binary ? (
-            <span className="rt-agent-card__binary" title={agent.binary}>{agent.binary}</span>
-          ) : null}
-          <span className="rt-agent-card__source">{sourceLabel}</span>
-        </div>
-        {(agent.id !== 'codex' || !agent.available) && agent.models.length > 0 && (
-          <div className="rt-agent-card__models">
-            {agent.models.map((m) => (
-              <span key={m.id} className="rt-chip">{m.label}</span>
-            ))}
-          </div>
-        )}
-        {/* Test result feedback */}
-        <TestResult test={testState} />
-        {/* Provider config for installed agents */}
-        {agent.available && agent.installable && (
-          <ProviderConfig agentId={agent.id} />
-        )}
-      </div>
-      <div className="rt-agent-card__actions">
-        {agent.available && agent.id !== 'codex' && (
-          <button
-            className="rt-btn rt-btn--sm rt-btn--ghost"
-            onClick={onTest}
-            disabled={testState.status === 'running'}
-          >
-            {t('runtimes.test')}
-          </button>
-        )}
-        {!agent.available && (
-          <InstallOrLink agent={agent} onInstalled={onRescan} key={agent.id} />
-        )}
-      </div>
+      {configurable ? <ProviderConfig agentId={agent.id} renderHeader={renderHeader} /> : renderHeader({})}
     </div>
   );
 }
@@ -256,57 +289,60 @@ function RescanButton({ state, onRescan }: { state: RescanState; onRescan: () =>
 
 /* ─── Main Page ─── */
 export function RuntimesPanel() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const {
-    agents, runs, loading, error,
-    defaultAgentId, testStates, rescanState,
-    refresh, testAgent, rescan, setDefaultAgent, cancelRun,
+    agents,
+    runs,
+    loading,
+    error,
+    defaultAgentId,
+    testStates,
+    rescanState,
+    refresh,
+    testAgent,
+    rescan,
+    setDefaultAgent,
+    cancelRun,
   } = useRuntimes();
   const [activeTab, setActiveTab] = useState<Tab>('agents');
 
-  const availableCount = agents.filter((a) => a.available).length;
   const activeRuns = runs.filter((r) => r.status === 'running').length;
 
   return (
     <div className="rt-shell">
-      {/* Header */}
       <div className="rt-header">
-        <div className="rt-header__left">
-          <h1 className="rt-header__title">{t('runtimes.title')}</h1>
-          <span className="rt-header__subtitle">
-            {t('runtimes.agentsAvailable', { count: String(availableCount) })}
-            {activeRuns > 0 && ` · ${t('runtimes.running', { count: String(activeRuns) })}`}
-          </span>
+        <div className="rt-tabs" role="tablist" aria-label={t('runtimes.title')}>
+          <button
+            role="tab"
+            className={`rt-tab${activeTab === 'agents' ? ' active' : ''}`}
+            aria-selected={activeTab === 'agents'}
+            onClick={() => setActiveTab('agents')}
+          >
+            <span className="rt-tab__title">{t('runtimes.agentsTab')}</span>
+            <span className="rt-tab__count">{agents.length}</span>
+          </button>
+          <button
+            role="tab"
+            className={`rt-tab${activeTab === 'runs' ? ' active' : ''}`}
+            aria-selected={activeTab === 'runs'}
+            onClick={() => setActiveTab('runs')}
+          >
+            <span className="rt-tab__title">{t('runtimes.runsTab')}</span>
+            <span className="rt-tab__count">{runs.length}</span>
+          </button>
         </div>
-        <RescanButton state={rescanState} onRescan={rescan} />
+        <div className="runtime-scan">
+          {activeRuns > 0 && <span>{t('runtimes.running', { count: String(activeRuns) })}</span>}
+          <RescanButton state={rescanState} onRescan={rescan} />
+        </div>
       </div>
-
-      {/* Tab switcher */}
-      <div className="rt-tabs" role="tablist" style={{ '--tab-cols': 2 } as CSSProperties}>
-        <button
-          role="tab"
-          className={`rt-tab${activeTab === 'agents' ? ' active' : ''}`}
-          onClick={() => setActiveTab('agents')}
-        >
-          <span className="rt-tab__title">{t('runtimes.agentsTab')}</span>
-          <span className="rt-tab__count">{agents.length}</span>
-        </button>
-        <button
-          role="tab"
-          className={`rt-tab${activeTab === 'runs' ? ' active' : ''}`}
-          onClick={() => setActiveTab('runs')}
-        >
-          <span className="rt-tab__title">{t('runtimes.runsTab')}</span>
-          <span className="rt-tab__count">{runs.length}</span>
-        </button>
-      </div>
-
-      {/* Content */}
       <div className="rt-content">
         {error && (
           <div className="rt-error">
             <span>{error}</span>
-            <button className="rt-btn rt-btn--sm rt-btn--ghost" onClick={refresh}>{t('runtimes.retry')}</button>
+            <button className="rt-btn rt-btn--sm rt-btn--ghost" onClick={refresh}>
+              {t('runtimes.retry')}
+            </button>
           </div>
         )}
 
@@ -352,7 +388,9 @@ function AgentsView({
   if (agents.length === 0) {
     return (
       <div className="rt-empty">
-        <div className="rt-empty__icon"><SearchIcon size={36} /></div>
+        <div className="rt-empty__icon">
+          <SearchIcon size={36} />
+        </div>
         <div className="rt-empty__text">{t('runtimes.noAgents')}</div>
         <div className="rt-empty__hint">{t('runtimes.installHint')}</div>
       </div>
@@ -363,7 +401,9 @@ function AgentsView({
     <div className="rt-agents">
       {available.length > 0 && (
         <div className="rt-agents__section">
-          <h2 className="rt-section-title">{t('runtimes.installed')}</h2>
+          <h2 className="rt-section-title">
+            {t('runtimes.installed')} <span className="preferences-count">{available.length}</span>
+          </h2>
           <div className="rt-agents__grid">
             {available.map((a) => (
               <AgentCard
@@ -380,8 +420,10 @@ function AgentsView({
         </div>
       )}
       {unavailable.length > 0 && (
-        <div className="rt-agents__section">
-          <h2 className="rt-section-title">{t('runtimes.notInstalled')}</h2>
+        <details className="rt-agents__section runtime-others" open={!available.length}>
+          <summary data-testid="runtime-uninstalled">
+            {t('runtimes.notInstalled')} <span className="preferences-count">{unavailable.length}</span>
+          </summary>
           <div className="rt-agents__grid">
             {unavailable.map((a) => (
               <AgentCard
@@ -395,11 +437,9 @@ function AgentsView({
               />
             ))}
           </div>
-        </div>
+        </details>
       )}
-      <p className="rt-agents__hint">
-        {t('runtimes.agentHint')}
-      </p>
+      <p className="rt-agents__hint">{t('runtimes.agentHint')}</p>
     </div>
   );
 }
