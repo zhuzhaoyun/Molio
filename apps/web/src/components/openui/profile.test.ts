@@ -3,6 +3,7 @@ import test from 'node:test';
 import { decodeTrialMarker, encodeTrialMarker, readSnapshot } from '../../utils/sandboxSnapshot.ts';
 import { fieldValues, inspectProgram, library } from './profile.ts';
 import { parseViews } from '../../utils/calculationViews.ts';
+import { defaultPanel } from './viewPanel.ts';
 
 const program = [
   'root = Col([Title("讲解"),mode,Text($day == "晴天" ? "南门" : "东门"),stage,check,src])',
@@ -125,6 +126,44 @@ test('the indexed switch alias cannot enable extra commands, free-form controls 
   ]) {
     assert.equal(inspectProgram(code), null, code);
     assert.equal(inspectProgram(code, true), null, code);
+  }
+});
+
+test('standalone Source accepts one literal excerpt and never silently drops a malformed quote', () => {
+  const withSource = (extra: string) => program.replace('Source("wiki/手册.md")', 'Source("raw/手册.txt", ' + extra + ')');
+  assert.deepEqual(inspectProgram(withSource('"带好设备"'))?.sources, [{ path: 'raw/手册.txt', quote: '带好设备' }]);
+  for (const extra of ['""', '"  "', 'true', 'null', '$day', '"原句", "另一个"', JSON.stringify('a'.repeat(241))]) {
+    assert.equal(inspectProgram(withSource(extra)), null, extra);
+  }
+});
+
+test('inline notes share the SDK selector and cannot add controls, sources or actions', () => {
+  const make = (at: number, note: string) => parseViews({
+    version: 1, kind: 'rule-sandbox', template: 'calculation', title: '对照',
+    params: [{ id: 't', label: '时间', min: -3, max: 10, value: 2 }],
+    views: ['甲', '乙', '丙', '丁'].map((label, i) => ({ label, axis: 't',
+      note: i === 0 ? note : { param: 't', at, below: '提前', equal: '准时', above: '迟到' },
+      steps: [{ id: 'out', label: '读数', op: 'mul', args: ['t', i + 1] }] })),
+    sources: [{ path: 'wiki/路线.md' }],
+  })!;
+  for (const at of [-1.5, 0, 1e-7]) {
+    const group = make(at, '把 "乙" 与甲比较。');
+    const code = defaultPanel(group);
+    const profile = inspectProgram(code, false, group);
+    assert.deepEqual(profile?.initial, { $view: '甲' }, code);
+    assert.deepEqual(profile?.inputKeys, ['$t']);
+    assert.deepEqual(profile?.sources, group.spec.sources);
+    assert.equal(code.match(/^\$t = 0$/gm)?.length, 1);
+  }
+  for (const note of ['</a>', '[跳转](https://example.org)', '<img src=x>']) {
+    const group = make(0, note);
+    assert.equal(inspectProgram(defaultPanel(group), false, group), null);
+  }
+  const crafted = make(0, '"), Source("other.md"), Checkbox($bad, "x"), Text("');
+  const checked = inspectProgram(defaultPanel(crafted), false, crafted);
+  if (checked) {
+    assert.deepEqual(checked.initial, { $view: '甲' });
+    assert.deepEqual(checked.sources, crafted.spec.sources);
   }
 });
 

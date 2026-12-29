@@ -11,7 +11,7 @@ import { CodeBlock } from './CodeBlock';
 import { QuizCard } from './QuizCard';
 import { SandboxCard } from './SandboxCard';
 import { TrialVaultContext } from './trialMemory';
-import { detachOpenUI, parseChatSandbox, type ChatSandbox } from './openui/experiment';
+import { detachOpenUI, openUIEnabled, parseChatSandbox, type ChatSandbox } from './openui/experiment';
 import { OpenUIBlock } from './openui/OpenUIBlock';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { useI18n } from '../i18n';
@@ -92,8 +92,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   // quiz / rule-sandbox 围栏可能出现在最后一个工具之前（模型出题/演示后又读了
   // 一次文件）：splitMessageParts 会把这段归入过程叙事，WorkBlock 又把闭合围栏
   // 剥掉 —— 不在这里捞出来，卡片就从活动会话里消失，直到整页刷新才回来。
-  // 运行中不捞（此围栏还在流式增长，WorkBlock 显示占位），结束后一次性提升为
-  // 消息级卡片。
+  // 题卡和普通沙盒仍等回答结束。图文联动在完整、通过校验后即可在本地操作。
   const processQuizSegments = useMemo(
     () => (message.streaming
       ? []
@@ -104,11 +103,11 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     [message.streaming, displayProcess],
   );
   const processSandboxSegments = useMemo(
-    () => (message.streaming
+    () => (message.streaming && !(openUIEnabled && displayProcess.includes('"views"'))
       ? []
       : splitContent(displayProcess).filter(
         (seg): seg is Extract<ReturnType<typeof splitContent>[number], { type: 'sandbox' }> =>
-          seg.type === 'sandbox' && seg.complete,
+          seg.type === 'sandbox' && seg.complete && (!message.streaming || seg.raw.includes('"views"')),
       )),
     [message.streaming, displayProcess],
   );
@@ -132,8 +131,17 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   const answerSandbox = segments.find(seg => seg.type === 'sandbox');
   const pair = final.paired && !processSandboxSegments.length ? answerSandbox
     : live.paired && !answerSandbox ? processSandboxSegments[0] : undefined;
-  const parsedPair = !message.streaming && panels.length === 1 && pair ? sandboxes.get(pair.raw) : undefined;
-  const linked = parsedPair?.ok && parsedPair.sandbox.template === 'calculation' ? pair : undefined;
+  const parsedPair = panels.length === 1 && pair ? sandboxes.get(pair.raw) : undefined;
+  const linked = parsedPair?.ok && parsedPair.sandbox.template === 'calculation' &&
+    (!message.streaming || parsedPair.group) ? pair : undefined;
+  // Keep one React slot when a complete graph moves from work into the answer,
+  // even if a trailing tool call changes which section owns it.
+  const processGraphs = processSandboxSegments.filter(seg => sandboxes.get(seg.raw)?.group);
+  // The selector may arrive before Calculation(). Do not briefly mount it as
+  // a second, independent control while the active graph is already usable.
+  const pendingPanel = message.streaming && live.pending && processGraphs.length > 0;
+  const visibleSegments = processGraphs.length ? [...processGraphs, ...segments] : segments;
+  let graphIndex = 0;
   const toolItems = useMemo(
     () => groupTools(message.tools || []),
     [message.tools]
@@ -185,7 +193,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         />
       ))}
 
-      {processSandboxSegments.map((seg, i) => (
+      {!message.streaming && processSandboxSegments.map((seg, i) => !sandboxes.get(seg.raw)?.group && (
         <SandboxCard
           key={`process-sandbox-${i}`}
           parsed={sandboxes.get(seg.raw)}
@@ -249,14 +257,14 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         </div>
       )}
 
-      {final.text && (
+      {(final.text || processGraphs.length > 0) && (
         <div
           className="assistant-prose"
           data-testid="assistant-prose"
           onClick={handleProseClick}
           role="presentation"
         >
-          {segments.map((seg, i) => {
+          {visibleSegments.map((seg, i) => {
             if (seg.type === 'text') {
               // 正文里的 ![alt](库内相对路径) 改写成 raw URL 才能加载（与 QuizCard、
               // KB 查看器同款规则）；无活跃库时保持原文。
@@ -281,13 +289,15 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
               );
             }
             if (seg.type === 'sandbox') {
+              const parsed = sandboxes.get(seg.raw);
+              const key = parsed?.group ? `graph-${graphIndex++}` : `answer-${i}`;
               return (
                 <SandboxCard
-                  parsed={sandboxes.get(seg.raw)}
+                  parsed={parsed}
                   panel={linked === seg ? panels[0].body : undefined}
-                  memory={{ message, slot: `answer-${i}` }}
+                  memory={{ message, slot: key }}
                   onAsk={askSandbox}
-                  key={i}
+                  key={key}
                   raw={seg.raw}
                   complete={seg.complete}
                   streaming={message.streaming}
@@ -302,7 +312,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         </div>
       )}
 
-      {!linked && panels.map((block, slot) => (
+      {!linked && !pendingPanel && panels.map((block, slot) => (
         <OpenUIBlock key={message.id + '-openui-' + slot} code={block.body}
           memory={{ message, slot }} complete={block.complete} streaming={message.streaming} onAsk={askSandbox} />
       ))}

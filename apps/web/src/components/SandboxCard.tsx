@@ -68,7 +68,8 @@ export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed, p
   }
 
   if (openUIEnabled && parsed.group) {
-    return <LinkedViews key={raw + panel} group={parsed.group} panel={panel} memory={memory} onAsk={onAsk} />;
+    // A later panel decorates the same views. Preserve the user's first drag.
+    return <LinkedViews key={raw} group={parsed.group} panel={panel} memory={memory} onAsk={onAsk} />;
   }
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，

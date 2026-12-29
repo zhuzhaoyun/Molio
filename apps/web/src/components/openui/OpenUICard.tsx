@@ -113,7 +113,7 @@ function Card({ code, complete, streaming, replay, memory: slot, onAsk, profile,
   return <section data-chat-local="" className="sandbox-card openui-card" data-testid="openui-card">
     {controls()}
     {complete && !streaming && <div className="sandbox-footer">
-      <SandboxSources sources={sources} evidence={slot ?? null} />
+      <SandboxSources sources={sources} evidence={slot ?? null} collapsibleQuotes />
       {!!fields.length && <button type="button" className="sandbox-ask" data-testid="openui-reset"
         disabled={!changed} onClick={() => resetFields(true)}>
         {t(replay ? 'sandbox.trialRestore' : 'sandbox.reset')}

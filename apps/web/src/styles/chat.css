@@ -2508,6 +2508,21 @@
 .sandbox-views .openui-intelligent-card.openui-intelligent-flow { padding: 14px 16px; }
 .sandbox-views .openui-intelligent-card.openui-intelligent-flow > * + * { margin-top: 8px; }
 .sandbox-views .sandbox-controls { margin-top: 8px; }
+.sandbox-views .sandbox-view-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sandbox-view-readings > div { flex: 1 1 112px; min-width: 0; }
+.sandbox-view-readings dt { color: var(--text-muted); font-size: 12px; }
+.sandbox-view-readings dd { margin: 2px 0 0; }
+.sandbox-view-readings [aria-current] dd { color: var(--accent); font-weight: 600; }
 .sandbox-view-actions {
   display: flex;
   align-items: baseline;

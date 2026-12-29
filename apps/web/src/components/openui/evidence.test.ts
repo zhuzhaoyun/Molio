@@ -41,6 +41,22 @@ test('one successful command can read several documents without pooling their qu
   assert.equal(await checkDocument('wiki/A.md', ['first', 'second'], receipts, lookup), 'unconfirmed');
 });
 
+test('a partial plain-text source needs matching evidence in the result and in the current file', async () => {
+  const path = 'raw/reference.txt';
+  const result = '一段已经读到的原文';
+  const receipts = readDocuments([{ ...read, name: 'Bash',
+    input: { command: `/bin/zsh -lc "sed -n '10,12p' ${path}"` }, result }], '/kb');
+  const lookup = async () => ({ path, content: '文档开头\n' + result + '\n未被读取的段落' });
+  assert.equal(await checkDocument(path, [result], receipts, lookup), 'quoted');
+  assert.equal(await checkDocument(path, [], receipts, lookup), 'unconfirmed');
+  assert.equal(await checkDocument(path, ['未被读取的段落'], receipts, lookup), 'unconfirmed');
+  assert.equal(await checkDocument(path, [result], receipts,
+    async () => ({ path, content: '已修改' })), 'unconfirmed');
+  for (const name of ['../other.txt', '/kb2/out.txt', '.molio/wiki-build/notes.txt', 'raw/*.txt', 'raw/pic.png']) {
+    assert.equal(readDocuments([{ ...read, input: name }], '/kb').size, 0, name);
+  }
+});
+
 test('a shell path alone is not proof that a document was returned', async () => {
   const receipts = readDocuments([{ ...read, name: 'Bash',
     input: { command: 'cat wiki/A.md wiki/B.md' }, result: 'first document\n' }], '/kb');

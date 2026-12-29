@@ -28,8 +28,8 @@ export function parameterText(p: SandboxParam, value: number) {
   return p.options?.find(o => o.value === value)?.label ?? String(value) + (p.unit ?? '');
 }
 
-export function displayAmount(value: Decimal) {
-  const rounded = value.toSignificantDigits(12);
+export function displayAmount(value: Decimal, digits = 12) {
+  const rounded = value.toSignificantDigits(digits);
   return (rounded.eq(value) ? '' : '≈ ') + rounded.toString();
 }
 
