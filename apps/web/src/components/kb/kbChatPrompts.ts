@@ -1,4 +1,5 @@
 // apps/web/src/components/kb/kbChatPrompts.ts
+import { WIKI_QUERY_DIRECTIVE } from '@molio/contracts';
 import type { ChatSessionMode } from '../../stores/kbChatSessionsStore';
 
 const WIKI_PROMPTS: Record<'build' | 'lint', string> = {
@@ -12,6 +13,15 @@ function WIKI_INGEST_PROMPT(filePath: string, isDirectory = false): string {
   }
   return `用 wiki-ingest skill 把这个文件加入 Wiki：${filePath}`;
 }
+
+/** 已下线的旧版触发语（按下线时间倒序）。仅用于识别/剥离历史会话消息里的残留前缀。 */
+const LEGACY_WIKI_QUERY_DIRECTIVES = [
+  '（知识库问答：若问题涉及本库主题，先用 wiki-query skill 检索相关页面再回答；明显无关的通用问题直接回答，无需检索。答案直接给内容，不要以检索过程或「本库没有收录」开场）',
+  // #369（2026-10-26）引入的条件式，本文案替换前的版本
+  '（知识库问答：若问题涉及本库内容，请先用 wiki-query skill 读 wiki/INDEX.md 检索相关页面，基于库内材料回答；与本库明显无关的通用问题（如闲聊、天气）可直接回答，无需检索）',
+  // 2026-10-24 之前的无条件版
+  '（知识库问答：请用 wiki-query skill，先读 wiki/INDEX.md 检索相关页面再回答，不要凭训练记忆作答）',
+];
 
 /**
  * qa 模式确定性触发：KB 问答面板里用户输入的问题包一层显式触发语，确保涉及库
@@ -31,18 +41,6 @@ function WIKI_INGEST_PROMPT(filePath: string, isDirectory = false): string {
  * 这是主界面的双保险之一——vault 的 .claude/CLAUDE.md 还有一条常驻 wiki-query 规则
  * （skill-installer 注入）覆盖通用/微信场景；此处针对专用 KB 问答面板再加确定性触发。
  */
-const WIKI_QUERY_DIRECTIVE =
-  '（知识库问答：Molio 使用问题先用 molio-doc，涉及本库主题先用 wiki-query，明显无关无需检索。直接回答，不要以检索过程或「本库没有收录」开场）';
-
-/** 已下线的旧版触发语（按下线时间倒序）。仅用于识别/剥离历史会话消息里的残留前缀。 */
-const LEGACY_WIKI_QUERY_DIRECTIVES = [
-  '（知识库问答：若问题涉及本库主题，先用 wiki-query skill 检索相关页面再回答；明显无关的通用问题直接回答，无需检索。答案直接给内容，不要以检索过程或「本库没有收录」开场）',
-  // #369（2026-10-26）引入的条件式，本文案替换前的版本
-  '（知识库问答：若问题涉及本库内容，请先用 wiki-query skill 读 wiki/INDEX.md 检索相关页面，基于库内材料回答；与本库明显无关的通用问题（如闲聊、天气）可直接回答，无需检索）',
-  // 2026-10-24 之前的无条件版
-  '（知识库问答：请用 wiki-query skill，先读 wiki/INDEX.md 检索相关页面再回答，不要凭训练记忆作答）',
-];
-
 export function WIKI_QUERY_TRIGGER(question: string): string {
   return `${WIKI_QUERY_DIRECTIVE}\n${question}`;
 }

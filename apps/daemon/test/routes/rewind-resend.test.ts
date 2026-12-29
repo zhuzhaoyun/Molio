@@ -12,15 +12,15 @@ import { closeDatabase, openDatabase, upsertMessage, createDesktopConversation, 
 import type { ChatMessage, RewindResendResponse } from '@molio/contracts';
 
 class MockRunManager {
-  readonly calls: Array<{ op: string; agentId?: string; message?: string; history?: ChatMessage[]; cwd?: string; model?: string }> = [];
+  readonly calls: Array<{ op: string; agentId?: string; message?: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string }> = [];
   readonly cancelled: string[] = [];
   private terminal = new Set<string>();
   private contexts = new Map<string, { agentId: string; conversationId: string | null }>();
   /** Stored onTurnComplete callbacks for runs registered via registerDeferredRun. */
   private deferredCallbacks = new Map<string, (text: string, rid: string) => void>();
 
-  createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; model?: string; onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void }): Promise<string> {
-    this.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message, history: opts.history, cwd: opts.cwd, model: opts.model });
+  createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string; onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void }): Promise<string> {
+    this.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message, history: opts.history, cwd: opts.cwd, model: opts.model, openUIVersion: opts.openUIVersion });
     const runId = `run-${this.calls.length}`;
     this.contexts.set(runId, { agentId: opts.agentId, conversationId: null });
     // simulate immediate turn completion → persist assistant reply
@@ -77,7 +77,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  async function postRewind(convId: string, body: { newContent: string; agentId?: string; cwd?: string; model?: string }) {
+  async function postRewind(convId: string, body: { newContent: string; agentId?: string; cwd?: string; openUIVersion?: number; model?: string }) {
     const res = await app.request(`/api/conversations/${convId}/rewind-resend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -109,6 +109,16 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     const msgs = listMessages(db, conv.id).map((m) => m.content);
     assert.equal(listMessages(db, conv.id).at(-1)?.runId, body.runId);
     assert.deepEqual(msgs, ['q1', 'a1', 'q2', 'reply-1']);
+  });
+
+  it('uses the current client capability when regenerating, without persisting it', async () => {
+    const conv = createDesktopConversation(db, 't');
+    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+    upsertMessage(db, conv.id, mkMsg('assistant', 'a1', 'run-old'));
+    const { status } = await postRewind(conv.id, { newContent: 'q2', agentId: 'codex', openUIVersion: 1 });
+    assert.equal(status, 200);
+    assert.equal(runManager.calls.at(-1)?.openUIVersion, 1);
+    assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['q2', 'reply-1']);
   });
 
   it('passes body.model through to runManager.createRun', async () => {

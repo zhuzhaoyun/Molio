@@ -43,10 +43,10 @@ export function useFileNavigation() {
   }, []);
 
   const openFile = useCallback(
-    (vaultId: string, filePath: string) => {
+    (vaultId: string, filePath: string, options?: { focusReader?: boolean }) => {
       const nav = buildNavState(vaultId, filePath);
       if (nav) {
-        navigate(nav.route, { state: nav.state });
+        navigate(nav.route, { state: options?.focusReader ? { ...nav.state, focusReader: true } : nav.state });
       }
     },
     [navigate],

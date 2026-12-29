@@ -43,7 +43,7 @@ export interface Reading {
 
 // Preserve decimal results between steps. Only round the displayed value.
 // Undefined results propagate through dependents, never through unrelated rows.
-export function calculate(model: CalculationSandbox, values: Values): Reading[] {
+export function calculate(model: CalculationSandbox, values: Values, onDivisor?: (sign: number) => void): Reading[] {
   const amounts = new Map<string, Decimal>();
   const labels = new Map<string, string>();
   for (const p of model.params) {
@@ -55,6 +55,9 @@ export function calculate(model: CalculationSandbox, values: Values): Reading[] 
   return model.steps.map(step => {
     const [a, b] = step.args.map(amount);
     const [left, right] = step.args.map(label);
+    // The plot can detect a pole between two valid samples without
+    // implementing a second arithmetic evaluator.
+    if (onDivisor && step.op === 'div') onDivisor(b ? b.comparedTo(0) : 0);
     const op = symbols[step.op];
     const formula = step.op === 'min' || step.op === 'max'
       ? op + '(' + left + ', ' + right + ')' : left + ' ' + op + ' ' + right;
