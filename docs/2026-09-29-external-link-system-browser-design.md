@@ -29,9 +29,10 @@
 - `isExternalHttpUrl(href, currentOrigin)`：纯函数，仅当 URL 可解析、协议为
   http/https、且 origin 与当前页面不同才判为外部链接（同源、相对、锚点与
   mailto/tel/molio:// 等协议不走这个处理器，浏览器按默认行为处理）。
-- `installExternalLinkHandler()`：在 document 上挂委托 click 监听，命中
-  外部 `<a href>` 时 `preventDefault()` + `window.open(url, '_blank')`
-  并在拿到句柄后置 `opened.opener = null`。
+- `installExternalLinkHandler()` 在 document 上监听点击。已使用 `target="_blank"`
+  且未显式请求 `rel="opener"` 的链接交给浏览器原生打开，保留 `noreferrer`
+  和 `referrerpolicy`。其他普通外链通过 `preventDefault()` 和
+  `window.open(url, '_blank')` 打开，拿到句柄后置 `opened.opener = null`。
 
 `App.tsx` 根部 useEffect 挂载一次。效果：
 
@@ -41,8 +42,9 @@
 
 ### Desktop 层（兜底）
 
-`apps/desktop/src/main.js` 在 `setWindowOpenHandler` 旁新增
-`will-navigate` 监听（优先读取 `event.url`，兼容第二位置参数兜底），判定逻辑抽在
+`apps/desktop/src/main.js` 通过 `external-links.js` 注册 `setWindowOpenHandler`
+和 `will-navigate`。两者共用同一个打开函数，系统拒绝打开时记录警告，应用窗口保留。
+`will-navigate` 优先读取 `event.url`，兼容第二位置参数兜底。判定逻辑抽在
 `apps/desktop/src/navigation-policy.js`（纯函数，便于单测）：拦截一切 web 层没拦到的
 原地导航（如程序化的 `location.assign`）。仅应用 origin（生产 = daemon origin，dev = vite :5173）
 原地导航；http(s) 交给系统浏览器，mailto/tel 交给系统邮件客户端 / 电话应用（`shell.openExternal`
@@ -71,17 +73,16 @@ Molio 标签页不动。
 
 - `apps/web/e2e/external-links.spec.ts`（P0）：点击 KB 外链 → 断言弹出
   新页面（Playwright popup）且当前页停留 /knowledge；同源相对链接不弹新
-  页面。跨源目标是 spec 内临时起的本地 HTTP 服务，不依赖外网。这条证明
-  web 层不再原地导航；Electron 的 `setWindowOpenHandler` → 系统浏览器
-  这一段目前只有 `window-open-handler.test.js` 的结构断言 + 手工验证，
-  没有行为级自动化（要断言 `shell.openExternal` 得先在壳里做依赖注入）。
+  页面。临时 HTTP 服务还验证知识库来源链接的请求没有 `Referer`。
+- `apps/desktop/test/window-open-handler.test.js` 验证 COSE 桥接页只交给系统一次，
+  同步抛错或异步拒绝时均记录一次错误，且同步拒绝创建 Electron 子窗口。
 - `apps/web/src/utils/externalLinks.test.ts`：跨源/同源/相对/锚点/非 http
   协议/非法输入的分类单测。
 - `apps/desktop/test/will-navigate-handler.test.js`：直接喂 URL 断言
   `decideNavigation` 的分类（外链 / 应用 origin / file: / mailto / tel /
   javascript: / data: / molio:// / 非法输入）与 `shouldClearReadiness`
-  的清空条件，另有两项接线检查（will-navigate 先 `preventDefault()` 再外发；
-  did-start-navigation 先判定再清 readiness）。
+  的清空条件。模拟 `will-navigate` 事件验证先阻止原地导航再外发，系统打开失败时
+  错误被捕获。另检查 `did-start-navigation` 先判定再清 readiness。
 - `apps/web/src/utils/externalLinks.test.ts` 另覆盖 `shouldHandleExternalClick`
   （修饰键 / 非左键点击不接管）。
 

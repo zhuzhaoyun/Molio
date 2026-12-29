@@ -18,7 +18,8 @@ import { CappedBuffer } from './capped-buffer.js';
 import { createVaultRecency } from './vault-recency.js';
 import { createRendererReadiness } from './renderer-readiness.js';
 import { createRevealGate, createLoadWatchdog, APP_LOAD_REVEAL_TIMEOUT_MS, APP_LOAD_TIMEOUT_MS } from './window-reveal.js';
-import { decideNavigation, shouldClearReadiness } from './navigation-policy.js';
+import { shouldClearReadiness } from './navigation-policy.js';
+import { registerExternalLinkHandlers } from './external-links.js';
 
 const errMsg = (err) => (err instanceof Error ? err.message : String(err));
 
@@ -599,34 +600,10 @@ function createWindow({ url = '' } = {}) {
     log('warn', 'main', `renderer process gone (${details?.reason ?? 'unknown'}) — readiness cleared`);
   });
 
-  // Intercept window.open() — open in system browser instead of Electron
-  // This is critical for the COSE publish flow: the bridge page must run
-  // in the user's real Chrome (where the COSE extension is installed),
-  // not in Electron's embedded Chromium.
-  win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    shell.openExternal(targetUrl);
-    return { action: 'deny' };
-  });
-
-  // Intercept in-place navigation to external sites. The web layer already
-  // routes external link clicks through window.open(), but anything it misses
-  // (a plain <a href> without target=_blank, a programmatic location.assign)
-  // would otherwise replace the app window with the external page and leave
-  // the user stranded outside Molio. Only the app origins (APP_ORIGINS) may
-  // navigate in place; http(s) and mailto/tel go to the system (browser / mail
-  // client); other schemes (including file:) are blocked without being handed
-  // to the OS (see navigation-policy.js). loadFile() for the error page does
-  // not emit will-navigate, so blocking file: does not affect it.
-  win.webContents.on('will-navigate', (event, legacyUrl) => {
-    const targetUrl = event?.url ?? legacyUrl;
-    const decision = decideNavigation(targetUrl, APP_ORIGINS);
-    if (decision === 'allow') return;
-    event.preventDefault();
-    if (decision === 'external') {
-      shell.openExternal(targetUrl).catch((err) => {
-        log('warn', 'main', `openExternal failed for ${targetUrl}: ${errMsg(err)}`);
-      });
-    }
+  registerExternalLinkHandlers(win.webContents, {
+    shell,
+    appOrigins: APP_ORIGINS,
+    onError: (err) => log('warn', 'main', `openExternal failed: ${errMsg(err)}`),
   });
 
   // Record the vault in the URL on ANY navigation: full loads (did-navigate —
