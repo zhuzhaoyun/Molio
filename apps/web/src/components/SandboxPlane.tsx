@@ -26,6 +26,7 @@ interface Props {
   points: Point[];
   initial: Point[];
   compare: boolean;
+  resultFirst?: boolean;
   onMove: (points: Point[]) => void;
 }
 
@@ -39,7 +40,7 @@ function outline(points: Point[]) {
     : <circle cx={points[0][0] * unit} cy={-points[0][1] * unit} r={distance(points[0], points[1]) * unit} />;
 }
 
-export function SandboxPlane({ shape, points, initial, compare, onMove }: Props) {
+export function SandboxPlane({ shape, points, initial, compare, resultFirst, onMove }: Props) {
   const { t } = useI18n();
   const grid = useId();
   const hint = useId();
@@ -96,8 +97,7 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
   ];
   const mean = (axis: number) => points.reduce((sum, p) => sum + p[axis], 0) / points.length;
 
-  return (
-    <div className="sandbox-explorer sandbox-plane" data-testid="sandbox-plane">
+  const plot = (
       <div className="sandbox-graph">
         <svg ref={board} className={frame ? 'pyth-areas' : undefined} viewBox={view.join(' ')} width="100%" role="group"
           aria-label={t('sandbox.' + shape)} aria-describedby={hint} data-testid="sandbox-board">
@@ -159,6 +159,8 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
           })}
         </svg>
       </div>
+  );
+  const result = (
       <div className="plane-readings" data-testid="sandbox-readings" aria-live="polite">
         {right ? (
           <>
@@ -185,6 +187,10 @@ export function SandboxPlane({ shape, points, initial, compare, onMove }: Props)
         </>}
         <p id={hint}>{t(right ? 'sandbox.dragRight' : triangle ? 'sandbox.dragTriangle' : 'sandbox.dragCircle')} {t('sandbox.moveKeys')}</p>
       </div>
+  );
+  return (
+    <div className="sandbox-explorer sandbox-plane" data-testid="sandbox-plane" data-result-first={resultFirst || undefined}>
+      {resultFirst ? <>{result}{plot}</> : <>{plot}{result}</>}
     </div>
   );
 }
