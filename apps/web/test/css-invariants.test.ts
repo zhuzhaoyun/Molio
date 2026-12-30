@@ -31,27 +31,226 @@ function collectFilesRecursive(dir: string, ext: string, skipDirs: ReadonlySet<s
   return out.sort();
 }
 
-// 从 apps/web/src 下全部 .tsx 组件中提取挂载在原生 <select className=...> 上的静态类名集合（带前导 '.'）。
-function collectSelectClassesFromTsx(srcDir: string): Set<string> {
-  const classes = new Set<string>();
-  const tsxFiles = collectFilesRecursive(srcDir, '.tsx', new Set(['vendor', 'e2e']));
-  for (const file of tsxFiles) {
-    const text = readFileSync(file, 'utf8');
-    for (const tagMatch of text.matchAll(/<select\b[\s\S]*?>/g)) {
-      const tag = tagMatch[0];
-      for (const clsAttr of tag.matchAll(/className\s*=\s*(?:"([^"]+)"|'([^']+)'|\{`([^`]+)`\}|\{"([^"]+)"\}|\{'([^']+)'\})/g)) {
-        const raw = (clsAttr[1] ?? clsAttr[2] ?? clsAttr[3] ?? clsAttr[4] ?? clsAttr[5] ?? '').replace(/\$\{[^}]*\}/g, ' ');
-        for (const token of raw.split(/\s+/)) {
-          const clean = token.trim().toLowerCase();
-          if (/^[a-z0-9_-]+$/.test(clean)) classes.add(`.${clean}`);
+function skipJsTemplateLiteral(text: string, openTickIdx: number): number {
+  let i = openTickIdx + 1;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') return i + 1;
+    if (ch === '$' && text[i + 1] === '{') {
+      i = skipJsExpression(text, i + 1);
+      continue;
+    }
+    i++;
+  }
+  return i;
+}
+
+function skipJsExpression(text: string, openBraceIdx: number): number {
+  let i = openBraceIdx + 1;
+  let depth = 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i]!;
+    if (ch === '/' && text[i + 1] === '/') {
+      i += 2;
+      while (i < text.length && text[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
+      if (i < text.length) i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < text.length) {
+        if (text[i] === '\\' && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i = skipJsTemplateLiteral(text, i);
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    i++;
+  }
+  return i;
+}
+
+/**
+ * 按引号与 `{...}` 表达式深度扫描 JSX 开始标签的真正闭合 `>`（避免 `onChange={(e) => ...}` 提前截断）。
+ * 若顶层遇到 `;` 或 `<`（非 JSX 标签，如泛型/比较表达式），返回 `-1`。
+ */
+function findJsxOpeningTagEnd(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '>') return i;
+    if (ch === ';' || ch === '<') return -1;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < text.length && text[i] !== quote) i++;
+      if (i < text.length) i++;
+      continue;
+    }
+    if (ch === '{') {
+      i = skipJsExpression(text, i);
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
+function stripTemplateInterpolations(tplInner: string): string {
+  let out = '';
+  let i = 0;
+  while (i < tplInner.length) {
+    const ch = tplInner[i]!;
+    if (ch === '\\' && i + 1 < tplInner.length) {
+      out += ch + tplInner[i + 1]!;
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && tplInner[i + 1] === '{') {
+      out += ' ';
+      i = skipJsExpression(tplInner, i + 1);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function pushStaticClassTokens(raw: string, out: string[]): void {
+  for (const token of raw.split(/\s+/)) {
+    const clean = token.trim().toLowerCase();
+    if (/^[a-z0-9_-]+$/.test(clean)) out.push(`.${clean}`);
+  }
+}
+
+function extractTopLevelClassNames(tagBody: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < tagBody.length) {
+    const ch = tagBody[i]!;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < tagBody.length && tagBody[i] !== quote) i++;
+      if (i < tagBody.length) i++;
+      continue;
+    }
+    if (ch === '{') {
+      i = skipJsExpression(tagBody, i);
+      continue;
+    }
+    if (
+      tagBody.startsWith('className', i) &&
+      (i === 0 || !/[a-zA-Z0-9_$-]/.test(tagBody[i - 1]!)) &&
+      !/[a-zA-Z0-9_$-]/.test(tagBody[i + 9] ?? '')
+    ) {
+      let j = i + 9;
+      while (j < tagBody.length && /\s/.test(tagBody[j]!)) j++;
+      if (tagBody[j] === '=') {
+        j++;
+        while (j < tagBody.length && /\s/.test(tagBody[j]!)) j++;
+        const vch = tagBody[j];
+        if (vch === '"' || vch === "'") {
+          const end = tagBody.indexOf(vch, j + 1);
+          if (end !== -1) {
+            pushStaticClassTokens(tagBody.slice(j + 1, end), out);
+            i = end + 1;
+            continue;
+          }
+        } else if (vch === '{') {
+          const end = skipJsExpression(tagBody, j);
+          const expr = tagBody.slice(j + 1, end - 1).trim();
+          if (
+            (expr.startsWith('"') && expr.endsWith('"') && expr.length >= 2) ||
+            (expr.startsWith("'") && expr.endsWith("'") && expr.length >= 2)
+          ) {
+            pushStaticClassTokens(expr.slice(1, -1), out);
+          } else if (expr.startsWith('`') && skipJsTemplateLiteral(expr, 0) === expr.length) {
+            pushStaticClassTokens(stripTemplateInterpolations(expr.slice(1, -1)), out);
+          }
+          i = end;
+          continue;
         }
       }
     }
+    i++;
   }
-  return classes;
+  return out;
 }
 
-const KNOWN_TSX_SELECT_CLASSES = collectSelectClassesFromTsx(WEB_SRC_DIR);
+export interface TsxSelectClassSets {
+  /** 仅出现在原生 `<select>` 标签、未出现在任何非 `<select>` 标签上的静态类名（带前导 '.'）。 */
+  selectClasses: Set<string>;
+  /** 仅出现在非 `<select>` 标签、从未出现在 `<select>` 标签上的静态类名（带前导 '.'）。 */
+  nonSelectOnlyClasses: Set<string>;
+}
+
+/** 从一组 TSX 源码中提取 `<select>` 专有类名，并排除非 `<select>` 标签出现过的共享或容器类名。 */
+export function collectSelectClassesFromTsxSources(sources: readonly string[]): TsxSelectClassSets {
+  const selectRaw = new Set<string>();
+  const nonSelectRaw = new Set<string>();
+
+  for (const text of sources) {
+    for (const m of text.matchAll(/<([a-zA-Z][a-zA-Z0-9_.-]*)(?=[\s/>])/g)) {
+      const idx = m.index ?? 0;
+      if (idx > 0 && /[a-zA-Z0-9_$)\]]/.test(text[idx - 1]!)) continue;
+      const tagName = m[1]!;
+      const bodyStart = idx + 1 + tagName.length;
+      const tagEnd = findJsxOpeningTagEnd(text, bodyStart);
+      if (tagEnd === -1) continue;
+
+      const classNames = extractTopLevelClassNames(text.slice(bodyStart, tagEnd));
+      if (classNames.length === 0) continue;
+
+      const target = tagName === 'select' ? selectRaw : nonSelectRaw;
+      for (const cls of classNames) target.add(cls);
+    }
+  }
+
+  const selectClasses = new Set<string>();
+  for (const cls of selectRaw) {
+    if (!nonSelectRaw.has(cls)) selectClasses.add(cls);
+  }
+  const nonSelectOnlyClasses = new Set<string>();
+  for (const cls of nonSelectRaw) {
+    if (!selectRaw.has(cls)) nonSelectOnlyClasses.add(cls);
+  }
+  return { selectClasses, nonSelectOnlyClasses };
+}
+
+// 从 apps/web/src 下全部 .tsx 组件中提取原生 <select> 专有静态类名，并记录非 <select> 专有类名以防误伤。
+function collectSelectClassesFromTsx(srcDir: string): TsxSelectClassSets {
+  const tsxFiles = collectFilesRecursive(srcDir, '.tsx', new Set(['vendor', 'e2e']));
+  return collectSelectClassesFromTsxSources(tsxFiles.map((file) => readFileSync(file, 'utf8')));
+}
+
+const {
+  selectClasses: KNOWN_TSX_SELECT_CLASSES,
+  nonSelectOnlyClasses: KNOWN_TSX_NON_SELECT_ONLY_CLASSES,
+} = collectSelectClassesFromTsx(WEB_SRC_DIR);
 
 export interface CssDeclaration {
   prop: string;
@@ -179,7 +378,6 @@ function lineAtOffset(lineStarts: number[], offset: number): number {
 }
 
 function parseDeclarationSegment(
-  rawCss: string,
   maskedCss: string,
   segStart: number,
   segEnd: number,
@@ -195,7 +393,7 @@ function parseDeclarationSegment(
     if (s >= end) return;
     const colonOffset = maskedCss.indexOf(':', s);
     if (colonOffset === -1 || colonOffset >= end) return;
-    const prop = rawCss.slice(s, colonOffset).trim().toLowerCase();
+    const prop = maskedCss.slice(s, colonOffset).trim().toLowerCase();
     // Ignore accidental selector fragments without a valid CSS property token
     if (!/^[a-z-]+$/.test(prop) && !prop.startsWith('--')) return;
     const value = maskedCss.slice(colonOffset + 1, end).trim();
@@ -268,7 +466,7 @@ export function parseCssRules(file: string, rawCss: string): CssRule[] {
         // Statement or direct declaration ending in `;`
         const header = masked.slice(cursor, nextSemi).trim();
         if (parentSelector && !header.startsWith('@')) {
-          directDecls.push(...parseDeclarationSegment(rawCss, masked, cursor, nextSemi, lineStarts));
+          directDecls.push(...parseDeclarationSegment(masked, cursor, nextSemi, lineStarts));
         }
         cursor = nextSemi + 1;
         continue;
@@ -276,13 +474,12 @@ export function parseCssRules(file: string, rawCss: string): CssRule[] {
 
       if (nextOpen === -1) {
         if (parentSelector) {
-          directDecls.push(...parseDeclarationSegment(rawCss, masked, cursor, end, lineStarts));
+          directDecls.push(...parseDeclarationSegment(masked, cursor, end, lineStarts));
         }
         break;
       }
 
       const header = masked.slice(cursor, nextOpen).trim();
-      const headerLine = lineAtOffset(lineStarts, cursor);
       const closeIdx = findMatchingBrace(nextOpen, end);
 
       if (header.startsWith('@')) {
@@ -337,15 +534,15 @@ function extractSubjectCompound(selectorBranch: string): string {
   return s.slice(lastSplit).trim();
 }
 
-/** 剥除复合选择器中某个伪类调用（如 `:not(...)` / `:has(...)`），保留其余部分。 */
-function stripFunctionalPseudo(compound: string, pseudoNames: readonly string[]): string {
+/** 剥除复合选择器中单冒号函数式伪类调用（若未传 `pseudoNames` 则剥除全部单冒号函数式伪类，保留 `::` 伪元素）。 */
+function stripFunctionalPseudo(compound: string, pseudoNames?: readonly string[]): string {
   let out = '';
   let i = 0;
   while (i < compound.length) {
-    if (compound[i] === ':') {
+    if (compound[i] === ':' && compound[i - 1] !== ':' && compound[i + 1] !== ':') {
       const rest = compound.slice(i);
       const m = /^:([a-z-]+)\(/i.exec(rest);
-      if (m && pseudoNames.includes(m[1]!.toLowerCase())) {
+      if (m && (!pseudoNames || pseudoNames.includes(m[1]!.toLowerCase()))) {
         let depth = 1;
         let k = i + m[0].length;
         while (k < compound.length && depth > 0) {
@@ -368,7 +565,7 @@ function extractIsWhereArgs(compound: string): string[] {
   const args: string[] = [];
   let i = 0;
   while (i < compound.length) {
-    if (compound[i] === ':') {
+    if (compound[i] === ':' && compound[i - 1] !== ':' && compound[i + 1] !== ':') {
       const m = /^:(?:is|where)\(/i.exec(compound.slice(i));
       if (m) {
         const argStart = i + m[0].length;
@@ -391,34 +588,45 @@ function extractIsWhereArgs(compound: string): string[] {
 
 const NON_CONTROL_SELECT_CLASSES = new Set(['.user-select', '.no-select']);
 
-function compoundTargetsSelect(rawCompound: string): boolean {
+export interface SelectTargetOptions {
+  knownSelectClasses?: ReadonlySet<string>;
+  knownNonSelectOnlyClasses?: ReadonlySet<string>;
+}
+
+function compoundTargetsSelect(
+  rawCompound: string,
+  knownSelectClasses: ReadonlySet<string>,
+  knownNonSelectOnlyClasses: ReadonlySet<string>,
+): boolean {
   if (!rawCompound) return false;
-  // Exclude pseudo-elements on non-select or select::after? Actually `background:` on `select` itself has no `::before`/`::after`.
   // Strip `:not(...)` and `:has(...)` first so `*:not(select)` or `.card:has(select)` don't misclassify the subject.
   const cleaned = stripFunctionalPseudo(rawCompound, ['not', 'has']);
 
-  // 1. Recursive `:is(...)` / `:where(...)` on the subject compound selector
+  // Strip remaining single-colon functional pseudo args & `[attr]` before checking pseudo-elements, tag, and class tokens
+  const surface = stripFunctionalPseudo(cleaned).replace(/\[[^\]]*\]/g, '');
+
+  // 1. Exclude pseudo-elements (`::before`, `::after`, `::part(...)`, legacy `:before`/`:after`),
+  //    including `:is(select, input)::before` — pseudo-elements don't carry base.css's `<select>` arrow.
+  if (/(?:::[a-z-]+|:(?:before|after|first-line|first-letter)(?![a-z0-9_-]))/i.test(surface)) {
+    return false;
+  }
+
+  // 2. Explicit element type selector at start of subject compound (`select` matches; non-`<select>` like `button`/`div` cannot)
+  const typeMatch = /^(?:[a-z0-9_-]+\||\*\|)?([a-z][a-z0-9_-]*)(?=$|[.#[:])/i.exec(surface);
+  if (typeMatch) {
+    return typeMatch[1]!.toLowerCase() === 'select';
+  }
+
+  // 3. Recursive `:is(...)` / `:where(...)` on the subject compound selector
   for (const inner of extractIsWhereArgs(cleaned)) {
-    if (targetsSelectElement(inner)) return true;
+    if (targetsSelectElement(inner, { knownSelectClasses, knownNonSelectOnlyClasses })) return true;
   }
 
-  // Strip remaining parenthesized functional pseudo args & `[attr]` before checking tag/class tokens
-  const surface = stripFunctionalPseudo(cleaned, ['is', 'where', 'nth-child', 'nth-of-type', 'lang', 'dir'])
-    .replace(/\[[^\]]*\]/g, '');
-
-  // Ignore pseudo-element rules like `.foo-select::before` (pseudo-elements don't carry base.css select arrow)
-  if (/::[a-z-]+/i.test(surface)) return false;
-
-  // 2. `<select>` type selector at start of subject compound
-  if (/^(?:[a-z0-9_-]+\||\*\|)?select(?=$|[.#[:])/i.test(surface)) {
-    return true;
-  }
-
-  // 3. Explicit `*-select` / `*__select` control class or TSX-discovered `<select className=...>` class on subject
+  // 4. Explicit `*-select` / `*__select` control class or TSX-discovered `<select className=...>` class on subject
   for (const m of surface.matchAll(/\.[a-z0-9_-]+/gi)) {
     const cls = m[0].toLowerCase();
-    if (NON_CONTROL_SELECT_CLASSES.has(cls)) continue;
-    if (cls.endsWith('-select') || cls.endsWith('__select') || KNOWN_TSX_SELECT_CLASSES.has(cls)) {
+    if (NON_CONTROL_SELECT_CLASSES.has(cls) || knownNonSelectOnlyClasses.has(cls)) continue;
+    if (cls.endsWith('-select') || cls.endsWith('__select') || knownSelectClasses.has(cls)) {
       return true;
     }
   }
@@ -427,10 +635,12 @@ function compoundTargetsSelect(rawCompound: string): boolean {
 }
 
 /** 判断逗号分隔的选择器列表中是否包含最终靶向 `<select>` 元素（或 `*-select` 下拉控件类）的分支。 */
-export function targetsSelectElement(selectorList: string): boolean {
+export function targetsSelectElement(selectorList: string, opts?: SelectTargetOptions): boolean {
+  const knownSelectClasses = opts?.knownSelectClasses ?? KNOWN_TSX_SELECT_CLASSES;
+  const knownNonSelectOnlyClasses = opts?.knownNonSelectOnlyClasses ?? KNOWN_TSX_NON_SELECT_ONLY_CLASSES;
   for (const branch of splitSelectorList(selectorList)) {
     const subject = extractSubjectCompound(branch);
-    if (compoundTargetsSelect(subject)) return true;
+    if (compoundTargetsSelect(subject, knownSelectClasses, knownNonSelectOnlyClasses)) return true;
   }
   return false;
 }
@@ -456,18 +666,68 @@ function stripCssVarCalls(input: string): string {
   return out;
 }
 
+function hslToRgb(hDeg: number, sPct: number, lPct: number): [number, number, number] {
+  const h = ((hDeg % 360) + 360) % 360;
+  const s = Math.min(100, Math.max(0, sPct)) / 100;
+  const l = Math.min(100, Math.max(0, lPct)) / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (h < 60) {
+    r1 = c;
+    g1 = x;
+  } else if (h < 120) {
+    r1 = x;
+    g1 = c;
+  } else if (h < 180) {
+    g1 = c;
+    b1 = x;
+  } else if (h < 240) {
+    g1 = x;
+    b1 = c;
+  } else if (h < 300) {
+    r1 = x;
+    b1 = c;
+  } else {
+    r1 = c;
+    b1 = x;
+  }
+  return [(r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255];
+}
+
+function parseAlpha(rawA: string | undefined): number {
+  if (!rawA) return 1;
+  return rawA.endsWith('%') ? parseFloat(rawA) / 100 : parseFloat(rawA);
+}
+
+function parseHueDegrees(rawNum: string, unit: string | undefined): number {
+  const num = parseFloat(rawNum);
+  switch (unit?.toLowerCase()) {
+    case 'rad':
+      return (num * 180) / Math.PI;
+    case 'grad':
+      return num * 0.9;
+    case 'turn':
+      return num * 360;
+    default:
+      return num;
+  }
+}
+
 export function isHardcodedLightBackgroundValue(rawVal: string): boolean {
-  const val = stripCssVarCalls(rawVal.replace(/!important/gi, '').trim().toLowerCase()).trim();
+  const val = stripCssVarCalls(rawVal.replace(/!\s*important/gi, '').trim().toLowerCase()).trim();
   if (!val) return false;
 
-  // Named light colors
-  if (/^(?:white|whitesmoke|snow|ivory|ghostwhite|floralwhite|aliceblue|seashell)$/.test(val)) {
+  // Named light colors (CSS token boundary so `white no-repeat` matches while `--white` / `off-white` / `url(white.svg)` do not)
+  if (/(?<![a-z0-9_/-])(?:white|whitesmoke|snow|ivory|ghostwhite|floralwhite|aliceblue|seashell)(?![a-z0-9_.-])/.test(val)) {
     return true;
   }
 
   // 3/4/6/8-digit hex light colors (#fff, #ffff, #ffffff, #ffffffff, #fafafa, #f8fafc, etc.)
-  const hexMatch = /#([0-9a-f]{3,8})(?![0-9a-f])/i.exec(val);
-  if (hexMatch) {
+  for (const hexMatch of val.matchAll(/#([0-9a-f]{3,8})(?![0-9a-f])/gi)) {
     const h = hexMatch[1]!.toLowerCase();
     let r = 0;
     let g = 0;
@@ -489,14 +749,29 @@ export function isHardcodedLightBackgroundValue(rawVal: string): boolean {
     }
   }
 
-  // rgb(255, 255, 255) / rgba(255, 255, 255, 0.9) / rgb(250 250 250 / 90%)
-  const rgbMatch = /rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})(?:\s*[,/]\s*([0-9.]+%?))?\s*\)/i.exec(val);
-  if (rgbMatch) {
-    const r = Number(rgbMatch[1]);
-    const g = Number(rgbMatch[2]);
-    const b = Number(rgbMatch[3]);
-    const rawA = rgbMatch[4];
-    const alpha = !rawA ? 1 : rawA.endsWith('%') ? parseFloat(rawA) / 100 : parseFloat(rawA);
+  // rgb(255, 255, 255) / rgba(255, 255, 255, 0.9) / rgb(250 250 250 / 90%) / rgb(100% 100% 100%)
+  const rgbRe =
+    /rgba?\(\s*((?:\d+(?:\.\d+)?|\.\d+)%?)\s*(?:,\s*|\s+)((?:\d+(?:\.\d+)?|\.\d+)%?)\s*(?:,\s*|\s+)((?:\d+(?:\.\d+)?|\.\d+)%?)(?:\s*(?:,|\/)\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)/gi;
+  for (const rgbMatch of val.matchAll(rgbRe)) {
+    const parseChannel = (token: string) => (token.endsWith('%') ? parseFloat(token) * 2.55 : parseFloat(token));
+    const r = parseChannel(rgbMatch[1]!);
+    const g = parseChannel(rgbMatch[2]!);
+    const b = parseChannel(rgbMatch[3]!);
+    const alpha = parseAlpha(rgbMatch[4]);
+    if (r >= 240 && g >= 240 && b >= 240 && alpha >= 0.5) {
+      return true;
+    }
+  }
+
+  // hsl(0 0% 100%) / hsla(210deg, 20%, 98%, 0.9) / hsl(0 0% 96% / 80%)
+  const hslRe =
+    /hsla?\(\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)?\s*(?:,\s*|\s+)((?:\d+(?:\.\d+)?|\.\d+)%?)\s*(?:,\s*|\s+)((?:\d+(?:\.\d+)?|\.\d+)%?)(?:\s*(?:,|\/)\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)/gi;
+  for (const hslMatch of val.matchAll(hslRe)) {
+    const h = parseHueDegrees(hslMatch[1]!, hslMatch[2]);
+    const s = parseFloat(hslMatch[3]!);
+    const l = parseFloat(hslMatch[4]!);
+    const alpha = parseAlpha(hslMatch[5]);
+    const [r, g, b] = hslToRgb(h, s, l);
     if (r >= 240 && g >= 240 && b >= 240 && alpha >= 0.5) {
       return true;
     }
@@ -505,14 +780,18 @@ export function isHardcodedLightBackgroundValue(rawVal: string): boolean {
   return false;
 }
 
-export function collectSelectCssViolations(file: string, rawCss: string): {
+export function collectSelectCssViolations(
+  file: string,
+  rawCss: string,
+  opts?: SelectTargetOptions,
+): {
   shorthand: string[];
   lightBg: string[];
 } {
   const shorthand: string[] = [];
   const lightBg: string[] = [];
   for (const rule of parseCssRules(file, rawCss)) {
-    if (!targetsSelectElement(rule.selector)) continue;
+    if (!targetsSelectElement(rule.selector, opts)) continue;
     const normSel = rule.selector.replace(/\s+/g, ' ');
     for (const d of rule.declarations) {
       if (d.prop === 'background') {
@@ -570,6 +849,15 @@ describe('CSS select 样式结构不变量', () => {
       ['8-digit #ffffffff hex', `.custom-select { background-color: #ffffffff; }`, 'lightBg'],
       ['#fafafa light gray hex', `select { background-color: #fafafa; }`, 'lightBg'],
       ['rgb(255, 255, 255)', `select { background-color: rgb(255, 255, 255); }`, 'lightBg'],
+      ['property with inline comment before colon', `select { background /* note */ : var(--bg); }`, 'shorthand'],
+      ['background-color with inline comment before colon', `select { background-color /* note */ : #ffffff; }`, 'lightBg'],
+      ['named white inside background shorthand value', `select { background: white no-repeat; }`, 'lightBg'],
+      ['named white with spaced ! important', `select { background-color: white ! important; }`, 'lightBg'],
+      ['hex with spaced ! important', `select { background-color: #fff ! important; }`, 'lightBg'],
+      ['hsl space syntax light color', `select { background-color: hsl(0 0% 100%); }`, 'lightBg'],
+      ['hsla comma syntax light color', `select { background-color: hsla(210deg, 20%, 98%, 0.9); }`, 'lightBg'],
+      ['rgb percentage space syntax light color', `select { background-color: rgb(100% 100% 100%); }`, 'lightBg'],
+      ['rgba percentage comma syntax light color', `select { background-color: rgba(96%, 96%, 96%, 0.8); }`, 'lightBg'],
     ];
 
     for (const [label, css, kind] of mustCatchCases) {
@@ -577,7 +865,7 @@ describe('CSS select 样式结构不变量', () => {
       assert.ok(res[kind].length > 0, `CSS 守卫漏检了 [${label}]: ${css}`);
     }
 
-    // 2. 非 <select> 规则与 CSS 变量兜底色不得误报
+    // 2. 非 <select> 规则、伪元素与 CSS 变量兜底色不得误报
     const mustAllowCss = [
       `.user-select { background: red; }`,
       `.no-select { background: #fff; }`,
@@ -586,12 +874,68 @@ describe('CSS select 样式结构不变量', () => {
       `.card:has(select) { background: #fafafa; }`,
       `*:not(select) { background: #ffffff; }`,
       `.custom-select::before { content: ""; background: #ffffff; }`,
+      `:is(select, input)::before { content: ""; background: #ffffff; }`,
+      `:where(select, .foo-select)::after { content: ""; background: white no-repeat; }`,
+      `select::before { content: ""; background: #ffffff; }`,
+      `button.foo-select { background: #ffffff; }`,
+      `div.publish-listing-select { background: white no-repeat; }`,
+      `div:is(select, .foo-select) { background: #ffffff; }`,
+      `.publish-listing-select { background: #ffffff; }`,
       `select { background-color: var(--bg); }`,
       `select { background-color: var(--bg, #ffffff); }`,
+      `select { background-color: var(--bg, hsl(0 0% 100%)); }`,
       `select { background-color: #ffffff00; }`, // fully transparent 8-digit hex
+      `select { background-color: hsl(0 0% 50%); }`,
+      `select { background-color: hsl(0 0% 100% / 0.2); }`,
+      `select { background-color: rgb(50% 50% 50%); }`,
+      `select { background-color: rgb(100% 100% 100% / 10%); }`,
+      `select { background-color: var(--bg-white) ! important; }`,
     ].join('\n');
     const cleanRes = collectSelectCssViolations('clean.css', mustAllowCss);
     assert.deepEqual(cleanRes.shorthand, []);
     assert.deepEqual(cleanRes.lightBg, []);
+  });
+
+  it('TSX 标签扫描自检：含箭头函数 onChange 的 <select> 不截断，且排除非 <select> 容器与共享工具类', () => {
+    const sampleTsx = `
+      export function Demo() {
+        return (
+          <div className="publish-listing-select shared-util">
+            <select
+              value={val}
+              onChange={(e) => {
+                if (e.target.value.length > 0) setVal(e.target.value);
+              }}
+              className="x shared-util"
+            >
+              <option value="a">A</option>
+            </select>
+            <button className="only-btn" onClick={() => setVal('')}>Reset</button>
+          </div>
+        );
+      }
+    `;
+    const sets = collectSelectClassesFromTsxSources([sampleTsx]);
+
+    assert.equal(sets.selectClasses.has('.x'), true, '应扫出 onChange 箭头函数之后的 className="x"');
+    assert.equal(sets.selectClasses.has('.shared-util'), false, '共享工具类不得被视为 <select> 专有类');
+    assert.equal(sets.selectClasses.has('.publish-listing-select'), false, '非 <select> 容器类不得进入 selectClasses');
+    assert.equal(sets.nonSelectOnlyClasses.has('.publish-listing-select'), true, '仅出现在 <div> 上的容器类应记入 nonSelectOnlyClasses');
+
+    // 验证结合自定义 TSX 集合时的 CSS 守卫判定
+    const opts = {
+      knownSelectClasses: sets.selectClasses,
+      knownNonSelectOnlyClasses: sets.nonSelectOnlyClasses,
+    };
+    const hitSelectClass = collectSelectCssViolations('tsx-guard.css', `.x { background: var(--bg); }`, opts);
+    assert.equal(hitSelectClass.shorthand.length, 1);
+
+    const allowSharedAndContainer = collectSelectCssViolations(
+      'tsx-guard.css',
+      `.shared-util { background: #ffffff; }\n.publish-listing-select { background: #ffffff; }\n.only-btn { background: #ffffff; }`,
+      opts,
+    );
+    assert.deepEqual(allowSharedAndContainer.shorthand, []);
+    assert.deepEqual(allowSharedAndContainer.lightBg, []);
   });
 });
