@@ -89,6 +89,7 @@ export interface KbFilePanelHandle {
   /** Expand ancestors of `path`, scroll it into view, and briefly highlight it.
    *  Used after a move/rename so the user can see where the node ended up. */
   revealPath: (path: string) => void;
+  makeRoomFor: (path: string) => void;
 }
 
 export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(function KbFilePanel({
@@ -158,15 +159,28 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
 
   // 目录栏折叠/展开：折叠后只剩一条「书脊」细竖条（顶部展开按钮 + 竖排库名），
   // 用户看得出当前库被折叠了、是哪个库。状态持久化——下次打开窗口保持上次的形态。
-  const [panelCollapsed, setPanelCollapsed] = useState(() => {
+  const [preferredCollapsed, setPreferredCollapsed] = useState(() => {
     try { return localStorage.getItem(PANEL_COLLAPSED_KEY) === '1'; } catch { return false; }
   });
+  // A narrow reader can temporarily use the full width. Never persist this
+  // as the user's directory preference, and allow expanding it immediately.
+  const [readerPath, setReaderPath] = useState<string | null>(null);
+  const panelCollapsed = preferredCollapsed || (!!readerPath && readerPath === selectedFile);
+  useEffect(() => {
+    if (!readerPath) return;
+    const narrow = window.matchMedia('(max-width: 680px)');
+    const reset = () => setReaderPath(null);
+    if (!narrow.matches) return reset();
+    narrow.addEventListener('change', reset);
+    return () => narrow.removeEventListener('change', reset);
+  }, [readerPath]);
   // 宽度过渡动画只在该标志为 true 的窗口期内挂（点击后约一个动画时长摘除）：
   // 若 transition:width 常驻，「拖拽调宽」的每一帧都会朝目标缓动，手感变橡皮筋。
   const [panelAnimating, setPanelAnimating] = useState(false);
   const applyCollapsed = useCallback((next: boolean) => {
+    setReaderPath(null);
     setPanelAnimating(true);
-    setPanelCollapsed(next);
+    setPreferredCollapsed(next);
     try { localStorage.setItem(PANEL_COLLAPSED_KEY, next ? '1' : '0'); } catch { /* 存储不可用时静默 */ }
   }, []);
   useEffect(() => {
@@ -209,6 +223,9 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   const [revealPath, setRevealPath] = useState<string | null>(null);
 
   useImperativeHandle(ref, () => ({
+    makeRoomFor: (path: string) => {
+      if (window.matchMedia('(max-width: 680px)').matches) setReaderPath(path);
+    },
     revealPath: (path: string) => {
       if (!path) return;
       // Expand every ancestor directory so the path is rendered.

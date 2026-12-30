@@ -167,7 +167,8 @@ export type {
   QuizGrade,
 } from './quiz.js';
 
-export { splitContent, stripQuizFences } from './messageSegments.js';
+export { WIKI_QUERY_DIRECTIVE } from './kbQuery.js';
+export { scanFences, splitContent, stripQuizFences } from './messageSegments.js';
 export type { Segment } from './messageSegments.js';
 
 export type {

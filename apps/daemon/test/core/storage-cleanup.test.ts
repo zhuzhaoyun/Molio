@@ -110,9 +110,8 @@ test('automatic scans defer to persisted opt-out, coalesce, run on completion an
   assert.ok(!rows.some((r) => r.runId === 'c'));
 });
 
-test('real Wiki scripts preserve failed checkpoints, then release only registered, unchanged artifacts', async (t) => {
-  const { vault, service, write, setBusy } = fixture(t);
-  const run = (script: string, args: string[], ok = true) => {
+function wikiScripts(vault: string) {
+  return (script: string, args: string[], ok = true) => {
     const r = spawnSync(
       process.execPath,
       [path.resolve('src/tools/skills/wiki-build/scripts', script + '.mjs'), ...args, '--vault', vault],
@@ -122,6 +121,60 @@ test('real Wiki scripts preserve failed checkpoints, then release only registere
     else assert.notEqual(r.status, 0);
     return r.stdout;
   };
+}
+
+test('managed linkpass reports expire only after completion, with the final generated contents intact', async (t) => {
+  const { vault, service, write } = fixture(t);
+  const run = wikiScripts(vault);
+  const base = path.join(vault, '.molio/wiki-build');
+  write(path.join(vault, 'wiki/log.md'), 'build');
+  write(path.join(vault, 'wiki/hot.md'), 'summary');
+  write(path.join(vault, 'wiki/INDEX.md'), '# Wiki');
+  write(path.join(vault, 'wiki/心理.md'), '# 心理\n');
+  const note = write(path.join(vault, 'wiki/笔记.md'), '# 笔记\n\n核心理念。\n');
+  const collect = (out: string) => run('linkpass', ['--dry-run', '--candidates', out]);
+  const rootReports = ['linkpass-candidates.json', 'lint-linkpass-candidates.json'].map((f) => path.join(base, f));
+  for (const file of rootReports) collect(file);
+  const build = async (label: string) => {
+    const { workDir } = JSON.parse(run('build-lock', ['acquire', label, '--managed']));
+    const report = path.join(workDir, 'linkpass-candidates.json');
+    const batches = path.join(workDir, 'batches');
+    write(path.join(batches, 'batch-1.tsv'), '心理\tconcept\t别名: 心智\t1\t1\n');
+    const args = ['--batches', batches, '--candidates', report];
+    run('linkpass', args);
+    run('build-lock', ['release', label]);
+    await service.clean(true, Date.now() + 120 * DAY);
+    assert.ok(fs.existsSync(report), 'keep an unfinished checkpoint');
+    run('build-lock', ['acquire', label, '--managed', '--resume']);
+    write(note, '# 笔记\n\n谈心智模型。' + label + '\n');
+    run('linkpass', ['--dry-run', ...args]);
+    const out = JSON.parse(fs.readFileSync(report, 'utf8'));
+    assert.equal(out.job, path.basename(workDir));
+    assert.equal(out.candidates[0].surface, '心智');
+    assert.equal(out.candidates[0].target, '心理');
+    assert.ok(out.candidates[0].context.includes(label));
+    run('index-audit', ['recount']);
+    run('build-lock', ['complete', label]);
+    run('linkpass', ['--dry-run', '--candidates', report], false);
+    return report;
+  };
+  const edited = await build('one');
+  const savedTime = fs.statSync(edited).mtime;
+  const annotated = fs.readFileSync(edited, 'utf8').replace('one', 'new');
+  write(edited, annotated);
+  fs.utimesSync(edited, savedTime, savedTime);
+  const report = await build('two');
+  await service.clean(true, Date.now() + DAY / 2);
+  assert.ok(fs.existsSync(report), 'allow time for review');
+  await service.clean(true, Date.now() + 2 * DAY);
+  assert.ok(!fs.existsSync(report));
+  assert.equal(fs.readFileSync(edited, 'utf8'), annotated);
+  assert.ok(rootReports.every(fs.existsSync));
+});
+
+test('real Wiki scripts preserve failed checkpoints, then release only registered, unchanged artifacts', async (t) => {
+  const { vault, service, write, setBusy } = fixture(t);
+  const run = wikiScripts(vault);
   const lock = (cmd: string, ...extra: string[]) => run('build-lock', [cmd, 'test', ...extra]);
   const {
     workDir: wd,
@@ -213,11 +266,12 @@ test('a forged manifest cannot remove linked directories, traversal targets or u
   const outside = write(path.join(root, 'outside/x.md'));
   fs.symlinkSync(path.dirname(outside), path.join(dir, 'docling'), 'junction');
   const user = write(path.join(dir, 'rules.json'));
+  const unknown = write(path.join(dir, 'linkpass-candidates.json'));
   write(path.join(vault, 'wiki/a.md'));
   const hash = '3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7';
   write(
     path.join(dir, 'generated.jsonl'),
-    ['docling/x.md', 'rules.json', 'docling/../../../../../../outside/x.md']
+    ['docling/x.md', 'rules.json', 'linkpass-candidates.json', 'docling/../../../../../../outside/x.md']
       .map((file) => JSON.stringify({ file, bytes: 4, hash }))
       .join('\n'),
   );
@@ -229,7 +283,7 @@ test('a forged manifest cannot remove linked directories, traversal targets or u
     JSON.stringify({ job: id, completedAt: Date.now() + 1000, manifestHash }),
   );
   await service.clean(true, Date.now() + 10 * DAY);
-  assert.ok(fs.existsSync(user) && fs.existsSync(outside));
+  assert.ok([user, outside, unknown].every(fs.existsSync));
 });
 
 test('only expired download fragments for known model files are reclaimed', async (t) => {

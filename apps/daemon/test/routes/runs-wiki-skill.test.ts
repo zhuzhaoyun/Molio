@@ -60,6 +60,18 @@ describe('POST /api/runs — wiki retrieval is skill-based, not injected', () =>
     assert.equal(createRunCalls[0]!.cwd, vaultPath, 'cwd must be forwarded so the agent loads the vault skills + CLAUDE.md');
   });
 
+  it('passes the renderer version only for this request, outside chat history', async () => {
+    for (const openUIVersion of [2, 1, undefined]) {
+      const res = await app.request('/api/runs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId: 'codex', cwd: vaultPath, message: '交互', openUIVersion }),
+      });
+      assert.equal(res.status, 201);
+      assert.equal(createRunCalls.at(-1)?.openUIVersion, openUIVersion);
+      assert.equal(createRunCalls.at(-1)?.message, '交互');
+    }
+  });
+
   it('creates a run the same way when cwd is not a vault', async () => {
     const res = await app.request('/api/runs', {
       method: 'POST',

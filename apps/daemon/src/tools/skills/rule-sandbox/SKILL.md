@@ -1,7 +1,7 @@
 ---
 name: rule-sandbox
-description: "从当前知识库内容生成可交互的多参数试算、阈值演示、函数图像或平面几何图。拖动直角三角形验证勾股定理，或拖动普通三角形顶点、圆心或半径端点观察变化。拖动参数看直线、抛物线的开口、顶点和交点变化，或越过阈值查看判定。适用于任何领域的边界规则（负载与警戒线、时效与期限、资格与条件、温压与安全区间），不绑定学科或考试。Triggers on: 试算, 多参数, 情景分析, 假设变化, 勾股定理演示, 直角三角形拖拽, 滑块, 调参, 画函数图, 抛物线, 演示, 可视化, 解释给我看, 拖动, 沙盘, 如果…会怎样, 会发生什么, interactive demo, visualize, simulate."
-version: 1.4.0
+description: "从当前知识库内容生成可交互的多参数试算、阈值演示、函数图像或平面几何图。拖动直角三角形验证勾股定理，或拖动普通三角形顶点、圆心或半径端点观察变化。拖动参数看直线、抛物线的开口、顶点和交点变化，或越过阈值查看判定。适用于任何领域的边界规则（负载与警戒线、时效与期限、资格与条件、温压与安全区间），不绑定学科或考试。Triggers on: 多方案对比, 方案差异, 试算, 多参数, 情景分析, 假设变化, 勾股定理演示, 直角三角形拖拽, 滑块, 调参, 画函数图, 抛物线, 演示, 可视化, 解释给我看, 拖动, 沙盘, 如果…会怎样, 会发生什么, interactive demo, visualize, simulate."
+version: 1.5.0
 ---
 
 # rule-sandbox: 从知识库生成可交互演示
@@ -10,7 +10,7 @@ version: 1.4.0
 
 ## 触发
 
-用户说「演示 / 可视化 / 解释给我看 / 拖动 / 沙盘 / 如果…会怎样 / interactive demo / visualize / simulate」，或点名 `/rule-sandbox` 时使用。
+用户说「多方案对比 / 演示 / 可视化 / 解释给我看 / 拖动 / 沙盘 / 如果…会怎样 / interactive demo / visualize / simulate」，或点名 `/rule-sandbox` 时使用。
 
 与 `quiz-generate` 分工：用户要**做题** → 用 `quiz-generate`；用户要**观察参数如何影响图形或判定** → 用本 skill。
 
@@ -45,19 +45,29 @@ version: 1.4.0
 
 不适合时**退回普通文字讲解**，直接说明「这个主题不适合用参数演示，我用文字讲」，不要输出围栏。判断依据是材料形态，不是学科。
 
+### 对比同一规则下的多组输入
+
+只有用户明确要对比，且给出了或从材料中查到了两三组可核对的输入时，才在**同一个**围栏的顶层加 `alternatives`。A 用题设初始值，数组只列 B、C，按用户指定的顺序。只提供输入，界面统一计算结果、判定和差值。不同规则不能混在一张卡里。缺少条件时先说明，不擅自补造方案。用户已经在追问方案差异时，直接结合原文解释变化原因，不重复出卡。
+
+- 试算和阈值的每个备选项仅有 `values`，按参数 id 填全所有数值，离散选项用对应的数值。函数用 `values` 填全实际系数 a、b、c，均须在可调范围内。
+- 平面几何每个备选项仅有 `points`，遵循原图形坐标约束。不要输出字母编号、结果或代码。
+- 用户可以直接在卡片里调参数，点击「加入对比」保留当前值。只有点击「保存实验」才写入知识库。
+
 ### 多参数试算（calculation）
 
 用户要试算多个输入对数值结果的影响时，优先用这个模板。先查原文确认公式、单位和边界含不含等号。区分原文条件和用户假设，明确缺失条件，不能擅自补规则。原文或用户没有给定可用的数值时先询问。只输出一句说明和一个 rule-sandbox 围栏，来源用实际检索到的相对路径，禁止代码。
 
-假设原文给出长度和宽度范围，面积等于长乘宽，且面积至少为 20 平方米才满足要求。
+假设原文给出长度和宽度范围，面积等于长乘宽，且面积至少为 20 平方米才满足要求。用户要求对比长 5 米，宽分别为 3、4、5 米的三组方案。
 
 ```rule-sandbox
 {
   "version":1,"kind":"rule-sandbox","template":"calculation","title":"面积与要求",
+  "layout":{"order":["controls","result","plot","formula"],"axis":"width"},
   "params":[
     {"id":"length","label":"长","min":1,"max":20,"step":1,"value":5,"unit":"米"},
     {"id":"width","label":"宽","min":1,"max":10,"step":1,"value":3,"unit":"米"}
   ],
+  "alternatives":[{"values":{"length":5,"width":4}},{"values":{"length":5,"width":5}}],
   "steps":[
     {"id":"area","label":"面积","op":"mul","args":["length","width"],"unit":"平方米",
      "condition":{"op":">=","value":20,"yes":"满足要求","no":"未满足要求"}}
@@ -72,6 +82,16 @@ version: 1.4.0
 - 可选 condition 比较该步结果与 value（数字或前序 id），op 仅限 >、>=、<、<=、==、!=，yes 和 no 都必须是简短文字。没有规则不要生成 condition。不要把表达式写成字符串。
 - 试算只说明假设的结果，不代表执行。超出可表达范围时用文字说明，禁止生成任意脚本。
 
+### 为本次问题选择展示顺序（所有模板）
+
+输出交互卡时，优先在围栏顶层给出 `layout`。只安排现有组件，所有数值、判定、出处、保存和追问由 Molio 处理。普通文字、做题和缺少依据的情况仍按前面的分工处理。
+
+- `order` 按阅读顺序排列，每项最多一次。用户要先看结论就把 `result` 放第一，想动手先放 `controls`，想看走势或形状先放 `plot`，要比较几个值可先放 `compare`。多参数的主控件靠前放在 `params` 中。
+- 试算必含 `controls`、`result`，可加 `formula` 展开步骤、`plot` 拖动查看最终结果的变化、`compare` 一键试值。阈值必含 `controls`、`result`，可加 `compare`。函数必含 `plot`、`controls`、`result`，可加 `compare`。平面几何只有 `plot`、`result`。
+- 只有试算的 `plot` 或任意 `compare` 需要 `axis`，填写要改变的一个参数 id，其他输入保留当前值。试算图只用连续数值轴，离散选项只做试值。函数图本身不需要 axis。
+- 只有 `compare` 需要 `values`，给 2–4 个范围内不同的数字，优先使用用户给出的对照值或依据规则能验证的临界点及两侧值。离散选项只能用已有选项的数值。只提供假设输入，不生成计算结果。同一组条件已用多方案表并排对比时不重复加试值按钮。
+- 例如用户要先看交期对结果的影响，可写 `"layout":{"order":["plot","compare","controls","result","formula"],"axis":"days","values":[4,5,6]}`，前提是已有对应参数和规则。不能添加代码、样式、链接或动作。无合适顺序可以省略 layout。
+
 ### 3. 拖动三角形或圆（plane-geometry）
 
 用户要拖动几何图形时，输出一句观察提示和一个对应的围栏。用教材原文支撑几何关系，替换示例路径。原文没有指定尺寸时可自选示意坐标，明确这是示意图。坐标单位为一格，向右、向上为正。只填数值，最多一位小数，x 在 [-8,8]、y 在 [-5,5] 内，点间距至少 1 格。界面本地计算所有度量，不写公式、代码、SVG 或 params。
@@ -83,6 +103,7 @@ version: 1.4.0
 ```rule-sandbox
 {
   "version": 1, "kind": "rule-sandbox", "template": "plane-geometry",
+  "layout": { "order": ["plot", "result"] },
   "title": "拖动直角边，验证勾股定理", "shape": "right-triangle",
   "points": [[2,-1.5],[-2,1.5],[-2,-1.5]], "sources": [{"path":"wiki/concepts/勾股定理.md"}]
 }
@@ -121,6 +142,7 @@ version: 1.4.0
 ```rule-sandbox
 {
   "version": 1, "kind": "rule-sandbox", "template": "geometry-2d",
+  "layout": { "order": ["plot", "controls", "compare", "result"], "axis": "c", "values": [8, 9, 10] },
   "title": "常数项 c 如何改变抛物线与 x 轴的交点？",
   "params": [
     { "id": "c", "label": "常数项 c", "min": 5, "max": 13, "step": 0.5, "value": 8 }
@@ -173,6 +195,7 @@ version: 1.4.0
   "kind": "rule-sandbox",
   "title": "服务器负载预警",
   "template": "threshold-axis",
+  "layout": { "order": ["result", "controls", "compare"], "axis": "load", "values": [75, 80, 85] },
   "params": [
     { "id": "load", "label": "当前负载", "min": 0, "max": 100, "value": 60, "unit": "%", "step": 5 }
   ],

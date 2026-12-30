@@ -231,7 +231,7 @@ function molioRules(vaultName: string): MolioRule[] {
       sentinel: SANDBOX_SUGGEST_SENTINEL,
       legacy: LEGACY_SANDBOX_BLOCK,
       skill: 'rule-sandbox',
-      body: '用户要调参演示、多参数试算、交互验证勾股定理或拖动几何图形（三角形、圆）时使用 `rule-sandbox`。仅当结论取决于库内有据的明确阈值、多参数计算关系、直线或二次函数的参数变化、三角形的底和高或圆的半径，且用户未要求演示时，可在末行单独加一次 `<!-- sandbox-suggest: 一句话标题 -->`。出题或不确定时省略。',
+      body: '用户要调参演示、多参数试算、对比同一规则下的多组输入、交互验证勾股定理或拖动几何图形（三角形、圆）时使用 `rule-sandbox`。仅当结论取决于库内有据的明确阈值、多参数计算关系、直线或二次函数的参数变化、三角形的底和高或圆的半径，且用户未要求演示时，可在末行单独加一次 `<!-- sandbox-suggest: 一句话标题 -->`。出题或不确定时省略。',
     },
   ];
 }
