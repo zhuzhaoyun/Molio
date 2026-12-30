@@ -9,14 +9,17 @@
  * 全部是可算逻辑，node:test 覆盖；真实合成本身是一次性 canvas 调用，靠 E2E 兜底。
  */
 
+import {
+  MIN_COMMUNITY_SIZE, NODE_TYPE_GROUP_COLORS, NODE_TYPE_GROUP_LABEL, NODE_TYPE_GROUP_ORDER, nodeTypeGroup,
+  type ColorByMode, type NodeTypeGroup, type ThemeColors,
+} from '../types.ts';
+
 const CARD_FONT = 'Inter, "PingFang SC", -apple-system, sans-serif';
 
 /** 核心主题最多几个 —— 标题卡第二行放得下，也不至于让图变成排行榜。 */
 const MAX_TOPICS = 3;
 /** 单个主题名的字数上限（含省略号），防止长标题把版式撑坏。 */
 const TOPIC_MAX_CHARS = 12;
-/** 图例最多几档（三种颜色桶 + 余量）。 */
-const MAX_LEGEND = 3;
 
 export type CardAspect = 'natural' | 'square' | 'portrait' | 'wide';
 
@@ -86,29 +89,34 @@ export function truncateTopic(label: string, maxChars = TOPIC_MAX_CHARS): string
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
 }
 
-/**
- * 图例：只列图里**真实出现**的类型，按首次出现顺序。
- * 多个类型共享同一个展示名（document/source/wiki 都是「文档 / 源文件」）时合并成一条 ——
- * 否则图例会重复三遍同一种颜色，接收方更糊涂。
- */
+export interface LegendItem {
+  label: string;
+  color: string;
+  kind?: 'ring' | 'hint';
+}
+
+/** 面板与出图使用同一套图例。枝干里的实心点仍是笔记，只有带外环的圆代表簇。 */
 export function collectLegend(
-  nodes: Array<{ nodeType?: string | null }>,
-  colorFor: Record<string, string>,
-  labelFor: Record<string, string>,
-  max = MAX_LEGEND,
-): Array<{ label: string; color: string }> {
-  const out: Array<{ label: string; color: string }> = [];
-  const seen = new Set<string>();
-  for (const n of nodes) {
-    const type = n.nodeType;
-    if (!type) continue;
-    const label = labelFor[type];
-    const color = colorFor[type];
-    if (!label || !color || seen.has(label)) continue;
-    seen.add(label);
-    out.push({ label, color });
-    if (out.length >= max) break;
+  nodes: readonly { nodeType?: string | null; dead?: boolean }[],
+  mode: 'trunk' | ColorByMode,
+  theme: ThemeColors,
+): LegendItem[] {
+  const out: LegendItem[] = [];
+  if (mode === 'trunk') out.push({ kind: 'ring', label: '主题簇', color: theme.clusterRing });
+  if (mode === 'community') {
+    out.push({ kind: 'hint', label: '颜色区分社区，可能重复', color: theme.node });
+    out.push({ label: `未分组或不足 ${MIN_COMMUNITY_SIZE} 篇`, color: theme.node });
+  } else {
+    const seen = new Set<NodeTypeGroup>();
+    for (const n of nodes) {
+      if (!n.dead && n.nodeType) seen.add(nodeTypeGroup(n.nodeType));
+    }
+    for (const group of NODE_TYPE_GROUP_ORDER) {
+      if (!seen.has(group)) continue;
+      out.push({ label: NODE_TYPE_GROUP_LABEL[group], color: NODE_TYPE_GROUP_COLORS[group] });
+    }
   }
+  if (nodes.some(n => n.dead)) out.push({ label: '死链接', color: theme.deadNode });
   return out;
 }
 
@@ -259,7 +267,7 @@ export interface CardDrawOptions {
   meta: string;
   /** 核心主题行，已由调用方拼好；空串则不出这一行、也不占位置。 */
   topics: string;
-  legend: Array<{ label: string; color: string }>;
+  legend: LegendItem[];
   watermark: string;
   ink: CardInk;
   bg: string;
@@ -318,12 +326,21 @@ export function drawCard(
     let x = layout.pad;
     for (const item of opts.legend) {
       const labelW = ctx.measureText(item.label).width;
-      if (x + layout.legendDot + layout.legendFont * 0.5 + labelW > limit) break;
-      ctx.fillStyle = item.color;
-      ctx.beginPath();
-      ctx.arc(x + layout.legendDot / 2, layout.legendY, layout.legendDot / 2, 0, Math.PI * 2);
-      ctx.fill();
-      x += layout.legendDot + layout.legendFont * 0.5;
+      const markerW = item.kind === 'hint' ? 0 : layout.legendDot + layout.legendFont * 0.5;
+      if (x + markerW + labelW > limit) break;
+      if (markerW) {
+        ctx.beginPath();
+        ctx.arc(x + layout.legendDot / 2, layout.legendY, layout.legendDot / 2, 0, Math.PI * 2);
+        if (item.kind === 'ring') {
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = Math.max(1, layout.legendDot * 0.2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = item.color;
+          ctx.fill();
+        }
+        x += markerW;
+      }
       ctx.fillStyle = opts.ink.muted;
       ctx.fillText(item.label, x, textBaselineY);
       x += labelW + layout.legendFont * 1.3;

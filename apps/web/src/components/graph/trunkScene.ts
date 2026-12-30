@@ -7,7 +7,6 @@
  * GraphPage 只消费这里的产物，不重复口径。
  */
 import type { GraphData, GraphNode, GraphScope } from '@molio/contracts';
-import { NODE_TYPE_COLORS } from './types.ts';
 
 export interface TrunkHub {
   key: string;
@@ -314,14 +313,6 @@ export function trunkRingWidth(r: number): number {
 /** 聚合边粗细 ∝ log(簇间边数)：1 + log2(weight)，weight<1 钳到 1（引擎再乘 edgeWidth） */
 export function trunkEdgeWidth(weight: number): number {
   return 1 + Math.log2(Math.max(weight, 1));
-}
-
-/** 簇色 = 簇 id charCode 累加 hash 进 NODE_TYPE_COLORS 去重调色板（确定性；同色邻居 v1 接受，设计 §六） */
-export function trunkClusterColor(id: string): string {
-  const palette = [...new Set(Object.values(NODE_TYPE_COLORS))];
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash + id.charCodeAt(i)) % 997;
-  return palette[hash % palette.length]!;
 }
 
 /**
