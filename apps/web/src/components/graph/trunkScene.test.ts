@@ -7,7 +7,6 @@ import {
   trunkBlobRadius,
   trunkRingWidth,
   trunkEdgeWidth,
-  trunkClusterColor,
   trunkExportMeta,
   budgetChildLabels,
   findClusterDeep,
@@ -28,7 +27,7 @@ import {
   type TrunkNavEntry,
   type TrunkScene,
 } from './trunkScene.ts';
-import { NODE_TYPE_COLORS } from './types.ts';
+import { DARK_THEME, LIGHT_THEME, NODE_TYPE_COLORS } from './types.ts';
 
 /** trunkScene 纯模块的行为约定测试（设计 docs/2026-11-15-graph-trunk-view-design.md §4.2 + roadmap H1 代拍）。 */
 
@@ -186,13 +185,11 @@ describe('渲染公式', () => {
     }
   });
 
-  it('⑤c trunkClusterColor：确定性 + 落在调色板内', () => {
-    const palette = [...new Set(Object.values(NODE_TYPE_COLORS))];
-    for (const id of ['c1', 'c2', 'c3', 'c10', 'c40']) {
-      const c1 = trunkClusterColor(id);
-      const c2 = trunkClusterColor(id);
-      assert.equal(c1, c2, `${id} 两次同色`);
-      assert.ok(palette.includes(c1), `${id} 色 ${c1} ∈ 调色板`);
+  it('⑤c 主题簇的底色和外环不借用笔记类型色', () => {
+    for (const theme of [LIGHT_THEME, DARK_THEME]) {
+      assert.notEqual(theme.clusterFill, theme.clusterRing);
+      assert.ok(!Object.values(NODE_TYPE_COLORS).includes(theme.clusterFill));
+      assert.ok(!Object.values(NODE_TYPE_COLORS).includes(theme.clusterRing));
     }
   });
 

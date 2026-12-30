@@ -35,6 +35,7 @@ export function migrateSettings(parsed: Partial<GraphSettings> | null | undefine
     ...base,
     ...parsed,
     globalView: parsed.globalView === 'full' ? 'full' : 'trunk',
+    colorBy: parsed.colorBy === 'community' || parsed.colorBy === 'type' ? parsed.colorBy : base.colorBy,
     forces: { ...base.forces, ...(parsed.forces ?? {}) },
   };
 
@@ -48,8 +49,8 @@ export function migrateSettings(parsed: Partial<GraphSettings> | null | undefine
   return merged;
 }
 
-type GlobalView = GraphSettings['globalView'];
 const VIEW_COOKIE = 'molio.graph.globalView';
+const COLOR_COOKIE = 'molio.graph.colorBy';
 
 function loadSettings(desktopPanel: boolean): GraphSettings {
   let parsed: Partial<GraphSettings> | null = null;
@@ -59,14 +60,20 @@ function loadSettings(desktopPanel: boolean): GraphSettings {
   const settings = migrateSettings(parsed);
   if (desktopPanel) {
     // The sidecar has a new port each launch. Host cookies survive that origin change.
-    const saved = document.cookie.split('; ').find(item => item.startsWith(VIEW_COOKIE + '='))?.split('=')[1];
+    const cookies = document.cookie.split('; ');
+    const read = (name: string) => cookies.find(item => item.startsWith(name + '='))?.split('=')[1];
+    const saved = read(VIEW_COOKIE);
     settings.globalView = saved === 'full' || saved === 'trunk' ? saved : parsed?.globalView === 'trunk' ? 'trunk' : 'full';
+    const colorBy = read(COLOR_COOKIE);
+    if (colorBy === 'type' || colorBy === 'community') settings.colorBy = colorBy;
   }
   return settings;
 }
 
-function rememberView(view: GlobalView) {
-  document.cookie = VIEW_COOKIE + '=' + view + '; Path=/knowledge; SameSite=Strict; Max-Age=31536000';
+function rememberDesktopView({ globalView, colorBy }: Partial<GraphSettings>) {
+  const attrs = '; Path=/knowledge; SameSite=Strict; Max-Age=31536000';
+  if (globalView) document.cookie = VIEW_COOKIE + '=' + globalView + attrs;
+  if (colorBy) document.cookie = COLOR_COOKIE + '=' + colorBy + attrs;
 }
 
 function saveSettings(s: GraphSettings): void {
@@ -85,7 +92,7 @@ export function useGraphSettings(desktopPanel = false) {
   }, [settings]);
 
   const updateSettings = useCallback((patch: Partial<GraphSettings>) => {
-    if (desktopPanel && patch.globalView) rememberView(patch.globalView);
+    if (desktopPanel) rememberDesktopView(patch);
     setSettings((prev) => ({ ...prev, ...patch }));
   }, [desktopPanel]);
 
@@ -101,7 +108,7 @@ export function useGraphSettings(desktopPanel = false) {
     const defaults = defaultSettings();
     if (desktopPanel) {
       defaults.globalView = 'full';
-      rememberView(defaults.globalView);
+      rememberDesktopView(defaults);
     }
     setSettings(defaults);
   }, [desktopPanel]);

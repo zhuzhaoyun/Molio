@@ -121,13 +121,14 @@ test.afterAll(async () => {
     [degenerateVaultId, degenerateVaultDir],
   ] as Array<[string | undefined, string | undefined]>) {
     if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    // 单跑配色用例很快，建库时后台安装的技能可能仍在写入临时目录。
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
   // env 门控组（复合簇三用例）在用例体内建库：断言中途失败会跳过行内清理，
   // 统一在这里兜底删库+删临时目录，避免泄漏进共享 daemon 的 vault 列表
   for (const [id, dir] of gatedVaults) {
     if (id) await fetch(`${DAEMON_API}/knowledge/vaults/${id}`, { method: 'DELETE' });
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
   gatedVaults.length = 0;
 });
@@ -236,6 +237,77 @@ test('大库全局视图默认进枝干：indicator + 开关激活 + trunk 对�
     .toBeGreaterThan(0);
   const count = await page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length ?? -1);
   expect(count).toBeLessThanOrEqual(45);
+});
+
+test('枝干图统一簇色，普通笔记保留类型色，图例同时解释两者', async ({ page }) => {
+  await gotoGraph(page);
+  await expect(page.getByTestId('graph-trunk-indicator')).toBeVisible({ timeout: 20000 });
+  const colors = () => page.evaluate(() => {
+    type Node = { trunkCluster?: object };
+    const engine = (window as unknown as {
+      __graphEngine?: { nodes: Node[]; colorOfNode(n: Node): string };
+    }).__graphEngine;
+    const select = (cluster: boolean) => [...new Set(
+      engine?.nodes.filter(n => !!n.trunkCluster === cluster).map(n => engine.colorOfNode(n)),
+    )];
+    return [select(true), select(false)];
+  });
+  await page.locator('.graph-settings-btn').click();
+  const panel = page.locator('.graph-settings-panel');
+  await panel.getByTestId('graph-tab-appearance').click();
+  await expect(panel.getByTestId('graph-color-by-select')).toHaveCount(0);
+  await panel.getByTestId('graph-theme-select').selectOption('light');
+  await expect.poll(colors).toEqual([['#DFE6EA'], ['#8899AA']]);
+  await panel.getByTestId('graph-theme-select').selectOption('dark');
+  await expect.poll(colors).toEqual([['#334252'], ['#8899AA']]);
+  await panel.getByTestId('graph-tab-legend').click();
+  await expect(panel.getByTestId('graph-cluster-legend')).toBeVisible();
+  await expect(panel.locator('.graph-legend__item').filter({ hasText: '文档 / 源文件' })).toBeVisible();
+
+  // 保留全量图的显式偏好，但不能把社区色带到枝干图里的普通笔记上。
+  const toggle = page.getByTestId('graph-view-mode-toggle');
+  await toggle.click();
+  await expect.poll(async () => (await snapshotKeys(page)).length).toBeGreaterThan(100);
+  await page.locator('.graph-settings-btn').click();
+  await panel.getByTestId('graph-tab-legend').click();
+  await expect(panel.getByTestId('graph-cluster-legend')).toHaveCount(0);
+  await expect(panel.locator('.graph-legend__item').filter({ hasText: '死链接' })).toBeVisible();
+  await panel.getByTestId('graph-tab-appearance').click();
+  await panel.getByTestId('graph-color-by-select').selectOption('community');
+  await expect.poll(async () => (await colors())[1].length).toBeGreaterThan(3);
+  await toggle.click();
+  await expect.poll(colors).toEqual([['#334252'], ['#8899AA']]);
+  await toggle.click();
+  await expect.poll(async () => (await colors())[1].length).toBeGreaterThan(3);
+  await page.locator('.graph-settings-btn').click();
+  await panel.getByTestId('graph-tab-appearance').click();
+  await expect(panel.getByTestId('graph-color-by-select')).toHaveValue('community');
+});
+
+test('簇名要给外环留出间距，调整大小后整个外环仍可点击', async ({ page }) => {
+  await gotoGraph(page);
+  await waitForTrunkNodes(page);
+  // 直接比较两份 Pixi 屏幕包围盒，连同相机缩放和环的实际线宽一起验。
+  const geometry = () => page.evaluate(() => {
+    type Shape = { getBounds(): { minY: number; maxY: number } };
+    type Group = Shape & { getLocalBounds(): { minY: number }; hitArea: { contains(x: number, y: number): boolean } };
+    type Entry = { forceShow: boolean; gfx: Group; label?: Shape & { visible: boolean } };
+    const { previousLabels } = window.__graphEngine as unknown as { previousLabels: Entry[] };
+    const clusters = previousLabels.filter(n => n.forceShow && n.label?.visible);
+    const radii = clusters.map(n => -n.gfx.getLocalBounds().minY);
+    return {
+      radius: Math.max(0, ...radii),
+      clear: clusters.length > 0 && clusters.every(n => n.gfx.getBounds().minY - n.label!.getBounds().maxY > 2),
+      clickable: clusters.every((n, i) => n.gfx.hitArea.contains(0, radii[i] - 0.1)),
+    };
+  });
+  await expect.poll(geometry).toMatchObject({ clear: true, clickable: true });
+  const before = await geometry();
+  await page.locator('.graph-settings-btn').click();
+  await page.getByTestId('graph-tab-appearance').click();
+  await page.getByTestId('graph-node-scale').fill('3');
+  await expect.poll(async () => (await geometry()).radius).toBeGreaterThan(before.radius);
+  await expect.poll(geometry).toMatchObject({ clear: true, clickable: true });
 });
 
 test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中进入成员层 + 定位', async ({ page }) => {
@@ -711,7 +783,7 @@ test('hover 簇团浮卡：篇数 · 点击进入 · 离开消失', async ({ pag
   await expect(card).toBeHidden({ timeout: 5000 });
 });
 
-test('预装版全库图谱逐节点显示，枝干选择在本地服务换端口后仍生效', async ({ page }) => {
+test('预装版全库图谱逐节点显示，枝干和着色选择在本地服务换端口后仍生效', async ({ page }) => {
   test.skip(process.env.VITE_MOLIO_HARNESS !== '1', 'Harness distribution');
   const data = await (await fetch(DAEMON_API + '/graph/' + vaultId)).json();
   const keys = data.nodes.map((node: { key: string }) => node.key).sort();
@@ -732,6 +804,13 @@ test('预装版全库图谱逐节点显示，枝干选择在本地服务换端�
   }, route);
   await expect(page.getByTestId('graph-scope-back')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__graphEngine?.getSnapshot()?.nodes.length)).toBe(keys.length);
+  const colorBy = page.getByTestId('graph-color-by-select');
+  const openAppearance = async () => {
+    await page.locator('.graph-settings-btn').click();
+    await page.getByTestId('graph-tab-appearance').click();
+  };
+  await openAppearance();
+  await colorBy.selectOption('community');
   await toggle.click();
   await waitForTrunkNodes(page);
   // A new sidecar port has a fresh localStorage origin but shares the desktop partition's host cookie.
@@ -739,6 +818,15 @@ test('预装版全库图谱逐节点显示，枝干选择在本地服务换端�
   await page.goto(route);
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await waitForTrunkNodes(page);
+  await toggle.click();
+  await openAppearance();
+  await expect(colorBy).toHaveValue('community');
+  await page.getByTestId('graph-settings-reset').click();
+  await page.evaluate(() => localStorage.removeItem('molio.graph.settings'));
+  await page.goto(route);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await openAppearance();
+  await expect(colorBy).toHaveValue('type');
 });
 
 // ─── 复合簇进入（env 门控：cap 折叠出带 children 的容器）───
