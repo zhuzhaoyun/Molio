@@ -18,7 +18,7 @@ apps/
   web/          @molio/web       — Vite + React web UI, consuming daemon SSE (→ apps/web/CLAUDE.md)
   desktop/      @molio/desktop   — Electron shell (→ apps/desktop/CLAUDE.md)
   cloud/        @molio/cloud     — 云端认证服务（用户模块；邮箱验证码登录，独立部署，不进应用镜像）(→ apps/cloud/CLAUDE.md)
-  cli/          @molio/cli       — 知识库能力 CLI + MCP server（供 WorkBuddy/千问等外部桌面 agent 只读调用）(→ apps/cli/CLAUDE.md)
+  cli/          @molio/cli       — 知识库能力 CLI（支持读写与离线本地回退）+ MCP server（只读 + 问答），供 WorkBuddy/千问等外部桌面 agent 调用 (→ apps/cli/CLAUDE.md)
 ```
 
 ## Build & Dev Commands
@@ -163,12 +163,12 @@ const child = spawn(binary, args, {
 触及以下文件的 PR 必须运行全量 E2E 并确认全绿：
 
 ```
-apps/web/src/components/HomePage.tsx, ChatComposer.tsx, UserMessage.tsx,
-  AssistantMessage.tsx, ThinkingBlock.tsx, ToolCard.tsx, NavRail.tsx,
+apps/web/src/components/HomePage.tsx, ChatSessionView.tsx, ChatComposer.tsx,
+  UserMessage.tsx, AssistantMessage.tsx, ThinkingBlock.tsx, ToolCard.tsx, NavRail.tsx,
   MessageToolbar.tsx, CodeBlock.tsx, SaveToKbButton.tsx, OverflowMenu.tsx,
   SelectionConfirmBar.tsx, MessageCheckbox.tsx, icons.tsx
 apps/web/src/stores/messageSelectionStore.ts
-apps/web/src/hooks/useChat.ts, useChatCore.ts
+apps/web/src/hooks/useChatCore.ts
 apps/web/src/api/client.ts, sse.ts
 apps/web/src/App.tsx
 apps/daemon/src/routes/runs.ts, events.ts, conversations.ts
@@ -286,7 +286,7 @@ ocr delegate rule <上一步列出的文件...>               # 导出这些文�
 
 **行为约定**：默认**只报告不硬拦**——OCR 偶有误报，是否修复由提交人判断。这是文档规范，本身不会技术上阻止 push（真要强制拦截需 git pre-push 钩子，本项目暂未启用）。
 
-> ⚠️ CLAUDE.md 只自动约束 Claude Code。为让 Codex/Cursor 等其他工具也读到这条标准，已同步写入根目录 `AGENTS.md`；两份的「代码提交标准」改动需保持一致。
+> ⚠️ `CLAUDE.md` 只自动约束 Claude Code。为让 Codex / Cursor / Gemini 等其他工具也读到这条标准，已同步写入根目录 `AGENTS.md`；两份文档的共享章节由 `apps/desktop/test/repo-sync.test.js` 在 CI 与 `pnpm test` 中自动校验同源一致性。
 
 ### 分支命名
 
@@ -370,3 +370,17 @@ CI 中通过 `grep -qiE '(test|beta|alpha|rc|dirty)'` 判断是否为预发布�
 2. **公告里的升级命令带版本号**：写 `dsh plugin add dsh-plugin-molio@<版本>`。pnpm 12 默认启用 24 小时「最短发布时长」策略，发布后 24 小时内不带版本号的命令会**静默**装到旧版——老用户不升级、新用户装到上一版，都不报错。
 
 DSH 独立插件位于 `packages/dsh-plugin-molio`，构建、安装和测试见 [插件说明](packages/dsh-plugin-molio/README.md)。原生桌面端位于 `apps/desktop`。
+
+## 结构化门禁映射 (Rule <-> Enforcement)
+
+仓库中的高频复发隐患统一抬升为机械门禁，改对应模块时由下列测试或构建步骤自动把关：
+
+| Rule / Mistake Class | Highest Level | Enforcement Artifact |
+| :--- | :--- | :--- |
+| 子进程运行期 `stderr` 分类与流式生命周期管理 | Architecture | `apps/daemon/src/core/runtimes/stderr.ts`, `apps/daemon/src/core/RunManager.ts` |
+| 深色模式双路径 Token 同步（`light` / `dark` 与系统偏好一致） | Validator Test | `apps/web/test/themeTokens.test.ts` |
+| Web E2E 影响域选片与 spec 注册表结构契约 | Validator Test | `apps/web/test/area-map.test.ts` |
+| Electron 剪藏唤起就绪标志仅在主框架跨文档导航清除 | Regression Test | `apps/desktop/test/renderer-readiness.test.js`, `apps/desktop/test/clip-open-navigation.test.js` |
+| 内建 Wiki 技能集 frontmatter 版本与元数据契约 | Validator Test | `apps/daemon/test/core/skills/builtin.test.ts` |
+| OpenCodeReview 领域审查规则配置 | Config Gate | `.opencodereview/rule.json` |
+| `install.sh` 内嵌编排、`DEFAULT_AUTH_URL` 与跨工具指令同源 | Validator Test | `apps/desktop/test/repo-sync.test.js` |
