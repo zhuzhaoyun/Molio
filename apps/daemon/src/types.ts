@@ -44,7 +44,7 @@ export interface AcpModelOption {
 }
 
 import type { TranscriptWatcher } from './core/activity/transcript-watcher.js';
-import type { StderrBuffer } from './core/runtimes/stderr.js';
+import type { StderrBuffer, StderrLineBuffer } from './core/runtimes/stderr.js';
 
 export interface RunState {
   id: string;
@@ -132,4 +132,15 @@ export interface RunState {
   /** Fast-fail stall timer armed on multi-turn `stdinOpen` runs when fatal
    *  stderr arrives before any structured stdout progress. */
   fatalStderrTimer?: ReturnType<typeof setTimeout> | null;
+  /** Wall-clock deadline (ms) for the currently armed `fatalStderrTimer`. */
+  fatalStderrDeadlineMs?: number;
+  /** Wall-clock deadline (ms) until which declared recoverable retries
+   *  (e.g. 429/503 `system/api_retry`) suppress premature fast-fail on
+   *  non-auth `Error:` stderr lines. */
+  retryGraceUntilMs?: number;
+  /** Incremental newline buffer for `child.stderr` (stdio-jsonl runs). */
+  stderrLineBuffer?: StderrLineBuffer;
+  /** Reset callback that discards unterminated stderr line fragments and
+   *  streaming decoder bytes when a new turn begins on a warm multi-turn run. */
+  resetStderrStream?: () => void;
 }

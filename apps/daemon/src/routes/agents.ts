@@ -13,7 +13,8 @@ import {
   type ApplyHermesProviderOpts,
 } from '../core/runtimes/hermes-config.js';
 import {
-  hasFatalStderr,
+  isFatalStderrLine,
+  isUnrecoverableAuthOrCliStderrLine,
   redactSecrets,
   truncateStderrText,
 } from '../core/runtimes/stderr.js';
@@ -138,26 +139,28 @@ export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions)
       // 401/403 never reach here — the stream handler fails fast on those.
       // Holder object: TS CFA narrows closure-assigned `let`s to null/never.
       const retryState: { last: ApiRetryInfo | null } = { last: null };
+      let retryGraceUntilMs = 0;
       let sawEffectiveOutput = false;
       let sawNormalTurnEnd = false;
-      let sawUsage = false;
       let firstFatalStderrAt: number | null = null;
 
-      const hasFatalPendingStderr = (): boolean =>
-        hasFatalStderr(runManager.getPendingStderr?.(runId) ?? []);
+      const getProbeStderrState = (): { lines: string[]; firstFatal: string | null } => {
+        const lines = runManager.getPendingStderr?.(runId) ?? [];
+        const firstFatal =
+          runManager.getFirstFatalStderr?.(runId) ??
+          lines.find((l) => isFatalStderrLine(l)) ??
+          null;
+        return { lines, firstFatal };
+      };
 
       const maybeCompleteStdioTurn = (): void => {
         if (isAcp || turnCompleted) return;
-        // Do not declare success on bare `usage` alone (or after fatal stderr
-        // with zero effective reply text / tool content). Wait for a normal
-        // `turn_end` with effective output, or a clean `turn_end` + `usage`
-        // pair free of fatal stderr.
-        if (!sawNormalTurnEnd) return;
-        if (sawEffectiveOutput) {
-          turnCompleted = true;
-          return;
-        }
-        if (sawUsage && !hasFatalPendingStderr()) {
+        // Require BOTH a normal `turn_end` AND effective reply/tool output
+        // before declaring early success on an open stdio process. Empty
+        // `result` (`turn_end` + `usage` without text/tool output) must wait
+        // for process exit (or real reply content) so late/unterminated fatal
+        // stderr cannot be masked as ok:true.
+        if (sawNormalTurnEnd && sawEffectiveOutput) {
           turnCompleted = true;
         }
       };
@@ -190,20 +193,26 @@ export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions)
           turnCompleted = true;
         } else if (!isAcp && event.type === 'turn_end') {
           if (event.stopReason === 'error') {
-            const pending = runManager.getPendingStderr?.(runId) ?? [];
-            turnError = pending.length > 0
-              ? redactSecrets(truncateStderrText(pending.join('\n')))
-              : 'Agent turn ended with error';
+            const { lines: pending, firstFatal } = getProbeStderrState();
+            const detail = pending.length > 0 ? pending.join('\n') : (firstFatal ?? 'Agent turn ended with error');
+            turnError = redactSecrets(truncateStderrText(detail));
             turnCompleted = true;
           } else if (event.stopReason !== 'tool_use') {
             sawNormalTurnEnd = true;
             maybeCompleteStdioTurn();
           }
-        } else if (!isAcp && event.type === 'usage') {
-          sawUsage = true;
-          maybeCompleteStdioTurn();
         } else if (event.type === 'status' && event.label === 'retrying' && event.retry) {
           retryState.last = event.retry;
+          const retryStatus = event.retry.errorStatus;
+          if (retryStatus !== 401 && retryStatus !== 403) {
+            const delayMs =
+              typeof event.retry.delayMs === 'number' &&
+              Number.isFinite(event.retry.delayMs) &&
+              event.retry.delayMs > 0
+                ? event.retry.delayMs
+                : stderrStallMs;
+            retryGraceUntilMs = Math.max(retryGraceUntilMs, Date.now() + delayMs + 5_000);
+          }
         }
       });
 
@@ -228,19 +237,22 @@ export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions)
           unsubscribe?.();
           const info = runManager.getRunInfo(runId);
           const elapsed = Date.now() - startedAt;
-          const pendingStderr = !isAcp ? (runManager.getPendingStderr?.(runId) ?? []) : [];
+          const { lines: pendingStderr, firstFatal } = !isAcp
+            ? getProbeStderrState()
+            : { lines: [], firstFatal: null };
           if (
             !isAcp &&
             info?.status === 'succeeded' &&
             !sawEffectiveOutput &&
-            hasFatalStderr(pendingStderr)
+            firstFatal
           ) {
+            const detail = pendingStderr.length > 0 ? pendingStderr.join('\n') : firstFatal;
             return c.json({
               ok: false,
               elapsed,
               status: 'failed',
               stopReason: info?.lastStopReason ?? null,
-              error: redactSecrets(truncateStderrText(pendingStderr.join('\n'))),
+              error: redactSecrets(truncateStderrText(detail)),
             });
           }
           const ok = info?.status === 'succeeded';
@@ -256,19 +268,25 @@ export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions)
         // Non-ACP stdio CLIs (e.g. multiTurn Claude) that emit fatal auth/arg
         // stderr on startup and stay alive reading stdin without producing any
         // effective output fail fast after `stderrStallMs` instead of hanging
-        // 30s, while benign slow-startup warnings do not prematurely kill probes.
+        // 30s, while benign slow-startup warnings and declared recoverable
+        // retry backoffs do not prematurely kill probes.
         if (!isAcp) {
-          const pending = runManager.getPendingStderr?.(runId) ?? [];
-          if (pending.length > 0 && !sawEffectiveOutput && hasFatalStderr(pending)) {
+          const { lines: pending, firstFatal } = getProbeStderrState();
+          const hasAuthFatal =
+            (firstFatal !== null && isUnrecoverableAuthOrCliStderrLine(firstFatal)) ||
+            pending.some(isUnrecoverableAuthOrCliStderrLine);
+          const inRetryGrace = !hasAuthFatal && retryGraceUntilMs > 0 && Date.now() < retryGraceUntilMs;
+          if (!sawEffectiveOutput && firstFatal && !inRetryGrace) {
             firstFatalStderrAt ??= Date.now();
             if (Date.now() - firstFatalStderrAt >= stderrStallMs) {
               unsubscribe?.();
               runManager.cancelRun(runId, 'agent-test:stderr-stall');
+              const detail = pending.length > 0 ? pending.join('\n') : firstFatal;
               return c.json({
                 ok: false,
                 elapsed: Date.now() - startedAt,
                 status: 'failed',
-                error: redactSecrets(truncateStderrText(pending.join('\n'))),
+                error: redactSecrets(truncateStderrText(detail)),
               });
             }
           } else {

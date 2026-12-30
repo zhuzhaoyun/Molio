@@ -580,4 +580,271 @@ process.exit(1);
     assert.match(err, /FINAL_SUMMARY_TAIL_LINE_056/, 'must preserve trailing summary line');
     assert.match(err, /truncated|lines omitted/, 'must indicate middle omission');
   });
+
+  it('[F1] rejects empty-reply /api/agents/:id/test when fatal stderr arrives after empty result, without newline, or evicted between head/tail', async (t) => {
+    const dir = createTempDataDir('molio-probe-f1-', t);
+    t.after(() => delete process.env['F1_MODE']);
+
+    const binary = writeFakeAgent(
+      dir,
+      'claude',
+      `#!/usr/bin/env node
+if (process.argv.includes('--version')) {
+  console.log('2.1.0 (Claude Code)');
+  process.exit(0);
+}
+const mode = process.env.F1_MODE;
+if (mode === 'result-then-late-fatal') {
+  // Empty result (no assistant text/tool output), then FATAL 30ms later, then exit 0
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 0 } }));
+  setTimeout(() => {
+    console.error('FATAL: Invalid API key sk-ant-late1234567890');
+    process.exit(0);
+  }, 30);
+} else if (mode === 'unterminated-fatal-then-result') {
+  // FATAL without trailing newline, then empty result, then exit 0
+  process.stderr.write('FATAL: Invalid API key (no newline)');
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 0 } }));
+  setTimeout(() => process.exit(0), 20);
+} else if (mode === 'middle-evicted-fatal') {
+  // 10 notice + 1 FATAL + 20 notice, no stdout, exit 0
+  for (let i = 1; i <= 10; i++) console.error('notice head ' + i);
+  console.error('FATAL: evicted middle auth failure');
+  for (let i = 1; i <= 20; i++) console.error('notice tail ' + i);
+  process.exit(0);
+}
+`,
+    );
+
+    const manager = new RunManager({
+      resolveCandidates: async (def) => (def.id === 'claude' ? [{ binary, source: 'env-override' }] : []),
+    });
+    t.after(() => manager.cancelAll());
+    const app = agentsRoutes(manager, { testTimeoutMs: 10_000, stderrStallMs: 150 });
+
+    // Case 1: Empty result followed 30ms later by FATAL + exit 0
+    process.env['F1_MODE'] = 'result-then-late-fatal';
+    const r1 = await app.request('/claude/test', { method: 'POST' });
+    const b1 = (await r1.json()) as { ok: boolean; status?: string; error?: string };
+    assert.equal(r1.status, 200);
+    assert.equal(b1.ok, false, `empty result + late FATAL must fail: ${JSON.stringify(b1)}`);
+    assert.equal(b1.status, 'failed');
+    assert.match(b1.error ?? '', /FATAL: Invalid API key/);
+    assert.doesNotMatch(b1.error ?? '', /sk-ant-late/);
+
+    // Case 2: Unterminated FATAL (no \n) + empty result + exit 0
+    process.env['F1_MODE'] = 'unterminated-fatal-then-result';
+    const r2 = await app.request('/claude/test', { method: 'POST' });
+    const b2 = (await r2.json()) as { ok: boolean; status?: string; error?: string };
+    assert.equal(r2.status, 200);
+    assert.equal(b2.ok, false, `unterminated FATAL + empty result must fail: ${JSON.stringify(b2)}`);
+    assert.equal(b2.status, 'failed');
+    assert.match(b2.error ?? '', /FATAL: Invalid API key \(no newline\)/);
+
+    // Case 3: 10 notice + 1 FATAL + 20 notice (evicted from head/tail), no stdout, exit 0
+    process.env['F1_MODE'] = 'middle-evicted-fatal';
+    const r3 = await app.request('/claude/test', { method: 'POST' });
+    const b3 = (await r3.json()) as { ok: boolean; status?: string; error?: string };
+    assert.equal(r3.status, 200);
+    assert.equal(b3.ok, false, `middle-evicted FATAL on exit 0 must fail: ${JSON.stringify(b3)}`);
+    assert.equal(b3.status, 'failed');
+    assert.match(b3.error ?? '', /FATAL: evicted middle auth failure/);
+  });
+
+  it('[F2] resets unterminated stderr line fragment on sendMessage so turn-1 fragment cannot kill turn 2', async (t) => {
+    const dir = createTempDataDir('molio-f2-unterminated-', t);
+    const prevStall = process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'];
+    process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'] = '200';
+    t.after(() => {
+      if (prevStall === undefined) delete process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'];
+      else process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'] = prevStall;
+    });
+
+    const binary = writeFakeAgent(
+      dir,
+      'claude',
+      `#!/usr/bin/env node
+import readline from 'node:readline';
+if (process.argv.includes('--version')) {
+  console.log('2.1.0 (Claude Code)');
+  process.exit(0);
+}
+let turn = 0;
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  turn += 1;
+  if (turn === 1) {
+    // Write unterminated FATAL fragment without newline, then reply cleanly
+    process.stderr.write('FATAL: turn-1 plugin failed');
+    console.log(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'pong-1' }], stop_reason: 'end_turn' } }));
+    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 } }));
+  } else {
+    // Turn 2 writes only a bare newline to stderr and replies after 450ms (> 200ms stall)
+    process.stderr.write('\\n');
+    setTimeout(() => {
+      console.log(JSON.stringify({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'pong-2' }], stop_reason: 'end_turn' } }));
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 } }));
+    }, 450);
+  }
+});
+`,
+    );
+
+    const manager = new RunManager({
+      resolveCandidates: async (def) => (def.id === 'claude' ? [{ binary, source: 'env-override' }] : []),
+    });
+    t.after(() => manager.cancelAll());
+
+    const errors: string[] = [];
+    const replies: string[] = [];
+    const runId = await manager.createRun({
+      agentId: 'claude',
+      message: 'turn 1',
+      onTurnComplete: (text) => replies.push(text.trim()),
+    });
+    manager.onEvent(runId, (ev) => {
+      if (ev.type === 'error') errors.push(ev.message);
+    });
+
+    const deadline = Date.now() + 10_000;
+    while (replies.length < 1 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(replies[0], 'pong-1');
+
+    // Start turn 2 — must discard turn 1's unterminated FATAL fragment
+    manager.sendMessage(runId, 'turn 2');
+    while (replies.length < 2 && !manager.isTerminal(runId) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(manager.getRunInfo(runId)?.status, 'running', 'turn 2 must not be killed by turn-1 stderr fragment');
+    assert.equal(replies[1], 'pong-2');
+    assert.deepEqual(errors, []);
+  });
+
+  it('[F11] defers fatal-stderr stall during declared recoverable 503 retry while keeping 401/403 fast-fail', async (t) => {
+    const dir = createTempDataDir('molio-f11-retry-grace-', t);
+    const prevStall = process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'];
+    const prevIdle = process.env['MOLIO_SPAWN_IDLE_TIMEOUT_MS'];
+    process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'] = '250';
+    process.env['MOLIO_SPAWN_IDLE_TIMEOUT_MS'] = '30000';
+    t.after(() => {
+      if (prevStall === undefined) delete process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'];
+      else process.env['MOLIO_SPAWN_FATAL_STDERR_STALL_MS'] = prevStall;
+      if (prevIdle === undefined) delete process.env['MOLIO_SPAWN_IDLE_TIMEOUT_MS'];
+      else process.env['MOLIO_SPAWN_IDLE_TIMEOUT_MS'] = prevIdle;
+      delete process.env['F11_MODE'];
+    });
+
+    const binary = writeFakeAgent(
+      dir,
+      'claude',
+      `#!/usr/bin/env node
+if (process.argv.includes('--version')) {
+  console.log('2.1.0 (Claude Code)');
+  process.exit(0);
+}
+const mode = process.env.F11_MODE || '503-recover';
+if (mode === '503-recover') {
+  console.log(JSON.stringify({
+    type: 'system',
+    subtype: 'api_retry',
+    attempt: 1,
+    max_retries: 5,
+    retry_delay_ms: 600,
+    error_status: 503,
+    error: 'service_unavailable',
+  }));
+  setTimeout(() => {
+    console.error('Error: upstream unavailable, retrying in 600ms');
+  }, 60);
+  setTimeout(() => {
+    console.log(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'pong' }], stop_reason: 'end_turn' } }));
+    console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 } }));
+  }, 700);
+  setTimeout(() => process.exit(0), 5000);
+} else if (mode === '503-then-401-stderr') {
+  console.log(JSON.stringify({
+    type: 'system',
+    subtype: 'api_retry',
+    attempt: 1,
+    max_retries: 5,
+    retry_delay_ms: 9000,
+    error_status: 503,
+    error: 'service_unavailable',
+  }));
+  setTimeout(() => {
+    console.error('Error: 401 Unauthorized — invalid API key');
+  }, 60);
+  setInterval(() => {}, 1000);
+} else if (mode === '401-retry') {
+  console.log(JSON.stringify({
+    type: 'system',
+    subtype: 'api_retry',
+    attempt: 1,
+    max_retries: 10,
+    retry_delay_ms: 9000,
+    error_status: 401,
+    error: 'authentication_failed',
+  }));
+  setInterval(() => {}, 1000);
+}
+`,
+    );
+
+    const manager = new RunManager({
+      resolveCandidates: async (def) => (def.id === 'claude' ? [{ binary, source: 'env-override' }] : []),
+    });
+    t.after(() => manager.cancelAll());
+
+    // 1. Recoverable 503 retry + Error: stderr 60ms later must survive past 250ms stall and finish with 'pong'
+    process.env['F11_MODE'] = '503-recover';
+    const errors1: string[] = [];
+    let reply1 = '';
+    const run1 = await manager.createRun({
+      agentId: 'claude',
+      message: 'hi',
+      onTurnComplete: (text) => { reply1 = text.trim(); },
+    });
+    manager.onEvent(run1, (ev) => {
+      if (ev.type === 'error') errors1.push(ev.message);
+    });
+    const deadline1 = Date.now() + 10_000;
+    while (!reply1 && !manager.isTerminal(run1) && Date.now() < deadline1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(reply1, 'pong', `503 recoverable retry should complete with pong (errors=${JSON.stringify(errors1)})`);
+    assert.deepEqual(errors1, []);
+    manager.cancelRun(run1, 'test:done');
+
+    // 2. Explicit 401 stderr during a 503 retry grace window must STILL fast-fail within stall budget
+    process.env['F11_MODE'] = '503-then-401-stderr';
+    const t2 = Date.now();
+    const run2 = await manager.createRun({ agentId: 'claude', message: 'hi' });
+    const deadline2 = Date.now() + 5_000;
+    while (!manager.isTerminal(run2) && Date.now() < deadline2) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const elapsed2 = Date.now() - t2;
+    assert.equal(manager.getRunInfo(run2)?.status, 'failed');
+    assert.ok(elapsed2 < 3_000, `401 stderr must fast-fail rather than wait 9s retry grace (took ${elapsed2}ms)`);
+    assert.match(manager.getRunInfo(run2)?.error ?? '', /401 Unauthorized/);
+
+    // 3. Structured 401 api_retry must still emit immediate auth error
+    process.env['F11_MODE'] = '401-retry';
+    const errors3: string[] = [];
+    const t3 = Date.now();
+    const run3 = await manager.createRun({ agentId: 'claude', message: 'hi' });
+    manager.onEvent(run3, (ev) => {
+      if (ev.type === 'error') errors3.push(ev.message);
+    });
+    const deadline3 = Date.now() + 5_000;
+    while (errors3.length === 0 && Date.now() < deadline3) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(Date.now() - t3 < 3_000);
+    assert.match(errors3[0] ?? '', /HTTP 401/);
+    manager.cancelRun(run3, 'test:done');
+  });
 });

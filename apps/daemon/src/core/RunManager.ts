@@ -29,7 +29,9 @@ import {
   formatStderrError,
   truncateStderrText,
   hasFatalStderr,
+  isUnrecoverableAuthOrCliStderrLine,
   StderrLineBuffer,
+  type StderrBuffer,
 } from './runtimes/stderr.js';
 import { openUIHint } from './runtimes/openui-hint.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
@@ -519,18 +521,33 @@ export class RunManager {
     };
   }
 
+  private getEffectiveStderrBuffer(run: RunState): StderrBuffer {
+    const combined = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+    const peeked = !TERMINAL_STATUSES.has(run.status) ? run.stderrLineBuffer?.peek() : null;
+    if (peeked) {
+      const classified = classifyStderr(run.agentId, peeked);
+      if (classified.deferredErrors.length > 0) {
+        appendStderrBuffer(combined, classified.deferredErrors);
+      }
+    }
+    if (hasBufferedStderr(combined)) {
+      return combined;
+    }
+    return run.terminalStderr ?? createStderrBuffer();
+  }
+
   /** Snapshot buffered non-banner stderr lines for an active, dying, or recently finished run (used by `/test` probes and diagnostics). */
   getPendingStderr(runId: string): string[] {
     const run = this.runs.get(runId);
     if (!run) return [];
-    const combined = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
-    if (hasBufferedStderr(combined)) {
-      return snapshotStderrLines(combined);
-    }
-    if (hasBufferedStderr(run.terminalStderr)) {
-      return snapshotStderrLines(run.terminalStderr);
-    }
-    return [];
+    return snapshotStderrLines(this.getEffectiveStderrBuffer(run));
+  }
+
+  /** Return the first fatal stderr line captured for the run (survives head/tail eviction and clean-exit finishRun). */
+  getFirstFatalStderr(runId: string): string | null {
+    const run = this.runs.get(runId);
+    if (!run) return null;
+    return this.getEffectiveStderrBuffer(run).firstFatalLine;
   }
 
   getRunContext(runId: string): { agentId: string; conversationId: string | null } | null {
@@ -840,9 +857,15 @@ export class RunManager {
     });
 
     child.stdout?.setEncoding('utf8');
-    const stderrDecoder = createStderrDecoder();
-    const utf8FallbackDecoder = stderrDecoder ? null : new TextDecoder('utf-8');
+    let stderrDecoder = createStderrDecoder();
+    let utf8FallbackDecoder = stderrDecoder ? null : new TextDecoder('utf-8');
     const stderrLineBuffer = new StderrLineBuffer(def.id);
+    run.stderrLineBuffer = stderrLineBuffer;
+    run.resetStderrStream = () => {
+      stderrLineBuffer.reset();
+      stderrDecoder = createStderrDecoder();
+      utf8FallbackDecoder = stderrDecoder ? null : new TextDecoder('utf-8');
+    };
 
     const handleStderrLines = (lines: readonly string[]): void => {
       if (lines.length === 0) return;
@@ -864,7 +887,10 @@ export class RunManager {
           !run.turnErrorEmitted &&
           hasFatalStderr(classified.deferredErrors)
         ) {
-          this.armFatalStderrTimer(run);
+          const hasUnrecoverableAuth = classified.deferredErrors.some(
+            isUnrecoverableAuthOrCliStderrLine,
+          );
+          this.armFatalStderrTimer(run, hasUnrecoverableAuth);
         }
       }
     };
@@ -926,6 +952,7 @@ export class RunManager {
           run.pendingToolUses?.clear();
           if (def.multiTurn) {
             this.clearFatalStderrTimer(run);
+            run.retryGraceUntilMs = undefined;
             // Archive current turn's deferred stderr ONLY when non-empty,
             // merging into lastTurnStderr so a duplicate turn_end (e.g. Qwen
             // assistant.stop_reason followed by result) never clobbers the
@@ -1391,6 +1418,8 @@ export class RunManager {
       message: { role: 'user', content: message },
     });
     this.clearFatalStderrTimer(run);
+    run.retryGraceUntilMs = undefined;
+    run.resetStderrStream?.();
     run.error = null;
     run.errorCode = null;
     run.turnErrorEmitted = false;
@@ -1565,7 +1594,19 @@ export class RunManager {
       run.turnHasProgress = true;
       this.clearFatalStderrTimer(run);
     } else if (event.type === 'status' && event.label === 'retrying') {
-      this.clearFatalStderrTimer(run);
+      const retryStatus = event.retry?.errorStatus;
+      const isNonRecoverableAuth = retryStatus === 401 || retryStatus === 403;
+      if (!isNonRecoverableAuth) {
+        const declaredDelay =
+          typeof event.retry?.delayMs === 'number' &&
+          Number.isFinite(event.retry.delayMs) &&
+          event.retry.delayMs > 0
+            ? event.retry.delayMs
+            : this.fatalStderrStallTimeoutMs();
+        const graceUntil = Date.now() + declaredDelay + 5_000;
+        run.retryGraceUntilMs = Math.max(run.retryGraceUntilMs ?? 0, graceUntil);
+        this.clearFatalStderrTimer(run);
+      }
     }
 
     // Idle-watchdog bookkeeping (spawn path only; the Set exists on every run
@@ -1663,6 +1704,7 @@ export class RunManager {
     // so a finished run never keeps a timer alive.
     this.disarmIdleWatchdog(run);
     this.clearFatalStderrTimer(run);
+    run.retryGraceUntilMs = undefined;
 
     run.status = status;
     run.exitCode = code;
@@ -1707,8 +1749,7 @@ export class RunManager {
         : `Agent process exited with code ${code ?? 1}`;
       if (hasBufferedStderr(combinedStderr)) {
         const formatted = formatStderrError(combinedStderr);
-        const lines = snapshotStderrLines(combinedStderr);
-        run.error = (signal || !hasFatalStderr(lines))
+        run.error = (signal || !hasFatalStderr(combinedStderr))
           ? truncateStderrText(`${exitSummary}\n${formatted}`)
           : formatted;
       } else {
@@ -1815,13 +1856,37 @@ export class RunManager {
     return envMs > 0 ? envMs : SPAWN_FATAL_STDERR_STALL_DEFAULT_MS;
   }
 
-  private armFatalStderrTimer(run: RunState): void {
-    if (run.fatalStderrTimer || TERMINAL_STATUSES.has(run.status)) return;
-    const stallMs = this.fatalStderrStallTimeoutMs();
+  private armFatalStderrTimer(run: RunState, hasUnrecoverableAuth = false): void {
+    if (TERMINAL_STATUSES.has(run.status)) return;
+    const baseStallMs = this.fatalStderrStallTimeoutMs();
+    let delayMs = baseStallMs;
+
+    // During a declared recoverable retry grace window (e.g. 503/429 backoff),
+    // defer non-auth Error: fast-fail until after the retry grace expires;
+    // explicit auth/CLI errors still fast-fail on the normal stall budget.
+    if (!hasUnrecoverableAuth && run.retryGraceUntilMs) {
+      const remainingGrace = run.retryGraceUntilMs - Date.now();
+      if (remainingGrace > delayMs) {
+        delayMs = remainingGrace;
+      }
+    }
+
+    const nextDeadline = Date.now() + delayMs;
+    if (run.fatalStderrTimer) {
+      if (hasUnrecoverableAuth && (run.fatalStderrDeadlineMs ?? 0) > nextDeadline) {
+        clearTimeout(run.fatalStderrTimer);
+        run.fatalStderrTimer = null;
+      } else {
+        return;
+      }
+    }
+
+    run.fatalStderrDeadlineMs = nextDeadline;
     run.fatalStderrTimer = setTimeout(() => {
       run.fatalStderrTimer = null;
+      run.fatalStderrDeadlineMs = undefined;
       this.onFatalStderrStall(run);
-    }, stallMs);
+    }, delayMs);
   }
 
   private clearFatalStderrTimer(run: RunState): void {
@@ -1829,6 +1894,7 @@ export class RunManager {
       clearTimeout(run.fatalStderrTimer);
       run.fatalStderrTimer = null;
     }
+    run.fatalStderrDeadlineMs = undefined;
   }
 
   private onFatalStderrStall(run: RunState): void {
@@ -1841,6 +1907,14 @@ export class RunManager {
       return;
     }
     const combined = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+    const lines = snapshotStderrLines(combined);
+    const hasAuthFatal =
+      (combined.firstFatalLine !== null && isUnrecoverableAuthOrCliStderrLine(combined.firstFatalLine)) ||
+      lines.some(isUnrecoverableAuthOrCliStderrLine);
+    if (!hasAuthFatal && run.retryGraceUntilMs && Date.now() < run.retryGraceUntilMs) {
+      this.armFatalStderrTimer(run, false);
+      return;
+    }
     const formatted = formatStderrError(combined);
     if (!formatted) return;
     this.disarmIdleWatchdog(run);

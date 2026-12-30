@@ -6,7 +6,9 @@ import {
   appendStderrBuffer,
   snapshotStderrLines,
   formatStderrError,
+  hasFatalStderr,
   isFatalStderrLine,
+  isUnrecoverableAuthOrCliStderrLine,
   redactSecrets,
   StderrLineBuffer,
   STDERR_HEAD_LINES,
@@ -166,6 +168,24 @@ describe('StderrLineBuffer, StderrBuffer truncation, fatal detection & secret re
     assert.equal(isFatalStderrLine('Error: Invalid API key'), true);
     assert.equal(isFatalStderrLine('FATAL: authentication failed'), true);
     assert.equal(isFatalStderrLine('unknown option --bad'), true);
+  });
+
+  it('retains firstFatalLine even when evicted between head and tail, and distinguishes unrecoverable auth errors', () => {
+    const buf = createStderrBuffer();
+    const headNotices = Array.from({ length: STDERR_HEAD_LINES }, (_, i) => `notice-head-${i}`);
+    const tailNotices = Array.from({ length: STDERR_TAIL_LINES }, (_, i) => `notice-tail-${i}`);
+    appendStderrBuffer(buf, [...headNotices, 'FATAL: middle auth error', ...tailNotices]);
+
+    assert.equal(buf.dropped, 1);
+    assert.equal(buf.firstFatalLine, 'FATAL: middle auth error');
+    assert.equal(hasFatalStderr(buf), true);
+    const snap = snapshotStderrLines(buf);
+    assert.ok(snap.some((l) => l.includes('FATAL: middle auth error')));
+
+    assert.equal(isUnrecoverableAuthOrCliStderrLine('Error: upstream unavailable, retrying in 9 seconds'), false);
+    assert.equal(isUnrecoverableAuthOrCliStderrLine('Error: 401 Unauthorized'), true);
+    assert.equal(isUnrecoverableAuthOrCliStderrLine('Error: Invalid API key'), true);
+    assert.equal(isUnrecoverableAuthOrCliStderrLine('Warning: 401 on optional telemetry'), false);
   });
 
   it('redacts secret tokens while preserving human-readable error text', () => {

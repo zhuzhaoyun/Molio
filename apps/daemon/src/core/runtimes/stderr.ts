@@ -44,18 +44,24 @@ export interface StderrBuffer {
   head: string[];
   tail: string[];
   dropped: number;
+  /** First fatal stderr line observed in this buffer — retained independently
+   *  of head/tail eviction so middle-evicted fatal errors are never lost. */
+  firstFatalLine: string | null;
 }
 
 export function createStderrBuffer(): StderrBuffer {
-  return { head: [], tail: [], dropped: 0 };
+  return { head: [], tail: [], dropped: 0, firstFatalLine: null };
 }
 
 export function hasBufferedStderr(buf?: StderrBuffer): boolean {
-  return !!buf && (buf.head.length > 0 || buf.tail.length > 0);
+  return !!buf && (buf.head.length > 0 || buf.tail.length > 0 || buf.firstFatalLine !== null);
 }
 
 export function appendStderrBuffer(buf: StderrBuffer, lines: readonly string[]): void {
   for (const line of lines) {
+    if (buf.firstFatalLine === null && isFatalStderrLine(line)) {
+      buf.firstFatalLine = line;
+    }
     if (buf.head.length < STDERR_HEAD_LINES) {
       buf.head.push(line);
     } else {
@@ -70,6 +76,7 @@ export function appendStderrBuffer(buf: StderrBuffer, lines: readonly string[]):
 
 export function mergeStderrBuffers(first?: StderrBuffer, second?: StderrBuffer): StderrBuffer {
   const out = createStderrBuffer();
+  out.firstFatalLine = first?.firstFatalLine ?? second?.firstFatalLine ?? null;
   if (first) {
     appendStderrBuffer(out, first.head);
     out.dropped += first.dropped;
@@ -86,7 +93,14 @@ export function mergeStderrBuffers(first?: StderrBuffer, second?: StderrBuffer):
 export function snapshotStderrLines(buf?: StderrBuffer): string[] {
   if (!buf) return [];
   if (buf.dropped > 0) {
-    return [...buf.head, `... (${buf.dropped} lines omitted) ...`, ...buf.tail];
+    const fatalEvicted =
+      buf.firstFatalLine !== null &&
+      !buf.head.includes(buf.firstFatalLine) &&
+      !buf.tail.includes(buf.firstFatalLine);
+    const marker = fatalEvicted
+      ? `... (${buf.dropped} lines omitted, incl. fatal: ${buf.firstFatalLine}) ...`
+      : `... (${buf.dropped} lines omitted) ...`;
+    return [...buf.head, marker, ...buf.tail];
   }
   return [...buf.head, ...buf.tail];
 }
@@ -190,6 +204,19 @@ export class StderrLineBuffer {
     this.overflowing = false;
     return remaining ? [remaining] : [];
   }
+
+  /** Discard any unterminated fragment and overflow state (used on multi-turn reset). */
+  reset(): void {
+    this.pending = '';
+    this.overflowing = false;
+  }
+
+  /** Non-destructive view of the currently buffered unterminated fragment, if any. */
+  peek(): string | null {
+    if (this.overflowing || !this.pending) return null;
+    const trimmed = this.pending.replace(/\r$/, '').trim();
+    return trimmed || null;
+  }
 }
 
 export function classifyStderr(agentId: string, text: string): ClassifiedStderr {
@@ -227,6 +254,7 @@ export function classifyStderr(agentId: string, text: string): ClassifiedStderr 
 
 const NON_FATAL_LEVEL_PREFIX_RE = /^(?:warn(?:ing)?|info|debug|trace|notice)\b|^\S+\s+(?:WARN|INFO|DEBUG|TRACE)\b/i;
 const FATAL_STDERR_LINE_RE = /^(?:error|fatal|panic|uncaught\s+\w*error|unhandled\w*error|api\s+error)\b|^\S+\s+(?:ERROR|FATAL)\b|\b(?:invalid api key|unauthorized|forbidden|authentication failed|not logged in|please log ?in|unknown option|unrecognized argument|permission denied)\b/i;
+const UNRECOVERABLE_AUTH_OR_CLI_RE = /\b(?:401\b|403\b|invalid api key|unauthorized|forbidden|authentication failed|not logged in|please log ?in|unknown option|unrecognized argument)\b/i;
 
 /**
  * Whether a single deferred stderr line looks like an unmistakable fatal error
@@ -241,8 +269,26 @@ export function isFatalStderrLine(line: string): boolean {
   return FATAL_STDERR_LINE_RE.test(trimmed);
 }
 
-export function hasFatalStderr(lines: readonly string[]): boolean {
-  return lines.some(isFatalStderrLine);
+/**
+ * Whether a stderr line indicates an unrecoverable auth/CLI configuration
+ * failure (401/403/invalid key/unknown flag) that should still fast-fail even
+ * during a declared recoverable retry grace window.
+ */
+export function isUnrecoverableAuthOrCliStderrLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (NON_FATAL_LEVEL_PREFIX_RE.test(trimmed)) return false;
+  return UNRECOVERABLE_AUTH_OR_CLI_RE.test(trimmed);
+}
+
+export function hasFatalStderr(input: readonly string[] | StderrBuffer | undefined): boolean {
+  if (!input) return false;
+  if (Array.isArray(input)) {
+    return input.some(isFatalStderrLine);
+  }
+  const buf = input as StderrBuffer;
+  if (buf.firstFatalLine !== null) return true;
+  return buf.head.some(isFatalStderrLine) || buf.tail.some(isFatalStderrLine);
 }
 
 /**
