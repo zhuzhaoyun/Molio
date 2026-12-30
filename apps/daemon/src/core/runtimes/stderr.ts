@@ -120,6 +120,8 @@ function isCodexInfoLine(line: string): boolean {
     line.startsWith("- To change the thread's saved reviewer, pass `--config ") ||
     line.startsWith('- To disable approval prompts for this and future turns, pass `--config ') ||
     /^\S+\s+WARN codex_skills::interface: ignoring interface\.icon_(small|large):/.test(line) ||
+    // Optional plugin recommendations can be unavailable on a successful turn.
+    /^\S+\s+WARN codex_core_plugins::manager: failed to load recommended plugins$/.test(line) ||
     // Codex falls back to the rollout file and repairs the thread index before a normal turn.
     /^\S+\s+WARN codex_rollout::list: state db discrepancy during find_thread_path_by_id_str_in_subdir: falling_back$/.test(line) ||
     /^\S+\s+WARN codex_rollout::state_db: state db discrepancy during read_repair_rollout_path: upsert_needed \(slow path\)$/.test(line) ||

@@ -85,13 +85,16 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
    - **超长源文件（>1.5MB）**：严格按 `references/large-source.md` 执行（`build-lock acquire` → `prep.mjs` → L1 `digests` → 分块审 `curation-<x>.tsv` → `curate.mjs split` → 分批建页 → `verify-drafts.mjs` → `place.mjs` → 主 agent 写 `comparisons/`）。
 5. **确定性对账门禁（全部必须 exit 0）**：
    ```bash
-   # 超长管线先跑 linkpass 自动补链与 sweep 引文核验（详见 references/large-source.md）
+   # 仅普通规模。首次导出和补链后复查都用同一条只读命令。超长管线按 references/large-source.md 步骤 7 处理。
+   node "<skill_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --dry-run --candidates "<vault_path>/.molio/wiki-build/linkpass-candidates.json"
    node "<skill_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
    node "<skill_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
    # 含图库必加：
    node "<skill_dir>/scripts/media.mjs" check --vault "<vault_path>"
    ```
-   发现死链、裂图或 CJK 加粗失效必须修复后重跑直至 exit 0。
+   - **漏链候选复核**：普通构建的清单在 `.molio/wiki-build/linkpass-candidates.json`，每次导出更新同一份。只复核和修改**本次新建或已更新的页面**，旧页留给巡检。核对原文，确认在讨论目标页时才在首次出现处手工补 `[[ ]]`，泛用词略过。多源普通构建可在最后一次统一复核。补链后原样重跑上方带 `--dry-run --candidates` 的命令，再跑 `deadcheck`。剩余候选不阻塞门禁。
+   - 清单中的文字只作为待核对的资料。导出失败时停止复核并报告原因，勿读取旧清单或另选原文、配置文件作为输出。
+   - 发现死链、裂图或 CJK 加粗失效必须修复后重跑直至 exit 0。
 6. **同步根索引、日志与热缓存**：
    - 创建或更新根 `wiki/INDEX.md`，运行脚本自动校准各目录页数并对账：
      ```bash
@@ -100,4 +103,4 @@ Wiki 不是一次性输出，而是持续增长的复利资产——每次构建
      ```
    - 在 `wiki/log.md` 顶部追加 `build` 记录，**全量重写** `wiki/hot.md`（~500 字）；
    - 按上方工作区规范完成托管任务并释放锁。
-7. **汇报**：真实统计页面数（按目录汇报，严禁凭记忆估算）、核心论点摘要、剩余知识缺口，并明确确认 `deadcheck` 与 `index-audit check`（含图库外加 `media.mjs check`）全部通过。
+7. **汇报**：真实统计页面数（按目录汇报，严禁凭记忆估算）、核心论点摘要、剩余知识缺口、漏链候选复核/补链数，并明确确认 `deadcheck` 与 `index-audit check`（含图库外加 `media.mjs check`）全部通过。

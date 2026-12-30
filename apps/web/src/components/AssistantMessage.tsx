@@ -5,11 +5,14 @@ import { preprocessLocalImages } from '../utils/kbImage';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { groupTools, isInteractive } from '../utils/toolGroups';
 import { splitMessageParts } from '../utils/messageText';
-import { extractSandboxSuggest, parseRuleSandbox, type ParseRuleSandboxResult } from '../utils/ruleSandbox';
+import { extractSandboxSuggest } from '../utils/ruleSandbox';
 import { FileReview } from './FileReview';
 import { CodeBlock } from './CodeBlock';
 import { QuizCard } from './QuizCard';
 import { SandboxCard } from './SandboxCard';
+import { TrialVaultContext } from './trialMemory';
+import { detachOpenUI, openUIEnabled, parseChatSandbox, type ChatSandbox } from './openui/experiment';
+import { OpenUIBlock } from './openui/OpenUIBlock';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { useI18n } from '../i18n';
 import { ToolCard } from './ToolCard';
@@ -67,10 +70,11 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   // 正文只显示最终答案（最后一个工具之后的文本）；执行中的叙事进工作块过程流。
   // 运行中（streaming）拆分为 { process: 全文, answer: '' } —— 全部文本在工作卡片内渐进。
   const { processSegs, process, answer } = useMemo(() => splitMessageParts(message), [message]);
+  const live = useMemo(() => detachOpenUI(process), [process]);
   const displayAnswer = hasAskUserQuestion ? suppressAskUserQuestionFallback(answer) : answer;
-  const displayProcess = hasAskUserQuestion ? suppressAskUserQuestionFallback(process) : process;
-  // AskUserQuestion 场景：fallback 抑制只对拼接文本有效，分段不传（工作块退回整块叙事）。
-  const displayProcessSegs = hasAskUserQuestion ? undefined : processSegs;
+  const displayProcess = hasAskUserQuestion ? suppressAskUserQuestionFallback(live.text) : live.text;
+  // When stripping a block spread across chunks use the combined, cleaned text.
+  const displayProcessSegs = hasAskUserQuestion || live.blocks.length ? undefined : processSegs;
 
   // sandbox-suggest 标记是协议内容（常驻规则约定模型在回答末尾追加），
   // 从展示/复制/存库的正文里剥掉，末尾转成「做成可拖动演示」建议 chip。
@@ -80,12 +84,15 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   );
   const [suggestUsed, setSuggestUsed] = useState(false);
 
-  const segments = useMemo(() => splitContent(answerText), [answerText]);
+  // Keep the original Markdown for copy/save. Only the display projection
+  // separates cards, so the toolbar cannot lose a card-only answer.
+  const final = useMemo(() => detachOpenUI(answerText), [answerText]);
+  const panels = [...live.blocks, ...final.blocks];
+  const segments = useMemo(() => splitContent(final.text), [final.text]);
   // quiz / rule-sandbox 围栏可能出现在最后一个工具之前（模型出题/演示后又读了
   // 一次文件）：splitMessageParts 会把这段归入过程叙事，WorkBlock 又把闭合围栏
   // 剥掉 —— 不在这里捞出来，卡片就从活动会话里消失，直到整页刷新才回来。
-  // 运行中不捞（此围栏还在流式增长，WorkBlock 显示占位），结束后一次性提升为
-  // 消息级卡片。
+  // 题卡和普通沙盒仍等回答结束。图文联动在完整、通过校验后即可在本地操作。
   const processQuizSegments = useMemo(
     () => (message.streaming
       ? []
@@ -96,22 +103,22 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     [message.streaming, displayProcess],
   );
   const processSandboxSegments = useMemo(
-    () => (message.streaming
+    () => (message.streaming && !(openUIEnabled && displayProcess.includes('"views"'))
       ? []
       : splitContent(displayProcess).filter(
         (seg): seg is Extract<ReturnType<typeof splitContent>[number], { type: 'sandbox' }> =>
-          seg.type === 'sandbox' && seg.complete,
+          seg.type === 'sandbox' && seg.complete && (!message.streaming || seg.raw.includes('"views"')),
       )),
     [message.streaming, displayProcess],
   );
   // Only geometry sources are always visible. Threshold cards can change
   // citations as the user drags, so keep their tool references available.
   const { sandboxes, graphSources } = useMemo(() => {
-    const sandboxes = new Map<string, ParseRuleSandboxResult>();
+    const sandboxes = new Map<string, ChatSandbox>();
     const graphSources = new Set<string>();
     for (const seg of [...processSandboxSegments, ...segments]) {
       if (seg.type !== 'sandbox' || !seg.complete || sandboxes.has(seg.raw)) continue;
-      const result = parseRuleSandbox(seg.raw);
+      const result = parseChatSandbox(seg.raw);
       sandboxes.set(seg.raw, result);
       if (result.ok && 'sources' in result.sandbox) {
         for (const source of result.sandbox.sources) graphSources.add(source.path);
@@ -119,6 +126,22 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     }
     return { sandboxes, graphSources };
   }, [processSandboxSegments, segments]);
+  // A later tool call can move both adjacent fences into the work log.
+  // Keep them together there too, but never join two different sections.
+  const answerSandbox = segments.find(seg => seg.type === 'sandbox');
+  const pair = final.paired && !processSandboxSegments.length ? answerSandbox
+    : live.paired && !answerSandbox ? processSandboxSegments[0] : undefined;
+  const parsedPair = panels.length === 1 && pair ? sandboxes.get(pair.raw) : undefined;
+  const linked = parsedPair?.ok && parsedPair.sandbox.template === 'calculation' &&
+    (!message.streaming || parsedPair.group) ? pair : undefined;
+  // Keep one React slot when a complete graph moves from work into the answer,
+  // even if a trailing tool call changes which section owns it.
+  const processGraphs = processSandboxSegments.filter(seg => sandboxes.get(seg.raw)?.group);
+  // The selector may arrive before Calculation(). Do not briefly mount it as
+  // a second, independent control while the active graph is already usable.
+  const pendingPanel = message.streaming && live.pending && processGraphs.length > 0;
+  const visibleSegments = processGraphs.length ? [...processGraphs, ...segments] : segments;
+  let graphIndex = 0;
   const toolItems = useMemo(
     () => groupTools(message.tools || []),
     [message.tools]
@@ -133,7 +156,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
 
   const handleProseClick = useWikiLinkClick();
 
-  return (
+  return <TrialVaultContext.Provider value={conversationId ? conversationVaultId : null}>
     <div
       className={`msg assistant${selectMode ? ' select-mode' : ''}${selected ? ' selected' : ''}`}
       data-testid="assistant-message"
@@ -170,10 +193,11 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         />
       ))}
 
-      {processSandboxSegments.map((seg, i) => (
+      {!message.streaming && processSandboxSegments.map((seg, i) => !sandboxes.get(seg.raw)?.group && (
         <SandboxCard
           key={`process-sandbox-${i}`}
           parsed={sandboxes.get(seg.raw)}
+          panel={linked === seg ? panels[0].body : undefined}
           memory={{ message, slot: `process-${i}` }}
           onAsk={askSandbox}
           raw={seg.raw}
@@ -233,14 +257,14 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         </div>
       )}
 
-      {answerText && (
+      {(final.text || processGraphs.length > 0) && (
         <div
           className="assistant-prose"
           data-testid="assistant-prose"
           onClick={handleProseClick}
           role="presentation"
         >
-          {segments.map((seg, i) => {
+          {visibleSegments.map((seg, i) => {
             if (seg.type === 'text') {
               // 正文里的 ![alt](库内相对路径) 改写成 raw URL 才能加载（与 QuizCard、
               // KB 查看器同款规则）；无活跃库时保持原文。
@@ -265,12 +289,15 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
               );
             }
             if (seg.type === 'sandbox') {
+              const parsed = sandboxes.get(seg.raw);
+              const key = parsed?.group ? `graph-${graphIndex++}` : `answer-${i}`;
               return (
                 <SandboxCard
-                  parsed={sandboxes.get(seg.raw)}
-                  memory={{ message, slot: `answer-${i}` }}
+                  parsed={parsed}
+                  panel={linked === seg ? panels[0].body : undefined}
+                  memory={{ message, slot: key }}
                   onAsk={askSandbox}
-                  key={i}
+                  key={key}
                   raw={seg.raw}
                   complete={seg.complete}
                   streaming={message.streaming}
@@ -285,10 +312,15 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         </div>
       )}
 
+      {!linked && !pendingPanel && panels.map((block, slot) => (
+        <OpenUIBlock key={message.id + '-openui-' + slot} code={block.body}
+          memory={{ message, slot }} complete={block.complete} streaming={message.streaming} onAsk={askSandbox} />
+      ))}
+
       {/* 演示建议 chip：模型判定回答依赖某个明确边界、而用户没有要求演示时，
           常驻规则让它在回答末尾追加 sandbox-suggest 标记 —— 原始标记不可见，
           这里转成一键生成入口。点击后消失（后续回复里会出真卡）。 */}
-      {sandboxSuggest && !message.streaming && !selectMode && !suggestUsed && (
+      {sandboxSuggest && !panels.length && !message.streaming && !selectMode && !suggestUsed && (
         <button
           type="button"
           className="sandbox-suggest-chip"
@@ -350,7 +382,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         />
       )}
     </div>
-  );
+  </TrialVaultContext.Provider>;
 }
 
 function formatTime(ts: number): string {

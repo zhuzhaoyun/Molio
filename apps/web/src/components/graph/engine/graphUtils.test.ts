@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { DARK_THEME, LIGHT_THEME } from '../types.ts';
 import {
   clamp,
   easeCubicOut,
@@ -8,6 +9,8 @@ import {
   computeFitTransform,
   greedyLabelLayout,
   tileIsolatedNodes,
+  louvainCommunities,
+  assignCommunityColors,
 } from './graphUtils.ts';
 
 /**
@@ -343,5 +346,121 @@ describe('配方单一来源（contracts）', () => {
 
   it('collideRadiusValue 是 contracts 实现的 re-export（同一函数对象，非复制品）', () => {
     assert.strictEqual(collideRadiusValue, contractsCollideRadiusValue);
+  });
+});
+
+describe('louvainCommunities', () => {
+  it('separates two cliques connected by a single weak bridge', () => {
+    const ids = ['a1', 'a2', 'a3', 'a4', 'b1', 'b2', 'b3', 'b4'];
+    const edges = [
+      { source: 'a1', target: 'a2' }, { source: 'a1', target: 'a3' }, { source: 'a1', target: 'a4' },
+      { source: 'a2', target: 'a3' }, { source: 'a2', target: 'a4' }, { source: 'a3', target: 'a4' },
+      { source: 'b1', target: 'b2' }, { source: 'b1', target: 'b3' }, { source: 'b1', target: 'b4' },
+      { source: 'b2', target: 'b3' }, { source: 'b2', target: 'b4' }, { source: 'b3', target: 'b4' },
+      { source: 'a1', target: 'b1' },
+    ];
+    const comm = louvainCommunities(ids, edges);
+    assert.strictEqual(comm.get('a1'), comm.get('a2'));
+    assert.strictEqual(comm.get('b1'), comm.get('b2'));
+    assert.notStrictEqual(comm.get('a1'), comm.get('b1'));
+  });
+
+  it('ignores unknown endpoints and self-loops deterministically', () => {
+    const comm = louvainCommunities(['a', 'b', 'c'], [
+      { source: 'a', target: 'b' },
+      { source: 'a', target: 'ghost' },
+      { source: 'c', target: 'c' },
+    ]);
+    assert.strictEqual(comm.get('a'), comm.get('b'));
+    assert.notStrictEqual(comm.get('a'), comm.get('c'));
+  });
+
+  it('keeps planted communities intact across Louvain passes (m2 self-loop invariant)', () => {
+    // 两个各 30 节点的稠密社团（确定性 PRNG，组内边概率 0.35、跨组 0.01）：
+    // 若聚合层对角线权重被重复乘 2，第 1 层 m2 膨胀会使跨子团合并增益恒负，社团会碎裂。
+    let seed = 6;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const ids = Array.from({ length: 60 }, (_, i) => `n${i}`);
+    const edges: { source: string; target: string }[] = [];
+    for (let i = 0; i < 60; i++) {
+      for (let j = i + 1; j < 60; j++) {
+        const sameGroup = (i < 30) === (j < 30);
+        if (rand() < (sameGroup ? 0.35 : 0.01)) {
+          edges.push({ source: ids[i]!, target: ids[j]! });
+        }
+      }
+    }
+    const comm = louvainCommunities(ids, edges);
+    assert.strictEqual(new Set(comm.values()).size, 2, 'planted 2-community graph must converge to 2 communities');
+    const cA = comm.get('n0');
+    const cB = comm.get('n30');
+    assert.notStrictEqual(cA, cB);
+    const sameA = ids.slice(0, 30).filter((id) => comm.get(id) === cA).length;
+    const sameB = ids.slice(30).filter((id) => comm.get(id) === cB).length;
+    assert.ok(sameA >= 28 && sameB >= 28, `expected clean split (>=28/30 each), got ${sameA}, ${sameB}`);
+  });
+});
+
+describe('assignCommunityColors', () => {
+  it('调色板用尽后仍优先避开强邻居，不让无连边社区把所有色距压成零', () => {
+    for (const { communityPalette } of [LIGHT_THEME, DARK_THEME]) {
+      const last = communityPalette.length;
+      const comm = new Map(Array.from({ length: last + 1 }, (_, i) => ['c' + i, i] as const));
+      const colors = assignCommunityColors(comm, [{ source: 'c0', target: 'c' + last, weight: 100 }], communityPalette);
+      assert.notEqual(colors.get(0), colors.get(last));
+    }
+  });
+
+  it('所有色均有相邻社区时，只复用总连接权重最低的邻居颜色', () => {
+    const comm = new Map([['a', 0], ['b', 1], ['c', 2], ['d', 3]]);
+    const colors = assignCommunityColors(comm, [
+      { source: 'a', target: 'd', weight: 5 },
+      { source: 'b', target: 'd', weight: 7 },
+      { source: 'c', target: 'd', weight: 4 },
+    ], ['#000000', '#FFFFFF']);
+    assert.equal(colors.get(0), colors.get(2));
+    assert.notEqual(colors.get(0), colors.get(1));
+    assert.equal(colors.get(3), colors.get(1));
+  });
+
+  it('gives adjacent communities perceptually distant colors', () => {
+    const comm = new Map([['c1', 0], ['c2', 1]]);
+    const palette = ['#0000FF', '#8888FF', '#FF0000', '#00FF00'];
+    const assign = assignCommunityColors(comm, [{ source: 'c1', target: 'c2', weight: 5 }], palette);
+    assert.strictEqual(assign.get(0), 0);
+    assert.strictEqual(assign.get(1), 3);
+  });
+
+  it('weighs stronger community links higher when picking colors', () => {
+    const palette = ['#000000', '#FFFFFF', '#F0F0F0', '#101010'];
+    const comm = new Map([['a', 0], ['b', 1], ['c', 2]]);
+    const edges = [
+      { source: 'a', target: 'c', weight: 10 },
+      { source: 'b', target: 'c', weight: 1 },
+    ];
+    const assign = assignCommunityColors(comm, edges, palette);
+    assert.strictEqual(assign.get(0), 0);
+    assert.strictEqual(assign.get(1), 1);
+    assert.strictEqual(assign.get(2), 2);
+  });
+
+  it('reuses palette colors cleanly when communities outnumber palette', () => {
+    const comm = new Map([['n0', 0], ['n1', 1], ['n2', 2], ['n3', 3]]);
+    const palette = ['#000000', '#777777', '#FFFFFF'];
+    const assign = assignCommunityColors(comm, [], palette);
+    assert.deepStrictEqual([0, 1, 2].map((c) => assign.get(c)), [0, 2, 1]);
+    assert.strictEqual(assign.get(3), 0);
+  });
+
+  it('handles #RGB shorthand and invalid hex strings without NaN crashes', () => {
+    const comm = new Map([['a', 0], ['b', 1], ['c', 2]]);
+    const assign = assignCommunityColors(comm, [{ source: 'a', target: 'b', weight: 2 }], ['#000', '#FFF', 'not-a-hex']);
+    assert.strictEqual(assign.size, 3);
+    for (const idx of assign.values()) {
+      assert.ok(idx >= 0 && idx < 3, `expected valid palette index, got ${idx}`);
+    }
   });
 });

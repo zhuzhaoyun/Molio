@@ -26,6 +26,15 @@
 // short-named page is SILENT damage that deadcheck cannot see.
 // --no-cjk-guard restores the old link-freely behavior.
 //
+// Guarded mentions are REPORTED, not just skipped: a first occurrence skipped
+// by the CJK guard means "this page will not link this name" — and whether it
+// SHOULD is a semantic question this mechanical pass cannot answer. The count
+// always appears in the metadata (`cjkGuardSkipped`); --candidates <file>
+// exports the full review list (file / surface / target / context) for the
+// wiki-lint missed-link review, where an agent that can read the context
+// makes the final call. Candidates are not errors: a re-run reports the same
+// list until a human/agent either adds the link or dismisses the name.
+//
 // Boundary checks look THROUGH adjacent links at their display text
 // ([[T|Y]] reads as Y, [[T]] as T). Wrapping a neighbor inserts brackets —
 // if the guards read raw neighbor characters, that insertion would flip
@@ -50,7 +59,7 @@
 //   - quoted text 「」『』“” (citations from source material)
 //
 // Usage:
-//   node linkpass.mjs --vault <dir> [--aliases <json>] [--batches <dir>] [--dry-run] [--no-cjk-guard]
+//   node linkpass.mjs --vault <dir> [--aliases <json>] [--batches <dir>] [--dry-run] [--no-cjk-guard] [--candidates <file>]
 //
 // aliases json: { "alias": "CanonicalPageName", ... } — canonical must be an
 // existing wiki page base name, otherwise the entry is skipped with a
@@ -67,6 +76,7 @@ import path from 'node:path';
 import { cleanAliasToken } from './lib/cli.mjs';
 import { collectPageEntries } from './lib/vault.mjs';
 import { residueRe, frontmatterEnd, overlaps, protectedIntervals } from './lib/linktext.mjs';
+import { prepareCandidateReport } from './lib/candidate-report.mjs';
 
 // Navigational pages are link targets of last resort, not prose vocabulary —
 // never auto-link mentions of them, and don't rewrite these files.
@@ -87,24 +97,30 @@ function usage() {
   process.stderr.write(
     [
       'Usage:',
-      '  node linkpass.mjs --vault <dir> [--aliases <json>] [--batches <dir>] [--dry-run] [--no-cjk-guard]',
+      '  node linkpass.mjs --vault <dir> [--aliases <json>] [--batches <dir>] [--dry-run] [--no-cjk-guard] [--candidates <file>]',
       '',
       'Wraps the first body occurrence of every wiki page name (and alias) in',
       '[[wikilinks]] on every page. Idempotent. Exit 0 success, 2 usage error.',
       '--batches: read aliases from batch TSV files (别名列), replaces --aliases.',
       '--no-cjk-guard: link short CJK names even when embedded between Han chars',
       '  (legacy behavior — default skips them: 宁可漏链，不可错链).',
+      '--candidates: write CJK-guard-skipped mentions (file/surface/target/context)',
+      '  as JSON even under --dry-run. Use .molio/wiki-build/linkpass-candidates.json,',
+      '  lint-linkpass-candidates.json there, or <active workDir>/linkpass-candidates.json.',
     ].join('\n') + '\n',
   );
 }
 
 function parseArgs(argv) {
-  const opts = { vault: '.', aliases: null, batches: null, dryRun: false, cjkGuard: true };
+  const opts = { vault: '.', aliases: null, batches: null, dryRun: false, cjkGuard: true, candidates: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--vault') opts.vault = argv[++i];
-    else if (a === '--aliases') opts.aliases = argv[++i];
-    else if (a === '--batches') opts.batches = argv[++i];
+    // A missing input (notably --batches) must never consume --dry-run.
+    if (['--vault', '--aliases', '--batches', '--candidates'].includes(a)) {
+      const val = argv[++i];
+      if (!val || val.startsWith('-')) { usage(); process.exit(2); }
+      opts[a.slice(2)] = val;
+    }
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--no-cjk-guard') opts.cjkGuard = false;
     else if (a === '--help' || a === '-h') { usage(); process.exit(0); }
@@ -120,10 +136,19 @@ function main() {
     process.stderr.write(`linkpass: vault not found: ${vault}\n`);
     process.exit(2);
   }
+  // Reject a bad destination before editing even the first page.
+  let exportReport;
+  try {
+    if (opts.candidates) exportReport = prepareCandidateReport(vault, opts);
+  } catch (err) {
+    console.error('linkpass: invalid --candidates destination:', err.message);
+    process.exit(2);
+  }
 
   const pages = collectPageEntries(vault);
   if (pages.length === 0) {
-    process.stderr.write(JSON.stringify({ ok: true, editedFiles: 0, addedLinks: 0 }) + '\n');
+    exportReport?.([]);
+    process.stderr.write(JSON.stringify({ ok: true, dryRun: opts.dryRun, editedFiles: 0, addedLinks: 0, cjkGuardSkipped: 0 }) + '\n');
     process.stdout.write('linkpass: no wiki pages found.\n');
     process.exit(0);
   }
@@ -210,6 +235,8 @@ function main() {
   let residueFixed = 0;
   let residueTruncated = 0;
   const perFile = [];
+  let cjkGuardSkipped = 0;
+  const guardedCandidates = [];
 
   // Vault-side opt-in for the CJK guard's one remaining blind spot: a page name
   // that is a PREFIX of a longer word. The both-sides-Han test only fires when
@@ -301,9 +328,12 @@ function main() {
     }
     occ.sort((a, b) => a.start - b.start || b.surface.length - a.surface.length);
 
-    const containingInterval = (s, e) => prot.find(([ps, pe]) => ps <= s && e <= pe);
-    const inLongerName = (o) => occ.some(
-      q => q.surface.length > o.surface.length && q.start <= o.start && o.end <= q.end,
+    // A containing name wins. When neither contains the other (机器学习 /
+    // 学习方法), leave BOTH alone. Check all occurrences including self-names
+    // and later mentions, so a second pass never splits a different word.
+    const conflictsWithName = (o) => occ.some(
+      q => q.surface !== o.surface && q.start < o.end && o.start < q.end &&
+        (q.start < o.start || q.end > o.end),
     );
     // Link-transparent neighbors: an occurrence flush against an existing
     // link must see the link's DISPLAY text ([[T|Y]] reads as Y), not the raw
@@ -377,26 +407,51 @@ function main() {
     };
 
     const edits = [];
-    // One edit per span. Unreachable by construction (surfaces in `names` are
-    // unique and a span's text determines the surface) — kept as a guard so
-    // any FUTURE name source fails soft instead of stacking [[T|Y]]Y]].
-    const takenSpans = new Set();
     for (const { surface, target } of names) {
       if (self.has(surface)) continue;
       if (surface.toLowerCase() === baseLower) continue;
       const first = occ.find(o => o.surface === surface);
       if (!first) continue;                        // never mentioned → nothing to do
-      if (containingInterval(first.start, first.end)) continue; // inside link/quote/H1:
-      //   covered or untouchable — and unchanged by this pass, so idempotent.
+      if (overlaps([first.start, first.end], prot)) continue;
       if (!boundaryOK(first.start, first.end)) continue; // embedded in a larger word —
       //   leave it alone (and unchanged by this pass, so idempotent).
-      if (opts.cjkGuard && cjkEmbedded(first.start, first.end, surface)) continue;
-      //   ^ embedded inside a CJK word — same deal: left unchanged, idempotent.
-      if (inLongerName(first)) continue;           // part of a longer name (e.g. 元妃 in
-      //   元妃省亲, 宝玉 in 贾宝玉) — the longer name's own handling governs.
-      const spanKey = `${first.start}:${first.end}`;
-      if (takenSpans.has(spanKey)) continue;
-      takenSpans.add(spanKey);
+      // Checked BEFORE the candidate report: 宝玉 inside 贾宝玉 is covered by
+      // the longer name's own link ([[贾宝玉]]), so reporting it would hand the
+      // reviewer a phantom missed link on every page that names the longer
+      // entity. Only a name that genuinely goes unlinked is a candidate.
+      if (conflictsWithName(first)) continue;
+      if (opts.cjkGuard && cjkEmbedded(first.start, first.end, surface)) {
+        cjkGuardSkipped++;
+        if (!exportReport) continue; // Counting alone needs no copies of Wiki excerpts.
+        // A guarded first occurrence = "this page will not link this name".
+        // Whether it SHOULD is a semantic question this pass cannot answer —
+        // report it for the wiki-lint missed-link review instead of hiding it.
+        // Not an error: a re-run reports the same candidate until the name is
+        // linked by hand or dismissed by the review. Context never reaches back
+        // into frontmatter (it is not prose and only adds noise).
+        let ctxStart = Math.max(fmEnd, first.start - 30);
+        let ctxEnd = Math.min(content.length, first.end + 30);
+        // Avoid splitting a UTF-16 surrogate pair at either slice boundary.
+        if (ctxStart > fmEnd) {
+          const code = content.charCodeAt(ctxStart);
+          if (code >= 0xdc00 && code <= 0xdfff) {
+            const prev = content.charCodeAt(ctxStart - 1);
+            ctxStart = prev >= 0xd800 && prev <= 0xdbff ? ctxStart - 1 : ctxStart + 1;
+          }
+        }
+        if (ctxEnd < content.length) {
+          const prev = content.charCodeAt(ctxEnd - 1);
+          if (prev >= 0xd800 && prev <= 0xdbff) {
+            const next = content.charCodeAt(ctxEnd);
+            ctxEnd = next >= 0xdc00 && next <= 0xdfff ? ctxEnd + 1 : ctxEnd - 1;
+          }
+        }
+        guardedCandidates.push({
+          file: `wiki/${p.rel}`, surface, target,
+          context: content.slice(ctxStart, ctxEnd).replace(/\r?\n/g, ' '),
+        });
+        continue; // left unchanged by this pass, so idempotent.
+      }
       const replacement = surface === target ? `[[${target}]]` : `[[${target}|${surface}]]`;
       edits.push({ start: first.start, end: first.end, replacement });
     }
@@ -419,14 +474,17 @@ function main() {
   const meta = {
     ok: true, dryRun: opts.dryRun,
     editedFiles, cleanedFiles, addedLinks, residueFixed, residueTruncated,
+    cjkGuardSkipped,
     skippedAliases, collidedAliases,
   };
+  exportReport?.(guardedCandidates);
   process.stderr.write(JSON.stringify(meta) + '\n');
 
   process.stdout.write(
     `linkpass${opts.dryRun ? ' (dry-run)' : ''}: +${addedLinks} link(s) across ${editedFiles} file(s)` +
     (residueFixed ? `; ${opts.dryRun ? 'would clean' : 'cleaned'} ${residueFixed} legacy [[T|Y]]Y]] residue(s) in ${cleanedFiles} file(s)` : '') +
     (residueTruncated ? `; WARNING ${residueTruncated} file(s) hit the 20-round residue cap — deeper layers may remain, re-run to continue` : '') +
+    (cjkGuardSkipped ? `; ${cjkGuardSkipped} mention(s) skipped by CJK guard` + (opts.candidates ? ` (review list: ${opts.candidates})` : ' (--candidates <file> exports a review list)') : '') +
     (collidedAliases.length ? `; ${collidedAliases.length} alias(es) collide with page names (page wins): ${collidedAliases.slice(0, 10).join(', ')}` : '') +
     (skippedAliases.length ? `; skipped ${skippedAliases.length} alias(es) without a page` : '') + '\n',
   );
