@@ -37,7 +37,7 @@ version: 2.8.1
    # 4) CJK 加粗 flanking 渲染失效检查
    node "<wiki_build_dir>/scripts/cjk-emphasis-check.mjs" --vault "<vault_path>"
 
-   # 5) 漏链候选辅助巡检（独立输出文件名，避免覆盖 wiki-build 复核清单；只报告不改正文）
+   # 5) 只读巡检，单独保留最新一份清单。导出失败时报告错误，勿沿用旧清单。
    node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --dry-run --candidates "<vault_path>/.molio/wiki-build/lint-linkpass-candidates.json"
 
    # 6) 若存在 wiki/images/，附加图版悬空与歧义检查

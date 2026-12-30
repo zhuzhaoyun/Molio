@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
  * Contract tests for the wiki-build link-reconciliation CLIs — the closing
@@ -658,6 +658,7 @@ describe('attachment resolution — path-form references across sources', () => 
 // cannot answer, so guarded mentions must be REPORTED for the wiki-lint
 // missed-link review — never silently dropped.
 describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () => {
+  const report = (v: string) => path.join(v, '.molio', 'wiki-build', 'linkpass-candidates.json');
   const makeVault = () => {
     const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-test-'));
     const w = (rel: string, content: string) => {
@@ -673,7 +674,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
   it('reports guarded mentions in meta and exports the review list with --candidates, without touching pages under --dry-run', () => {
     const v = makeVault();
     try {
-      const out = path.join(v, 'meta-out', 'candidates.json');
+      const out = report(v);
       const before = fs.readFileSync(path.join(v, 'wiki', 'concepts', '读书笔记.md'), 'utf8');
       const r = run(LINKPASS, ['--vault', v, '--dry-run', '--candidates', out]);
       assert.equal(r.status, 0, r.stdout);
@@ -702,7 +703,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       assert.equal(r.status, 0, r.stdout);
       assert.equal(r.meta!.cjkGuardSkipped, 1);
       assert.match(r.stdout, /skipped by CJK guard/);
-      assert.ok(!fs.existsSync(path.join(v, 'candidates.json')));
+      assert.ok(!fs.existsSync(report(v)));
     } finally {
       fs.rmSync(v, { recursive: true, force: true });
     }
@@ -736,7 +737,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       w('entities/宝玉.md', FRONTMATTER('宝玉') + '# 宝玉\n\n本页是别名页。\n');
       w('concepts/试读.md', FRONTMATTER('试读') + '# 试读\n\n贾宝玉说了一番话。\n');
 
-      const out = path.join(v, 'candidates.json');
+      const out = report(v);
       const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
       assert.equal(r.status, 0, r.stdout);
       assert.equal(r.meta!.cjkGuardSkipped, 0, `no candidate inside a linked longer name: ${r.stderr}`);
@@ -760,7 +761,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       w('concepts/笔记.md', FRONTMATTER('笔记') + '# 笔记\n\n第一节 心理学发展简述。\n');
       fs.writeFileSync(path.join(v, 'wiki', '.linkpass-compounds.json'), JSON.stringify({ 心理: ['学'] }), 'utf8');
 
-      const out = path.join(v, 'candidates.json');
+      const out = report(v);
       const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
       assert.equal(r.status, 0, r.stdout);
       assert.equal(r.meta!.cjkGuardSkipped, 1, r.stderr);
@@ -778,7 +779,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
   it('keeps frontmatter out of the review context', () => {
     const v = makeVault();
     try {
-      const out = path.join(v, 'candidates.json');
+      const out = report(v);
       const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
       assert.equal(r.status, 0, r.stdout);
       const c = JSON.parse(fs.readFileSync(out, 'utf8')).candidates[0];
@@ -793,7 +794,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
   it('writes an empty candidates file and cjkGuardSkipped: 0 for an empty wiki', () => {
     const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-empty-'));
     try {
-      const out = path.join(v, '.molio', 'wiki-build', 'linkpass-candidates.json');
+      const out = report(v);
       const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.meta!.cjkGuardSkipped, 0, r.stderr);
@@ -814,7 +815,7 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
     try {
       w('concepts/心理.md', (FRONTMATTER('心理') + '# 心理\n\n本页讨论心理。\n').replace(/\n/g, '\r\n'));
       w('concepts/读书笔记.md', (FRONTMATTER('读书笔记') + '# 读书笔记\n\n核心理念包含心理机制。\n').replace(/\n/g, '\r\n'));
-      const out = path.join(v, 'candidates.json');
+      const out = report(v);
       const r = run(LINKPASS, ['--vault', v, '--candidates', out]);
       assert.equal(r.status, 0, r.stderr);
       const c = JSON.parse(fs.readFileSync(out, 'utf8')).candidates[0];
@@ -824,6 +825,110 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
     }
   });
 
+  it('ordinary builds and lint export separate reports without rewriting unrelated pages, even on recheck', (t) => {
+    const v = makeVault();
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    const old = path.join(v, 'wiki', '旧笔记.md');
+    const body = '# 旧笔记\n\n心理。还有[[心理|心学]]心学]]。\n';
+    fs.writeFileSync(old, body);
+    for (const [skill, filename] of [
+      ['wiki-build', 'linkpass-candidates.json'],
+      ['wiki-lint', 'lint-linkpass-candidates.json'],
+    ] as const) {
+      const doc = fs.readFileSync(path.resolve(path.dirname(LINKPASS), '..', '..', skill, 'SKILL.md'), 'utf8');
+      const command = doc.match(/^\s*node "[^"]+\/linkpass\.mjs" (.+)$/m)?.[1];
+      assert.ok(command, skill);
+      const args = command.replaceAll('"', '').split(/\s+/).map(arg => arg.replace('<vault_path>', v));
+      for (let i = 0; i < 2; i++) {
+        const r = run(LINKPASS, args);
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(fs.readFileSync(old, 'utf8'), body);
+        assert.equal(r.meta!.dryRun, true);
+        const out = path.join(path.dirname(report(v)), filename);
+        assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).cjkGuardSkipped, 1);
+      }
+    }
+    assert.ok(fs.existsSync(report(v)));
+  });
+
+  it('leaves ambiguous overlaps intact, including batch aliases, and still links adjacent names exactly once', (t) => {
+    const v = makeVault();
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    for (const name of ['机器学习', '学习方法', '技术路线', '心智科学']) {
+      fs.writeFileSync(path.join(v, 'wiki', name + '.md'), '# ' + name + '\n');
+    }
+    const batches = path.join(v, 'batches');
+    fs.mkdirSync(batches);
+    fs.writeFileSync(path.join(batches, 'batch-1.tsv'), '技术路线\tconcept\t别名: 学习途径\t1\t1\n');
+    const page = path.join(v, 'wiki', '新笔记.md');
+    const prefix = '# 新笔记\n\n机器学习方法。机器学习途径。';
+    fs.writeFileSync(page, prefix + '技术路线心智科学。\n');
+    const args = ['--vault', v, '--batches', batches, '--candidates', report(v)];
+    for (const expected of [2, 0]) {
+      const r = run(LINKPASS, args);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(fs.readFileSync(page, 'utf8'), prefix + '[[技术路线]][[心智科学]]。\n');
+      assert.equal(r.meta!.addedLinks, expected);
+    }
+  });
+
+  it('rejects unsafe report destinations before any page edit or export, including dry runs', (t) => {
+    const v = makeVault();
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    const note = path.join(v, 'wiki', '旧笔记.md');
+    const source = path.join(v, 'raw', 'source.md');
+    const aliases = path.join(v, 'aliases.json');
+    fs.mkdirSync(path.dirname(source));
+    fs.mkdirSync(path.dirname(report(v)), { recursive: true });
+    fs.writeFileSync(note, '# 旧笔记\n\n心理。\n');
+    fs.writeFileSync(source, '原件');
+    fs.writeFileSync(aliases, '{"心学":"心理"}');
+    fs.writeFileSync(report(v), '{"cjkGuardSkipped":0,"candidates":[],"notes":"私人批注"}');
+    const original = fs.readFileSync(note);
+    for (const dest of [note, source, aliases, report(v)]) {
+      const before = fs.readFileSync(dest);
+      for (const mode of [['--dry-run'], []]) {
+        const r = run(LINKPASS, ['--vault', v, '--aliases', aliases, '--candidates', dest, ...mode]);
+        assert.equal(r.status, 2, dest);
+        assert.deepEqual(fs.readFileSync(dest), before);
+        assert.deepEqual(fs.readFileSync(note), original);
+      }
+    }
+    for (const dest of ['wiki/other.json', 'raw/other.json', '.molio/wiki-build/jobs/other/linkpass-candidates.json']) {
+      const out = path.join(v, dest);
+      assert.equal(run(LINKPASS, ['--vault', v, '--candidates', out]).status, 2);
+      assert.ok(!fs.existsSync(out));
+    }
+  });
+
+  it('refuses links and active inputs even when the destination looks like a report in an empty vault', (t) => {
+    const v = fs.mkdtempSync(path.join(os.tmpdir(), 'molio-candidates-empty-'));
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    const dest = report(v);
+    const testPath = (...args: string[]) => run(LINKPASS, ['--vault', v, '--dry-run', '--candidates', dest, ...args]);
+    fs.mkdirSync(path.join(v, 'raw'));
+    fs.symlinkSync(path.join(v, 'raw'), path.join(v, '.molio'), 'junction');
+    assert.equal(testPath().status, 2);
+    assert.deepEqual(fs.readdirSync(path.join(v, 'raw')), []);
+    fs.unlinkSync(path.join(v, '.molio'));
+    assert.equal(testPath().status, 0);
+    assert.equal(testPath('--aliases', dest).status, 2);
+    fs.linkSync(dest, path.join(v, 'alias-copy.json'));
+    assert.equal(testPath().status, 2);
+  });
+
+  it('preserves a report replaced between preflight and publication', async (t) => {
+    const v = makeVault();
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    const out = report(v);
+    const lib = path.join(path.dirname(LINKPASS), 'lib/candidate-report.mjs');
+    const { prepareCandidateReport } = await import(pathToFileURL(lib).href);
+    const publish = prepareCandidateReport(v, { candidates: out });
+    fs.writeFileSync(out, '手工补充');
+    assert.throws(() => publish([]), /changed during scan/);
+    assert.equal(fs.readFileSync(out, 'utf8'), '手工补充');
+  });
+
   it('exits with code 2 when --candidates is missing its path argument', () => {
     const v = makeVault();
     try {
@@ -831,6 +936,20 @@ describe('linkpass — CJK-guard candidate reporting (漏链候选上报)', () =
       assert.equal(r.status, 2);
     } finally {
       fs.rmSync(v, { recursive: true, force: true });
+    }
+  });
+
+  it('never consumes --dry-run as a missing input path', (t) => {
+    const v = makeVault();
+    t.after(() => fs.rmSync(v, { recursive: true, force: true }));
+    const page = path.join(v, 'wiki', '旧笔记.md');
+    const before = '# 旧笔记\n\n心理。\n';
+    fs.writeFileSync(page, before);
+    for (const flag of ['--batches', '--aliases', '--vault']) {
+      const r = run(LINKPASS, ['--vault', v, flag, '--dry-run', '--candidates', report(v)]);
+      assert.equal(fs.readFileSync(page, 'utf8'), before);
+      assert.equal(r.status, 2);
+      assert.ok(!fs.existsSync(report(v)));
     }
   });
 

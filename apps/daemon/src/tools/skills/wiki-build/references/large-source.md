@@ -114,7 +114,14 @@ node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<
 node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
 ```
 
-- **linkpass CJK 词中防护与漏链复核（硬性）**：≤3 字中文名/别名前后紧贴汉字时自动跳过不包（防“神经网络”包出 `[[网络]]`）。跳过的首次出现会导出到 `<workDir>/linkpass-candidates.json`；构建结束前主 agent 必须复核**本次构建涉及的页面**条目（确认讨论目标页则手工补 `[[ ]]`，泛用词略过；不要为了零候选乱补，多源连续构建时留到最后一次统一复核），补链后重跑 `linkpass` → `deadcheck`，剩余未补候选不阻塞门禁。已完成本步骤后，`SKILL.md` 步骤 5 勿再重复运行不带 `--batches` 的 `linkpass`。若遇到“前面是空格/标点、后面跟汉字”的前缀粘连（如 `第六章 平面向量` 被包成 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 写入 `{"平面": ["向"], "对数": ["学"]}` 后重跑即可消除。
+- **自动补链**：上面的批次命令会写入 Wiki。局部交叠的词保留原文。≤3 字中文名或别名前后紧贴汉字时也会跳过，防止把“神经网络”包成 `神经[[网络]]`。若出现前缀误切（如 `[[平面]]向量`），在 `<vault_path>/wiki/.linkpass-compounds.json` 加入 `{"平面": ["向"]}` 并手工修正已写入的错误链接。
+- **候选复核**：在当前任务完成并释放锁前，打开 `<workDir>/linkpass-candidates.json`，只复核本次新建或更新页面中的词中保护候选。核对原文，确认在讨论目标页才手工补链，泛用词略过。剩余候选不阻塞门禁。补链后按下列命令只读复查，保留同一批次的别名。跳过 `SKILL.md` 步骤 5 中普通规模的 `linkpass` 命令。
+
+```bash
+node "<wiki_build_dir>/scripts/linkpass.mjs" --vault "<vault_path>" --batches "<workDir>/batches" --dry-run --candidates "<workDir>/linkpass-candidates.json"
+node "<wiki_build_dir>/scripts/deadcheck.mjs" --vault "<vault_path>"
+```
+
 - **deadcheck**：exit 0 才算通过。有死链必须补页（含引文/frontmatter 内的死链，补占位 stub）或改写链接后重跑直至 exit 0。
 
 ---
