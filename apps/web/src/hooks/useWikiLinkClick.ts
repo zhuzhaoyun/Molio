@@ -1,3 +1,4 @@
+import { daemonFetch, isAccessInterruption } from '../api/http';
 import { useCallback, type MouseEvent } from 'react';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { useFileNavigation } from './useFileNavigation';
@@ -30,7 +31,7 @@ export function useWikiLinkClick({ focusReader = false, vaultId }: {
 
       // Check file exists before navigating (dead link handling).
       const encoded = encodeURIComponent(filePath).replace(/%2F/g, '/');
-      fetch(`/api/knowledge/vaults/${activeVaultId}/resolve/${encoded}`)
+      daemonFetch(`/api/knowledge/vaults/${activeVaultId}/resolve/${encoded}`)
         .then((res) => {
           if (res.status === 404) {
             window.alert(`文件 "${filePath}" 不存在`);
@@ -38,7 +39,7 @@ export function useWikiLinkClick({ focusReader = false, vaultId }: {
           }
           openFile(activeVaultId, filePath, { focusReader });
         })
-        .catch(() => openFile(activeVaultId, filePath, { focusReader }));
+        .catch((err) => { if (!isAccessInterruption(err)) openFile(activeVaultId, filePath, { focusReader }); });
     },
     [activeVaultId, openFile, focusReader],
   );

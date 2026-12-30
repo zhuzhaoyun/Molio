@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { LegacyScan, StorageReport, StorageScope, StorageReceipt, VaultStorage } from '@molio/contracts';
 import { useI18n } from '../../i18n';
+import { daemonFetch } from '../../api/http';
 import { RefreshIcon } from '../icons';
 import { PressureMessage, size } from './StorageNotice';
 
@@ -42,7 +43,7 @@ function errorMessage(error: unknown) {
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch('/api/storage' + url, options);
+  const res = await daemonFetch('/api/storage' + url, options);
   if (res.status === 409) throw Error('stale');
   if (res.status === 507) throw Error('STORAGE_AUDIT_UNAVAILABLE');
   if (!res.ok) throw Error('Storage request failed');

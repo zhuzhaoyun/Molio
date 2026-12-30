@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { StoragePressure } from '@molio/contracts';
 import { useI18n } from '../../i18n';
+import { daemonFetch } from '../../api/http';
 
 export function size(n: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -43,7 +44,7 @@ export function StorageNotice() {
       if (pending) return;
       pending = true;
       try {
-        const res = await fetch('/api/storage/pressure', { signal: controller.signal });
+        const res = await daemonFetch('/api/storage/pressure', { signal: controller.signal });
         if (!res.ok) return;
         const disk: StoragePressure | null = await res.json();
         if (controller.signal.aborted) return;

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalSprings, placeLargeGraph } from './largeLayout.ts';
-import { layoutFingerprint, LayoutStore } from './layoutStore.ts';
+import { layoutFingerprint, LayoutStore, type LayoutRequest } from './layoutStore.ts';
+const rawRequest: LayoutRequest = (url, init) => fetch(url, init);
 
 const forces = { centerStrength: 0.2, linkDistance: 250, linkStrength: 0, repelStrength: -120 };
 
@@ -51,7 +52,7 @@ test('布局签名覆盖节点顺序、边端点和参数，坐标变化不影�
 });
 
 test('恢复布局拒绝维度不符、非有限值和超大坐标', async t => {
-  const store = new LayoutStore('vault', '0123456789abcdef');
+  const store = new LayoutStore('vault', '0123456789abcdef', rawRequest);
   let row = [2, 4];
   t.mock.method(globalThis, 'fetch', async () => new Response(new Float32Array(row).buffer));
   assert.deepEqual(await store.load(1), new Float32Array(row));
@@ -63,7 +64,7 @@ test('恢复布局拒绝维度不符、非有限值和超大坐标', async t => 
 });
 
 test('读取失败不当作首次打开，避免用初始位置覆盖已有布局', async t => {
-  const store = new LayoutStore('vault', '0123456789abcde0');
+  const store = new LayoutStore('vault', '0123456789abcde0', rawRequest);
   let status = 204;
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }));
   assert.equal(await store.load(2), null);
@@ -72,7 +73,7 @@ test('读取失败不当作首次打开，避免用初始位置覆盖已有布�
 });
 
 test('连续拖动后立即重开，等待最后一次写入完成并恢复当时的值', async t => {
-  const store = new LayoutStore('vault', '0123456789abcde1');
+  const store = new LayoutStore('vault', '0123456789abcde1', rawRequest);
   let last: ArrayBuffer | null = null;
   const writes: number[] = [];
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
