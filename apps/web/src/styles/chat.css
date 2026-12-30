@@ -2803,8 +2803,8 @@
 .pyth-check .plane-legend { display: block; margin-top: 8px; font-size: 12px; }
 .sandbox-option { margin-bottom: 14px; }
 .sandbox-option select {
-  max-width: 100%; padding: 5px 8px; border: 1px solid var(--border);
-  border-radius: 6px; color: var(--text); background: var(--bg);
+  max-width: 100%; padding: 5px 32px 5px 8px; border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text); background-color: var(--bg);
 }
 /* Pinned inputs stay aligned while the user changes the live parameters. */
 .sandbox-scenarios {

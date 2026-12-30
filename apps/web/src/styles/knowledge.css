@@ -1183,12 +1183,14 @@
   font: inherit;
   font-size: 13px;
   color: var(--text);
-  background: var(--bg);
+  background-color: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   outline: none;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
+
+.kb-form-field select { padding-right: 32px; }
 
 .kb-form-field input:focus,
 .kb-form-field select:focus { border-color: var(--selected); box-shadow: 0 0 0 3px var(--selected-soft); }
