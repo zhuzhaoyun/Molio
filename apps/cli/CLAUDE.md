@@ -8,7 +8,7 @@
 **红线**：
 
 1. **MCP 连接器面保持只读 + AI 问答**（`molio_status` / `kb_vaults` / `kb_tree` / `kb_read` / `kb_search` / `kb_ask_start` / `kb_ask_poll`）；写入能力仅通过显式 CLI 子命令（`kb write/append/import`）或宿主技能路由提供，且必须严守目标 vault 路径边界。
-2. **Daemon 优先 + 离线只读回退（`local-fallback.ts`）**：daemon（Hono `:3100`）在线时，CLI/MCP 作为薄 HTTP 客户端将请求委托给 daemon；当 Molio 桌面端/daemon 未启动时（0.2.3+），只读命令（`vaults/tree/read/search`）可通过 `src/local-fallback.ts` 直接只读访问本地 `~/.molio` 配置与知识库目录，但路径穿越防护、二进制/大文件限制必须与 daemon 保持同等级边界。
+2. **Daemon 优先 + 离线本地回退（`local-fallback.ts`）**：daemon（Hono `:3100`）在线时，CLI/MCP 作为薄 HTTP 客户端将请求委托给 daemon；当未显式指定 daemon 地址（未设 `MOLIO_DAEMON_URL`）且 daemon 不可达时（0.2.3+），不仅读取命令（`vaults/tree/read/search`），CLI 的写入命令（`write`/`append`/`import`）同样可通过 `src/local-fallback.ts` 回退到本地 `~/.molio` 注册表与知识库目录执行（带路径穿越防护、受保护目录禁写与二进制/大文件限制，与 daemon 保持同等级安全边界；AI 问答仍依赖在线 daemon）。
 3. 所有面向外部 agent 的错误都通过**语义化退出码**（CLI）或 **`isError:true` + 可读中文消息**（MCP）表达，不靠解析文本。
 
 ## 技术栈
@@ -27,7 +27,7 @@ src/
   index.ts          #!/usr/bin/env node 入口；runCli(argv) 分发 + 退出码收敛（导出供测试）
   version.ts        CLI_VERSION（与 package.json version 手动同步）
   daemon-client.ts  全部 daemon 端点封装 + DaemonError{code,status,message} + 离线回退分发
-  local-fallback.ts Molio 未启动时的本地知识库离线只读访问（~/.molio + vault 目录安全读取）
+  local-fallback.ts 未显式指定 daemon 地址且 daemon 不可达时的本地知识库离线读写回退（~/.molio + vault 路径安全读写）
   sse-parser.ts     手写 SSE 帧解析（跨 chunk 半帧、ping 跳过、关流、UTF-8 多字节）
   vault-resolver.ts --vault id|name → Vault；缺省走 active-vault；agent 解析（显式/第一个 available）
   exit-codes.ts     退出码常量（EXIT_OK..EXIT_TIMEOUT，见下表）

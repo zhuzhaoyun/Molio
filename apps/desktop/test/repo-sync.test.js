@@ -2,13 +2,14 @@
 // 放置在 apps/desktop/test/ 下（与 release-workflow-publish-race.test.js 等仓库级脚本守卫同级），
 // 无需修改 pr-check.yml 或根 package.json 即可在 PR CI（Windows + macOS）与根 `pnpm test` 中自动执行。
 //
-// 1. install.sh 内嵌的 COMPOSE_EOF 有效 YAML 行必须与根 docker-compose.yml 完全一致（引号感知剥除注释，不误剥字符串内 `#`）。
+// 1. install.sh 内嵌的 COMPOSE_EOF 有效 YAML 行必须与根 docker-compose.yml 完全一致（引号与块标量感知剥除注释），
+//    且内嵌的 ENV_EXAMPLE_EOF 必须与根 .env.example（含全部 # 注释示例行）严格逐行一致。
 // 2. daemon 与 desktop 的 DEFAULT_AUTH_URL 必须一致。
 // 3. 根 AGENTS.md 与 CLAUDE.md 禁止带 UTF-8 BOM、禁止批量替换乱码、禁止循环自指（AGENTS.md 必须保留 ocr review 方式 A），
-//    引用的子包文档与 Rule <-> Enforcement 表中列出的所有门禁产物文件必须 100% 真实存在。
-// 4. AGENTS.md 与 CLAUDE.md 的共享规范章节（核心流程保护清单、项目结构包集、分支/PR/可发布性/版本发布规范、结构化门禁表）
-//    必须逐节同源对齐（将 `AGENTS.md` / `CLAUDE.md` 文件名引用归一化后严格相等）。
-// 5. apps/cli/CLAUDE.md 不得残留已被 0.2.x 推翻的过期“纯只读/无本地回退”红线描述。
+//    引用的子包文档与 Rule <-> Enforcement 表中列出的所有门禁产物文件必须 100% 真实存在，关键同步文档不得残留 Git 冲突标记。
+// 4. AGENTS.md 与 CLAUDE.md 的共享规范章节（核心流程保护清单、项目结构包集、CI 工作流、分支/PR/可发布性/版本发布规范、结构化门禁表）
+//    必须逐节同源对齐（提取章节时感知围栏代码块，避免把脚本注释 `#` 误判为 Markdown 标题）。
+// 5. apps/cli/CLAUDE.md 不得残留过期“不做 write / import”或误导性“离线只读回退”描述。
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -87,7 +88,10 @@ export function activeComposeLines(text) {
     out.push(effective);
 
     // Detect YAML block scalar indicator (`|` or `>`) at end of key/list line
-    if (/:\s*[|>][+-]?\d*$/.test(effective) || /^-\s*[|>][+-]?\d*$/.test(effective.trim())) {
+    if (
+      /:\s*[|>](?:[+-]?\d*|\d*[+-]?)$/.test(effective) ||
+      /^-\s*[|>](?:[+-]?\d*|\d*[+-]?)$/.test(effective.trim())
+    ) {
       blockScalarIndent = leadingSpaces;
     }
   }
@@ -95,31 +99,86 @@ export function activeComposeLines(text) {
   return out;
 }
 
-/** 按 Markdown 标题提取指定小节正文（从该标题下一行直到同级或更高级标题之前）。 */
-function extractMarkdownSection(markdown, headingLine) {
+/**
+ * 从 shell 脚本中提取 `cat > <targetFile> << '<delimiter>'` 单引号 heredoc 正文：
+ * - 允许 `cat` / `>` / `<<` 之间出现合法横向空白（空格或制表符）；
+ * - 结束符必须独占一整行精确匹配（防止 `COMPOSE_EOF_BAD` 或尾随字符蒙混过关）。
+ */
+export function extractHeredoc(scriptText, targetFile, delimiter) {
+  const normalized = scriptText.replace(/\r\n/g, '\n');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(
+    `^[ \\t]*cat[ \\t]+>[ \\t]*${esc(targetFile)}[ \\t]+<<[ \\t]*'${esc(delimiter)}'[ \\t]*\\n([\\s\\S]*?)\\n${esc(delimiter)}(?:\\n|$)`,
+    'm',
+  );
+  const match = re.exec(normalized);
+  return match ? match[1] : null;
+}
+
+/**
+ * 按 Markdown 标题提取指定小节正文（从该标题下一行直到同级或更高级标题之前）。
+ * 全程跟踪围栏代码块（行首可选缩进 + 三个及以上 `` ` `` 或 `~`），围栏内忽略 `#` 标题匹配。
+ */
+export function extractMarkdownSection(markdown, headingLine) {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const levelMatch = /^(#+)\s+/.exec(headingLine);
   assert.ok(levelMatch, `非法标题模式：${headingLine}`);
   const level = levelMatch[1].length;
 
-  const startIdx = lines.findIndex((l) => l.trim() === headingLine.trim());
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  const updateFence = (line) => {
+    if (fenceChar === null) {
+      const openMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const info = openMatch[2];
+        // CommonMark: backtick fence info string cannot contain backticks
+        if (marker[0] === '`' && info.includes('`')) return false;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        return true;
+      }
+      return false;
+    }
+    const closeMatch = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+    if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+      fenceChar = null;
+      fenceLen = 0;
+      return true;
+    }
+    return false;
+  };
+
+  let startIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const toggled = updateFence(lines[i]);
+    if (!toggled && fenceChar === null && lines[i].trim() === headingLine.trim()) {
+      startIdx = i;
+      break;
+    }
+  }
   assert.ok(startIdx >= 0, `未找到章节标题：${headingLine}`);
 
   const body = [];
   for (let i = startIdx + 1; i < lines.length; i++) {
-    const m = /^(#+)\s+/.exec(lines[i]);
-    if (m && m[1].length <= level) break;
+    const toggled = updateFence(lines[i]);
+    if (!toggled && fenceChar === null) {
+      const m = /^(#+)\s+/.exec(lines[i]);
+      if (m && m[1].length <= level) break;
+    }
     body.push(lines[i]);
   }
   return body.join('\n').trim();
 }
 
 describe('跨文件配置与 Agent 指令同源守卫', () => {
-  it('install.sh 内嵌的 docker-compose.yml 有效配置与根目录 docker-compose.yml 完全一致（且保留引号内 # 字面量）', () => {
+  it('install.sh 内嵌的 docker-compose.yml 与 .env.example 与根目录文件完全一致（严格校验 heredoc 与注释）', () => {
     const installSh = readRepoFile('install.sh');
-    const match = /cat > docker-compose\.yml << 'COMPOSE_EOF'\r?\n([\s\S]*?)\r?\nCOMPOSE_EOF/.exec(installSh);
-    assert.ok(match, 'install.sh 中未找到 COMPOSE_EOF 内嵌块');
-    const embedded = activeComposeLines(match[1]);
+    const composeBlock = extractHeredoc(installSh, 'docker-compose.yml', 'COMPOSE_EOF');
+    assert.ok(composeBlock !== null, 'install.sh 中未找到合法的 COMPOSE_EOF 内嵌块');
+    const embedded = activeComposeLines(composeBlock);
     const rootCompose = activeComposeLines(readRepoFile('docker-compose.yml'));
     assert.deepEqual(
       embedded,
@@ -127,19 +186,31 @@ describe('跨文件配置与 Agent 指令同源守卫', () => {
       'install.sh 内嵌的 docker-compose.yml 与根目录 docker-compose.yml 配置不一致',
     );
 
-    const envMatch = /cat > \.env << 'ENV_EXAMPLE_EOF'\r?\n([\s\S]*?)\r?\nENV_EXAMPLE_EOF/.exec(installSh);
-    if (envMatch) {
-      const activeEnvLines = (txt) =>
-        txt
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter((l) => l.length > 0 && !l.startsWith('#'));
-      assert.deepEqual(
-        activeEnvLines(envMatch[1]),
-        activeEnvLines(readRepoFile('.env.example')),
-        'install.sh 内嵌的 ENV_EXAMPLE_EOF 与根目录 .env.example 有效配置行不一致',
-      );
-    }
+    const envBlock = extractHeredoc(installSh, '.env.example', 'ENV_EXAMPLE_EOF');
+    assert.ok(envBlock !== null, 'install.sh 中未找到合法的 ENV_EXAMPLE_EOF 内嵌块');
+    const normalizeEnvText = (txt) => txt.replace(/\r\n/g, '\n').trim();
+    assert.deepEqual(
+      normalizeEnvText(envBlock).split('\n'),
+      normalizeEnvText(readRepoFile('.env.example')).split('\n'),
+      'install.sh 内嵌的 ENV_EXAMPLE_EOF 与根目录 .env.example（含注释示例行）逐行不一致',
+    );
+
+    // 自检：heredoc 结束符必须独占一整行精确匹配，前缀/后缀字符不得蒙混过关
+    assert.equal(
+      extractHeredoc("cat  >  docker-compose.yml  <<  'COMPOSE_EOF'\nservices:\nCOMPOSE_EOF\n", 'docker-compose.yml', 'COMPOSE_EOF'),
+      'services:',
+      'extractHeredoc 应允许合法横向空白',
+    );
+    assert.equal(
+      extractHeredoc("cat > docker-compose.yml << 'COMPOSE_EOF'\nservices:\nCOMPOSE_EOF_BAD\n", 'docker-compose.yml', 'COMPOSE_EOF'),
+      null,
+      'extractHeredoc 不得把 COMPOSE_EOF_BAD 误判为 COMPOSE_EOF 结束符',
+    );
+    assert.equal(
+      extractHeredoc("cat > .env.example << 'ENV_EXAMPLE_EOF'\n# A=1\nENV_EXAMPLE_EOF trailing\n", '.env.example', 'ENV_EXAMPLE_EOF'),
+      null,
+      'extractHeredoc 不得接受带尾随字符的结束符行',
+    );
 
     // 自检：双引号/单引号/块标量内的 ` #` 字面量不得被当成注释剥离
     assert.notDeepEqual(
@@ -153,9 +224,9 @@ describe('跨文件配置与 Agent 指令同源守卫', () => {
       'activeComposeLines 不得误剥单引号字符串内的 # 字面值',
     );
     assert.notDeepEqual(
-      activeComposeLines('cmd: |\n  echo "hello # 1"'),
-      activeComposeLines('cmd: |\n  echo "hello # 2"'),
-      'activeComposeLines 不得误剥 YAML 块标量内的 # 字面值',
+      activeComposeLines('cmd: |\n  echo "hello # 1"\n  # block line 1'),
+      activeComposeLines('cmd: |\n  echo "hello # 1"\n  # block line 2'),
+      'activeComposeLines 不得误剥 YAML 块标量内的有效内容行',
     );
   });
 
@@ -233,6 +304,7 @@ describe('跨文件配置与 Agent 指令同源守卫', () => {
     const sharedHeadings = [
       '## Project Structure (pnpm Monorepo)',
       '### E2E 核心流程保护',
+      '### CI 工作流',
       '### 分支命名',
       '### Commit Message',
       '### PR 合并规则',
@@ -245,6 +317,57 @@ describe('跨文件配置与 Agent 指令同源守卫', () => {
       const cSec = normalizeEntryDocName(extractMarkdownSection(claudeMd, heading));
       assert.equal(aSec, cSec, `AGENTS.md 与 CLAUDE.md 的共享章节「${heading}」内容漂移不一致`);
     }
+
+    // 显式确认提取出的 Semver 规范未被围栏代码块中的 `# 内部测试` 截断，真正包含后半节内容
+    const semverSection = extractMarkdownSection(agentsMd, '### 版本发布规范（Semver）');
+    assert.ok(
+      semverSection.includes('dsh-plugin-molio 独立发布') &&
+        semverSection.includes('registry.npmmirror.com/dsh-plugin-molio/sync'),
+      'extractMarkdownSection 提取「### 版本发布规范（Semver）」被代码块内 # 注释截断，缺失后半节内容',
+    );
+
+    // 自检：extractMarkdownSection 必须同时感知 ``` 与 ~~~ 围栏，忽略围栏内的 `#` 行
+    const fencedSample = [
+      '### 示例小节',
+      '```bash',
+      '# 围栏内井号注释不得截断',
+      'echo ok',
+      '```',
+      '~~~sh',
+      '## 波浪线围栏内也不得截断',
+      '~~~',
+      '后半节正文',
+      '### 下一小节',
+      '不应包含',
+    ].join('\n');
+    const extractedSample = extractMarkdownSection(fencedSample, '### 示例小节');
+    assert.ok(
+      extractedSample.includes('后半节正文') && !extractedSample.includes('不应包含'),
+      'extractMarkdownSection 必须跳过 ``` / ~~~ 围栏代码块中的 # 行并正确停在下一个同级标题',
+    );
+
+    // 关键同步文档不得残留 Git 合并冲突标记
+    const conflictMarkerRe = /^(?:<{7}(?:\s|$)|>{7}(?:\s|$)|={7}\r?$)/m;
+    const syncedDocs = [
+      'AGENTS.md',
+      'CLAUDE.md',
+      'apps/cli/CLAUDE.md',
+      'apps/cli/AGENTS.md',
+      'apps/cloud/AGENTS.md',
+      'apps/daemon/AGENTS.md',
+      'apps/desktop/AGENTS.md',
+      'apps/web/AGENTS.md',
+      'install.sh',
+      'docker-compose.yml',
+      '.env.example',
+    ];
+    for (const relPath of syncedDocs) {
+      assert.doesNotMatch(
+        readRepoFile(relPath),
+        conflictMarkerRe,
+        `${relPath} 残留 Git 合并冲突标记`,
+      );
+    }
   });
 
   it('apps/cli/CLAUDE.md 的架构说明与现行写入/离线回退能力一致（无过期只读误导）', () => {
@@ -254,9 +377,14 @@ describe('跨文件配置与 Agent 指令同源守卫', () => {
       /不做\s*write\s*\/\s*import/,
       'apps/cli/CLAUDE.md 仍残留过期的“不做 write / import”红线（0.2.0 已支持 kb write/append/import）',
     );
+    assert.doesNotMatch(
+      cliDoc,
+      /离线只读回退|离线只读访问/,
+      'apps/cli/CLAUDE.md 不得误称 local-fallback.ts 为“离线只读回退/离线只读访问”（daemon 不可达且未显式指定 URL 时读写命令均可回退到本地文件操作）',
+    );
     assert.ok(
       cliDoc.includes('local-fallback.ts'),
-      'apps/cli/CLAUDE.md 应说明 local-fallback.ts 离线只读回退边界，避免误判“不含任何本地访问”',
+      'apps/cli/CLAUDE.md 应说明 local-fallback.ts 的离线本地回退与路径安全边界',
     );
   });
 });
