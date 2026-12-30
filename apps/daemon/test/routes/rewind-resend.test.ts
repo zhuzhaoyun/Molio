@@ -8,12 +8,13 @@ import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import { conversationRoutes } from '../../src/routes/conversations.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
-import { closeDatabase, openDatabase, upsertMessage, createDesktopConversation, listMessages } from '../../src/core/db.js';
+import { closeDatabase, openDatabase, upsertMessage, createDesktopConversation, listMessages, searchConversationIds } from '../../src/core/db.js';
 import type { ChatMessage, RewindResendResponse } from '@molio/contracts';
 
 class MockRunManager {
   readonly calls: Array<{ op: string; agentId?: string; message?: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string }> = [];
   readonly cancelled: string[] = [];
+  createRunError: Error | null = null;
   private terminal = new Set<string>();
   private contexts = new Map<string, { agentId: string; conversationId: string | null }>();
   /** Stored onTurnComplete callbacks for runs registered via registerDeferredRun. */
@@ -21,6 +22,9 @@ class MockRunManager {
 
   createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string; onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void }): Promise<string> {
     this.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message, history: opts.history, cwd: opts.cwd, model: opts.model, openUIVersion: opts.openUIVersion });
+    if (this.createRunError) {
+      return Promise.reject(this.createRunError);
+    }
     const runId = `run-${this.calls.length}`;
     this.contexts.set(runId, { agentId: opts.agentId, conversationId: null });
     // simulate immediate turn completion → persist assistant reply
@@ -261,5 +265,122 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     const msgs = listMessages(db, conv.id).map((m) => m.content);
     assert.equal(listMessages(db, conv.id).at(-1)?.runId, body.runId);
     assert.deepEqual(msgs, ['q1', 'a1', 'q2', 'reply-1']);
+  });
+
+  it('rejects unknown agentId with 400 without cancelling active run or deleting messages', async () => {
+    const conv = createDesktopConversation(db, 't');
+    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-alive'), agentId: 'claude' });
+    (runManager as unknown as { contexts: Map<string, unknown> }).contexts.set('run-alive', {
+      agentId: 'claude',
+      conversationId: conv.id,
+    });
+
+    const { status, body } = await postRewind(conv.id, {
+      newContent: 'edited question',
+      agentId: 'no-such-runtime',
+    });
+
+    assert.equal(status, 400);
+    assert.equal(body.error?.code, 'BAD_REQUEST');
+    assert.deepEqual(runManager.cancelled, [], 'active run must not be cancelled');
+    assert.equal(runManager.calls.length, 0, 'createRun must not be called');
+    assert.deepEqual(
+      listMessages(db, conv.id).map((m) => ({ id: m.id, content: m.content, runId: m.runId })),
+      [
+        { id: 'user-q1', content: 'q1', runId: undefined },
+        { id: 'assistant-a1', content: 'a1', runId: 'run-alive' },
+      ],
+    );
+  });
+
+  it('rejects unknown fallback agentId from last assistant message with 400 before side effects', async () => {
+    const conv = createDesktopConversation(db, 't');
+    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-alive'), agentId: 'removed-runtime' });
+    (runManager as unknown as { contexts: Map<string, unknown> }).contexts.set('run-alive', {
+      agentId: 'removed-runtime',
+      conversationId: conv.id,
+    });
+
+    const { status, body } = await postRewind(conv.id, { newContent: 'retry q1' });
+    assert.equal(status, 400);
+    assert.equal(body.error?.code, 'BAD_REQUEST');
+    assert.deepEqual(runManager.cancelled, []);
+    assert.equal(runManager.calls.length, 0);
+    assert.deepEqual(listMessages(db, conv.id).map((m) => m.content), ['q1', 'a1']);
+  });
+
+  it('restores original messages and offloaded tools with no orphan user message when createRun fails', async () => {
+    const conv = createDesktopConversation(db, 't');
+    const largeToolOutput = 'L'.repeat(10_000);
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude', timestamp: 1_700_000_001 });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-1'), agentId: 'claude', timestamp: 1_700_000_002 });
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q2-original-token'), agentId: 'claude', timestamp: 1_700_000_003 });
+    upsertMessage(db, conv.id, {
+      ...mkMsg('assistant', 'a2-original-token', 'run-2'),
+      agentId: 'claude',
+      timestamp: 1_700_000_004,
+      tools: [
+        { id: 't-small', name: 'Read', input: { path: 'a.md' }, status: 'done', result: 'small-output' },
+        { id: 't-large', name: 'Bash', input: { cmd: 'cat big.txt' }, status: 'done', result: largeToolOutput },
+      ],
+    });
+
+    const rawBefore = db
+      .prepare(
+        `SELECT id, conversation_id, role, content, agent_id, run_id, agent_name,
+                events_json, started_at, ended_at, position, created_at
+         FROM messages WHERE conversation_id = ? ORDER BY position ASC`,
+      )
+      .all(conv.id);
+    const updatedBefore = (db
+      .prepare('SELECT updated_at FROM conversations WHERE id = ?')
+      .get(conv.id) as { updated_at: number }).updated_at;
+
+    runManager.createRunError = new Error('spawn ENOENT');
+
+    const { status, body } = await postRewind(conv.id, {
+      newContent: 'orphan-replacement-token',
+      agentId: 'claude',
+    });
+
+    assert.equal(status, 500);
+    assert.equal(body.error?.code, 'REWIND_FAILED');
+    assert.match(body.error?.message ?? '', /ENOENT/);
+
+    // Raw DB rows (id, position, timestamps, events_json, etc.) match pre-rewind state verbatim.
+    const rawAfter = db
+      .prepare(
+        `SELECT id, conversation_id, role, content, agent_id, run_id, agent_name,
+                events_json, started_at, ended_at, position, created_at
+         FROM messages WHERE conversation_id = ? ORDER BY position ASC`,
+      )
+      .all(conv.id);
+    assert.deepEqual(rawAfter, rawBefore);
+
+    const updatedAfter = (db
+      .prepare('SELECT updated_at FROM conversations WHERE id = ?')
+      .get(conv.id) as { updated_at: number }).updated_at;
+    assert.equal(updatedAfter, updatedBefore);
+
+    // Hydrated messages including both inline and offloaded (>=8KB) tools are intact, no orphan user msg.
+    const msgsAfter = listMessages(db, conv.id);
+    assert.deepEqual(
+      msgsAfter.map((m) => ({ id: m.id, role: m.role, content: m.content, runId: m.runId })),
+      [
+        { id: 'user-q1', role: 'user', content: 'q1', runId: undefined },
+        { id: 'assistant-a1', role: 'assistant', content: 'a1', runId: 'run-1' },
+        { id: 'user-q2-original-token', role: 'user', content: 'q2-original-token', runId: undefined },
+        { id: 'assistant-a2-original-token', role: 'assistant', content: 'a2-original-token', runId: 'run-2' },
+      ],
+    );
+    assert.equal(msgsAfter[3]?.tools?.length, 2);
+    assert.equal(msgsAfter[3]?.tools?.[0]?.result, 'small-output');
+    assert.equal(msgsAfter[3]?.tools?.[1]?.result, largeToolOutput);
+
+    // FTS stays in sync: original text searchable, failed orphan text absent.
+    assert.deepEqual(searchConversationIds(db, 'q2-original-token'), [conv.id]);
+    assert.deepEqual(searchConversationIds(db, 'orphan-replacement-token'), []);
   });
 });

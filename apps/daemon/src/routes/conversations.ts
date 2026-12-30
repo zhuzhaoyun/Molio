@@ -12,7 +12,8 @@ import {
   deleteConversations,
   getConversation,
   getRewindPoint,
-  deleteMessagesFromPosition,
+  truncateMessagesForRewind,
+  restoreMessagesSnapshot,
   deleteMessagesById,
   listMessagesBefore,
   listConversationHistory,
@@ -179,9 +180,9 @@ export function conversationRoutes(
     // Surviving history (everything before the last user message).
     const history = listMessagesBefore(db, convId, point.position);
 
-    // Truncate DB AFTER history is read (history query is position-bounded so
-    // order doesn't matter, but read-then-delete avoids any window ambiguity).
-    deleteMessagesFromPosition(db, convId, point.position);
+    // Snapshot and truncate DB atomically AFTER history is read, so if
+    // startConversationRun fails we can restore the exact pre-rewind state.
+    const snapshot = truncateMessagesForRewind(db, convId, point.position);
 
     try {
       const runId = await startConversationRun(conversations, runManager, {
@@ -195,6 +196,7 @@ export function conversationRoutes(
       });
       return c.json({ runId, conversationId: convId }, 200);
     } catch (err) {
+      restoreMessagesSnapshot(db, snapshot);
       return c.json({
         error: { code: 'REWIND_FAILED', message: (err as Error).message },
       }, 500);

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
-import type { CreateProjectRequest, CreateConversationRequest, ChatMessage } from '@molio/contracts';
+import type { CreateProjectRequest } from '@molio/contracts';
 import {
   listProjects,
   getProject,
@@ -12,6 +12,7 @@ import {
   deleteConversation,
   listMessages,
   upsertMessage,
+  MessageOwnershipError,
 } from '../core/db.js';
 import { badRequest, isNonBlankString, isOptionalString, isValidChatMessage, parseJsonRecord, parseOptionalJsonRecord } from './validate.js';
 
@@ -102,11 +103,28 @@ export function projectRoutes(db: Database.Database): Hono {
   app.put('/:pid/conversations/:cid/messages/:mid', async (c) => {
     const parsed = await parseJsonRecord(c);
     if (!parsed.ok) return parsed.response;
-    const raw = parsed.data;
-    if (!isValidChatMessage(raw)) {
-      return badRequest(c, 'Message must be a valid ChatMessage (id, role, content, finite timestamp, and valid optional fields)');
+    const msg = parsed.data;
+    if (!isValidChatMessage(msg) || !isNonBlankString(msg.id)) {
+      return badRequest(c, 'Message must be a valid ChatMessage with a non-blank id');
     }
-    upsertMessage(db, c.req.param('cid'), raw);
+    const { pid, cid, mid } = c.req.param();
+    if (msg.id !== mid) {
+      return badRequest(c, 'Message id does not match path parameter');
+    }
+
+    const conv = getConversation(db, cid);
+    if (!conv || conv.projectId !== pid) {
+      return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
+    }
+
+    try {
+      upsertMessage(db, cid, msg);
+    } catch (err) {
+      if (err instanceof MessageOwnershipError) {
+        return c.json({ error: { code: 'CONFLICT', message: err.message } }, 409);
+      }
+      throw err;
+    }
     return c.json({ ok: true });
   });
 

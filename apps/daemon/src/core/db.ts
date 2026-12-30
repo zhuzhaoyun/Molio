@@ -882,6 +882,51 @@ export function getRewindPoint(
   return { position: userRow.position, activeRunId: assistantRow?.run_id ?? null };
 }
 
+export class MessageOwnershipError extends Error {
+  readonly code = 'MESSAGE_OWNERSHIP_CONFLICT' as const;
+  readonly messageId: string;
+  readonly conversationId: string;
+  readonly ownerConversationId: string;
+
+  constructor(messageId: string, conversationId: string, ownerConversationId: string) {
+    super(`Message ${messageId} belongs to another conversation`);
+    this.name = 'MessageOwnershipError';
+    this.messageId = messageId;
+    this.conversationId = conversationId;
+    this.ownerConversationId = ownerConversationId;
+  }
+}
+
+interface MessageRawRow {
+  id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  agent_id: string | null;
+  run_id: string | null;
+  agent_name: string | null;
+  events_json: string | null;
+  started_at: number | null;
+  ended_at: number | null;
+  position: number;
+  created_at: number;
+}
+
+interface ToolPayloadRefSnapshot {
+  message_id: string;
+  position: number;
+  hash: string;
+  data: Buffer;
+}
+
+export interface RewindSnapshot {
+  conversationId: string;
+  position: number;
+  conversationUpdatedAt: number | null;
+  messages: MessageRawRow[];
+  toolPayloads: ToolPayloadRefSnapshot[];
+}
+
 /** Delete all messages with position >= `position` in the conversation. */
 export function deleteMessagesFromPosition(
   db: SqliteDb,
@@ -892,6 +937,114 @@ export function deleteMessagesFromPosition(
     .prepare('DELETE FROM messages WHERE conversation_id = ? AND position >= ?')
     .run(conversationId, position);
   return r.changes;
+}
+
+/**
+ * Atomically snapshot all messages (and their offloaded tool payloads) at
+ * `position >= N`, then truncate them. If the subsequent run launch fails,
+ * pass the returned snapshot to {@link restoreMessagesSnapshot} to roll back
+ * losslessly.
+ */
+export function truncateMessagesForRewind(
+  db: SqliteDb,
+  conversationId: string,
+  position: number,
+): RewindSnapshot {
+  const run = db.transaction((): RewindSnapshot => {
+    const convRow = db
+      .prepare('SELECT updated_at FROM conversations WHERE id = ?')
+      .get(conversationId) as { updated_at: number } | undefined;
+
+    const messages = db
+      .prepare(
+        `SELECT id, conversation_id, role, content, agent_id, run_id, agent_name,
+                events_json, started_at, ended_at, position, created_at
+         FROM messages
+         WHERE conversation_id = ? AND position >= ?
+         ORDER BY position ASC`,
+      )
+      .all(conversationId, position) as MessageRawRow[];
+
+    const toolPayloads = db
+      .prepare(
+        `SELECT r.message_id, r.position, r.hash, p.data
+         FROM tool_payload_refs r
+         JOIN messages m ON m.id = r.message_id
+         JOIN tool_payloads p ON p.hash = r.hash
+         WHERE m.conversation_id = ? AND m.position >= ?
+         ORDER BY r.message_id ASC, r.position ASC`,
+      )
+      .all(conversationId, position) as ToolPayloadRefSnapshot[];
+
+    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND position >= ?')
+      .run(conversationId, position);
+
+    return {
+      conversationId,
+      position,
+      conversationUpdatedAt: convRow?.updated_at ?? null,
+      messages,
+      toolPayloads,
+    };
+  });
+  return run();
+}
+
+/**
+ * Roll back a failed rewind attempt: delete any orphan messages inserted at
+ * `position >= snapshot.position` and restore the snapshotted messages,
+ * offloaded tool payloads, and conversation `updated_at` in one transaction.
+ */
+export function restoreMessagesSnapshot(db: SqliteDb, snapshot: RewindSnapshot): void {
+  const run = db.transaction(() => {
+    const convExists = db
+      .prepare('SELECT 1 FROM conversations WHERE id = ?')
+      .get(snapshot.conversationId);
+    if (!convExists) return;
+
+    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND position >= ?')
+      .run(snapshot.conversationId, snapshot.position);
+
+    const insertMsg = db.prepare(`
+      INSERT INTO messages (
+        id, conversation_id, role, content, agent_id, run_id, agent_name,
+        events_json, started_at, ended_at, position, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const row of snapshot.messages) {
+      insertMsg.run(
+        row.id,
+        row.conversation_id,
+        row.role,
+        row.content,
+        row.agent_id,
+        row.run_id,
+        row.agent_name,
+        row.events_json,
+        row.started_at,
+        row.ended_at,
+        row.position,
+        row.created_at,
+      );
+    }
+
+    const insertPayload = db.prepare(
+      'INSERT OR IGNORE INTO tool_payloads (hash, data) VALUES (?, ?)',
+    );
+    const insertRef = db.prepare(
+      'INSERT INTO tool_payload_refs (message_id, position, hash) VALUES (?, ?, ?)',
+    );
+    for (const ref of snapshot.toolPayloads) {
+      insertPayload.run(ref.hash, ref.data);
+      insertRef.run(ref.message_id, ref.position, ref.hash);
+    }
+
+    if (snapshot.conversationUpdatedAt !== null) {
+      db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?')
+        .run(snapshot.conversationUpdatedAt, snapshot.conversationId);
+    }
+  });
+  run();
 }
 
 /** List messages with position < `position` (i.e. the surviving history after a rewind). */
@@ -925,18 +1078,35 @@ export function deleteMessagesById(
 }
 
 /**
- * Upsert a message. If the message id already exists, update it.
+ * Upsert a message. If the message id already exists in the same conversation,
+ * update it. If it belongs to a different conversation, throw
+ * {@link MessageOwnershipError} before touching message or tool storage.
  * Otherwise, insert with auto-incremented position.
  */
 export function upsertMessage(db: SqliteDb, conversationId: string, msg: ChatMessage): void {
-  storeTools(db, msg, json => writeMessage(db, conversationId, msg, json));
+  const run = db.transaction(() => {
+    const existing = db
+      .prepare('SELECT conversation_id FROM messages WHERE id = ?')
+      .get(msg.id) as { conversation_id: string } | undefined;
+
+    if (existing && existing.conversation_id !== conversationId) {
+      throw new MessageOwnershipError(msg.id, conversationId, existing.conversation_id);
+    }
+
+    storeTools(db, msg, (json) => writeMessage(db, conversationId, msg, json, Boolean(existing)));
+  });
+  run();
 }
 
-function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, json: string | null): void {
-  const existing = db.prepare('SELECT id FROM messages WHERE id = ?').get(msg.id);
-
-  if (existing) {
-    // Update existing message
+function writeMessage(
+  db: SqliteDb,
+  conversationId: string,
+  msg: ChatMessage,
+  json: string | null,
+  isExisting: boolean,
+): void {
+  if (isExisting) {
+    // Update existing message (scoped by conversation_id as defense-in-depth)
     db.prepare(`
       UPDATE messages SET
         content = ?,
@@ -946,7 +1116,7 @@ function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, js
         events_json = ?,
         ended_at = ?,
         started_at = COALESCE(started_at, ?)
-      WHERE id = ?
+      WHERE id = ? AND conversation_id = ?
     `).run(
       msg.content,
       msg.agentId ?? null,
@@ -956,6 +1126,7 @@ function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, js
       msg.usage ? Date.now() : null,
       Date.now(),
       msg.id,
+      conversationId,
     );
   } else {
     // Insert new message with auto-incremented position

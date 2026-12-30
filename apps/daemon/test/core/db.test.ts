@@ -19,6 +19,7 @@ import {
   getConversationByExternalSession,
   listMessages,
   upsertMessage,
+  MessageOwnershipError,
   appendMessageEvent,
   createVault,
   deleteVault,
@@ -245,6 +246,43 @@ describe('SQLite persistence', () => {
       assert.equal(messages[0]!.content, 'Message 0');
       assert.equal(messages[1]!.content, 'Message 1');
       assert.equal(messages[2]!.content, 'Message 2');
+    });
+
+    it('should throw MessageOwnershipError on cross-conversation upsert without touching original message or tools', () => {
+      const convA = createConversation(db, projectId, 'Owner Conv');
+      const convB = createConversation(db, projectId, 'Other Conv');
+      const bigPayload = 'Z'.repeat(9_500);
+
+      upsertMessage(db, convA.id, {
+        id: 'owned-msg-1',
+        role: 'assistant',
+        content: 'Owner text',
+        timestamp: Date.now(),
+        tools: [{ id: 't1', name: 'Bash', input: {}, status: 'done', result: bigPayload }],
+      });
+
+      assert.throws(
+        () =>
+          upsertMessage(db, convB.id, {
+            id: 'owned-msg-1',
+            role: 'assistant',
+            content: 'Tampered text',
+            timestamp: Date.now(),
+            tools: [{ id: 't2', name: 'Write', input: {}, status: 'done', result: 'tampered' }],
+          }),
+        (err: unknown) =>
+          err instanceof MessageOwnershipError &&
+          err.code === 'MESSAGE_OWNERSHIP_CONFLICT' &&
+          err.messageId === 'owned-msg-1' &&
+          err.conversationId === convB.id &&
+          err.ownerConversationId === convA.id,
+      );
+
+      const ownerMsgs = listMessages(db, convA.id);
+      assert.equal(ownerMsgs.length, 1);
+      assert.equal(ownerMsgs[0]!.content, 'Owner text');
+      assert.equal(ownerMsgs[0]!.tools?.[0]?.result, bigPayload);
+      assert.deepEqual(listMessages(db, convB.id), []);
     });
   });
 

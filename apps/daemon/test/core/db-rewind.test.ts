@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDatabase, openDatabase, upsertMessage, deleteConversation, createDesktopConversation, getRewindPoint, deleteMessagesFromPosition, listMessagesBefore } from '../../src/core/db.js';
+import { closeDatabase, openDatabase, upsertMessage, deleteConversation, createDesktopConversation, getRewindPoint, deleteMessagesFromPosition, listMessagesBefore, listMessages, truncateMessagesForRewind, restoreMessagesSnapshot } from '../../src/core/db.js';
 import type { ChatMessage } from '@molio/contracts';
 
 function mkMsg(role: 'user' | 'assistant', content: string, runId?: string): ChatMessage {
@@ -76,5 +76,32 @@ describe('DB rewind helpers', () => {
     assert.equal(before.length, 2);
     assert.equal(before[0]!.content, 'q1');
     assert.equal(before[1]!.content, 'a1');
+  });
+
+  it('truncateMessagesForRewind and restoreMessagesSnapshot preserve rows and offloaded tool payloads', () => {
+    const conv = createDesktopConversation(db, 't');
+    const big = 'P'.repeat(9_000);
+    upsertMessage(db, conv.id, mkMsg('user', 'q1'));
+    upsertMessage(db, conv.id, {
+      ...mkMsg('assistant', 'a1', 'run-1'),
+      agentId: 'claude',
+      tools: [{ id: 'tool-big', name: 'Read', input: {}, status: 'done', result: big }],
+    });
+
+    const snapshot = truncateMessagesForRewind(db, conv.id, 0);
+    assert.deepEqual(listMessages(db, conv.id), []);
+    // Simulate failed launch leaving an orphan user message before rollback.
+    upsertMessage(db, conv.id, mkMsg('user', 'orphan'));
+
+    restoreMessagesSnapshot(db, snapshot);
+
+    const restored = listMessages(db, conv.id);
+    assert.deepEqual(restored.map((m) => m.id), ['user-q1', 'assistant-a1']);
+    assert.equal(restored[1]!.tools?.[0]?.result, big);
+
+    // Safe no-op if conversation was deleted before rollback.
+    const snap2 = truncateMessagesForRewind(db, conv.id, 0);
+    deleteConversation(db, conv.id);
+    assert.doesNotThrow(() => restoreMessagesSnapshot(db, snap2));
   });
 });
