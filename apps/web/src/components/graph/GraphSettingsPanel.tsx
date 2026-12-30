@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import type { GraphSettings, ForceParams, ThemeMode, ColorByMode } from './types';
+import type { LegendItem } from './engine/exportCard';
 import {
   NODE_TYPE_GROUP_COLORS,
   NODE_TYPE_GROUP_LABEL,
@@ -19,6 +20,7 @@ interface Props {
   onClose: () => void;
   /** 当前是否处于 trunk 枝干视图（影响图例语义与着色切换提示） */
   trunkActive?: boolean;
+  legend: LegendItem[];
   // Node types present in the current graph data (for checkboxes)
   availableTypes: string[];
 }
@@ -67,6 +69,7 @@ export function GraphSettingsPanel({
   onReset,
   onClose,
   trunkActive = false,
+  legend,
   availableTypes,
 }: Props) {
   const [tab, setTab] = useState<Tab>('filter');
@@ -93,6 +96,7 @@ export function GraphSettingsPanel({
   }, [onClose]);
 
   const typeGroups = getTypeGroupOptions(availableTypes);
+  const byCommunity = !trunkActive && settings.colorBy === 'community';
   const allTypeKeys = typeGroups.flatMap((g) => g.keys);
 
   const getGroupSelectionState = (opt: TypeGroupOption): 'all' | 'some' | 'none' => {
@@ -122,6 +126,7 @@ export function GraphSettingsPanel({
         {TABS.map(({ key, label }) => (
           <button
             key={key}
+            data-testid={`graph-tab-${key}`}
             className={`graph-settings__tab ${tab === key ? 'is-active' : ''}`}
             onClick={() => setTab(key)}
           >
@@ -140,14 +145,20 @@ export function GraphSettingsPanel({
                 <div className="graph-settings__group-title">按类型筛选</div>
                 {typeGroups.map((opt) => {
                   const state = getGroupSelectionState(opt);
+                  // 空列表表示显示全部，不能让取消最后一项静默恢复全部勾选。
+                  const lastVisible = state === 'all' && !typeGroups.some(
+                    (other) => other !== opt && getGroupSelectionState(other) !== 'none',
+                  );
                   return (
                     <label
                       key={opt.group}
                       className="graph-settings__checkbox"
-                      title={state === 'some' ? '当前仅显示该大类中的部分类型，点击可全选' : undefined}
+                      title={lastVisible ? '至少保留一种笔记类型' : state === 'some' ? '当前仅显示该大类中的部分类型，点击可全选' : undefined}
                     >
                       <input
                         type="checkbox"
+                        data-testid={`graph-type-${opt.group}`}
+                        disabled={lastVisible}
                         checked={state === 'all'}
                         aria-checked={state === 'some' ? 'mixed' : state === 'all'}
                         ref={(el) => {
@@ -155,10 +166,12 @@ export function GraphSettingsPanel({
                         }}
                         onChange={() => toggleGroup(opt)}
                       />
-                      <span
-                        className="graph-settings__checkbox-dot"
-                        style={{ background: opt.color, opacity: state === 'some' ? 0.55 : 1 }}
-                      />
+                      {!byCommunity && (
+                        <span
+                          className="graph-settings__checkbox-dot"
+                          style={{ background: opt.color, opacity: state === 'some' ? 0.55 : 1 }}
+                        />
+                      )}
                       <span style={state === 'some' ? { opacity: 0.75 } : undefined}>
                         {opt.label}{state === 'some' ? '（部分）' : ''}
                       </span>
@@ -208,25 +221,33 @@ export function GraphSettingsPanel({
             </div>
 
             <div className="graph-settings__group">
-              <label className="graph-settings__label">
-                节点着色{trunkActive ? '（枝干视图按社区簇上色）' : ''}
-              </label>
-              <select
-                className="graph-settings__select"
-                data-testid="graph-color-by-select"
-                value={settings.colorBy}
-                disabled={trunkActive}
-                onChange={(e) => onUpdateSettings({ colorBy: e.target.value as ColorByMode })}
-              >
-                <option value="community">按社区</option>
-                <option value="type">按类型</option>
-              </select>
+              {trunkActive ? (
+                <div className="graph-hint">
+                  带环的圆代表主题簇，实心点按笔记类型着色。进入簇内查看笔记或切到全量图后，可调整笔记颜色。
+                </div>
+              ) : (
+                <>
+                  <label className="graph-settings__label" htmlFor="graph-color-by">笔记着色</label>
+                  <select
+                    id="graph-color-by"
+                    className="graph-settings__select"
+                    data-testid="graph-color-by-select"
+                    value={settings.colorBy}
+                    onChange={(e) => onUpdateSettings({ colorBy: e.target.value as ColorByMode })}
+                  >
+                    <option value="type">按类型</option>
+                    <option value="community">按社区</option>
+                  </select>
+                  {byCommunity && <div className="graph-hint">按链接关系分组，颜色仅区分当前图中的社区。</div>}
+                </>
+              )}
             </div>
 
             <div className="graph-settings__group">
               <label className="graph-settings__label">节点大小 ({settings.nodeScale.toFixed(1)}x)</label>
               <input
                 className="graph-settings__range"
+                data-testid="graph-node-scale"
                 type="range"
                 min="0.5"
                 max="3.0"
@@ -294,28 +315,31 @@ export function GraphSettingsPanel({
         {tab === 'legend' && (
           <div className="graph-settings__section">
             <div className="graph-settings__group">
-              <div className="graph-settings__group-title">节点颜色</div>
-              {trunkActive ? (
-                <div className="graph-info__hints">
-                  <div className="graph-hint">颜色表示主题社区簇（相邻簇自动错色，圆环颜色与盘面一致）。</div>
-                </div>
-              ) : settings.colorBy === 'community' ? (
-                <div className="graph-info__hints">
-                  <div className="graph-hint">颜色表示社区聚类（相邻社区自动错色；小社区回落到类型色）。</div>
-                </div>
-              ) : (
-                <div className="graph-legend">
-                  {NODE_TYPE_GROUP_ORDER.map((group) => (
-                    <div key={group} className="graph-legend__item">
-                      <span
-                        className="graph-legend__dot"
-                        style={{ background: NODE_TYPE_GROUP_COLORS[group] }}
-                      />
-                      <span className="graph-legend__label">
-                        {NODE_TYPE_GROUP_LABEL[group]}
-                      </span>
-                    </div>
-                  ))}
+              <div className="graph-settings__group-title">{trunkActive ? '主题簇与笔记' : '笔记颜色'}</div>
+              <div className="graph-legend">
+                {legend.map((item) => item.kind === 'hint' ? (
+                  <div key={item.kind} className="graph-hint" data-testid="graph-community-hint">
+                    链接紧密的笔记组成社区。{item.label}。
+                  </div>
+                ) : (
+                  <div
+                    key={item.label}
+                    className="graph-legend__item"
+                    data-testid={item.kind === 'ring' ? 'graph-cluster-legend' : undefined}
+                  >
+                    {item.kind === 'ring' ? (
+                      <span className="graph-legend__dot graph-legend__dot--cluster" style={{ borderColor: item.color }} />
+                    ) : (
+                      <span className="graph-legend__dot" style={{ background: item.color }} />
+                    )}
+                    <span className="graph-legend__label">{item.label}</span>
+                  </div>
+                ))}
+              </div>
+              {trunkActive && (
+                <div className="graph-hint">
+                  环越大，簇内笔记越多。分段环表示有子簇。<br />
+                  实心点按类型着色，点越大，链接越多。
                 </div>
               )}
             </div>
@@ -324,7 +348,8 @@ export function GraphSettingsPanel({
               <div className="graph-info__hints">
                 <div className="graph-hint">拖拽节点 · 邻居联动</div>
                 <div className="graph-hint">悬停节点 · 高亮关联</div>
-                <div className="graph-hint">单击节点 · 打开文章</div>
+                {trunkActive && <div className="graph-hint">单击带环圆 · 进入主题簇</div>}
+                <div className="graph-hint">单击实心点 · 打开文章</div>
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { DARK_THEME, LIGHT_THEME } from '../types.ts';
 import {
   clamp,
   easeCubicOut,
@@ -404,6 +405,27 @@ describe('louvainCommunities', () => {
 });
 
 describe('assignCommunityColors', () => {
+  it('调色板用尽后仍优先避开强邻居，不让无连边社区把所有色距压成零', () => {
+    for (const { communityPalette } of [LIGHT_THEME, DARK_THEME]) {
+      const last = communityPalette.length;
+      const comm = new Map(Array.from({ length: last + 1 }, (_, i) => ['c' + i, i] as const));
+      const colors = assignCommunityColors(comm, [{ source: 'c0', target: 'c' + last, weight: 100 }], communityPalette);
+      assert.notEqual(colors.get(0), colors.get(last));
+    }
+  });
+
+  it('所有色均有相邻社区时，只复用总连接权重最低的邻居颜色', () => {
+    const comm = new Map([['a', 0], ['b', 1], ['c', 2], ['d', 3]]);
+    const colors = assignCommunityColors(comm, [
+      { source: 'a', target: 'd', weight: 5 },
+      { source: 'b', target: 'd', weight: 7 },
+      { source: 'c', target: 'd', weight: 4 },
+    ], ['#000000', '#FFFFFF']);
+    assert.equal(colors.get(0), colors.get(2));
+    assert.notEqual(colors.get(0), colors.get(1));
+    assert.equal(colors.get(3), colors.get(1));
+  });
+
   it('gives adjacent communities perceptually distant colors', () => {
     const comm = new Map([['c1', 0], ['c2', 1]]);
     const palette = ['#0000FF', '#8888FF', '#FF0000', '#00FF00'];
@@ -412,7 +434,7 @@ describe('assignCommunityColors', () => {
     assert.strictEqual(assign.get(1), 3);
   });
 
-  it('weighs stronger trunk links higher when picking colors', () => {
+  it('weighs stronger community links higher when picking colors', () => {
     const palette = ['#000000', '#FFFFFF', '#F0F0F0', '#101010'];
     const comm = new Map([['a', 0], ['b', 1], ['c', 2]]);
     const edges = [

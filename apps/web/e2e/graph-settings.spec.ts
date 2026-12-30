@@ -42,12 +42,13 @@ test.beforeAll(async () => {
   testVaultPath = mkdtempSync(join(tmpdir(), 'molio-e2e-graph-'));
   writeFileSync(
     join(testVaultPath, 'test-node.md'),
-    '# Test Node\n\nContent for graph test.\n\n[[another-node]]\n',
+    '---\ntype: concept\n---\n# Test Node\n\n[[another-node]]\n\n[[comparison]]\n',
   );
   writeFileSync(
     join(testVaultPath, 'another-node.md'),
-    '# Another Node\n\nLinked content.\n',
+    '---\ntype: overview\n---\n# Another Node\n\nLinked content.\n',
   );
+  writeFileSync(join(testVaultPath, 'comparison.md'), '---\ntype: comparison\n---\n# Comparison\n\n[[another-node]]\n');
 
   // Create the vault via daemon API
   const res = await fetchWithTimeout(`${DAEMON_API}/knowledge/vaults`, {
@@ -126,6 +127,63 @@ test.describe('Graph Settings Panel', () => {
     }
   });
 
+  test('type colors, optional community colors and the legend follow the saved preference', async ({ page }) => {
+    await page.goto('/knowledge?vault=' + vaultId);
+    await clickNav(page, 'graph');
+    const panel = page.locator('.graph-settings-panel');
+    const colors = () => page.evaluate(() => {
+      type Node = { nodeType: string };
+      const engine = (window as unknown as {
+        __graphEngine?: { nodes: Node[]; colorOfNode(n: Node): string };
+      }).__graphEngine;
+      return engine ? Object.fromEntries(engine.nodes.map(n => [n.nodeType, engine.colorOfNode(n)])) : {};
+    });
+    await expect.poll(colors, { timeout: 15_000 }).toEqual({
+      concept: '#8B5CF6', overview: '#8899AA', comparison: '#D97706',
+    });
+    await page.locator('.graph-settings-btn').click();
+    await panel.getByTestId('graph-tab-legend').click();
+    await expect(panel.locator('.graph-legend__item')).toHaveCount(3);
+    await panel.getByTestId('graph-tab-appearance').click();
+    await panel.getByTestId('graph-theme-select').selectOption('light');
+    await panel.getByTestId('graph-color-by-select').selectOption('community');
+    await expect.poll(async () => [...new Set(Object.values(await colors()))]).toEqual(['#3A5F8A']);
+    await panel.getByTestId('graph-tab-legend').click();
+    await expect(panel.getByTestId('graph-community-hint')).toBeVisible();
+    // 筛选后只剩两篇，既不回退到类型色，也不冒用原社区的颜色。
+    await panel.getByTestId('graph-tab-filter').click();
+    await expect(panel.locator('.graph-settings__checkbox-dot')).toHaveCount(0);
+    await panel.getByTestId('graph-type-opinion').uncheck();
+    await expect.poll(colors).toEqual({ concept: '#5C5C5C', overview: '#5C5C5C' });
+    await panel.getByTestId('graph-type-opinion').check();
+    await expect.poll(async () => [...new Set(Object.values(await colors()))]).toEqual(['#3A5F8A']);
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('molio.graph.settings') || '{}').colorBy)).toBe('community');
+    await page.reload();
+    await clickNav(page, 'graph');
+    await page.locator('.graph-settings-btn').click();
+    await panel.getByTestId('graph-tab-appearance').click();
+    await expect(panel.getByTestId('graph-color-by-select')).toHaveValue('community');
+    await expect.poll(async () => [...new Set(Object.values(await colors()))]).toEqual(['#3A5F8A']);
+    await panel.getByTestId('graph-color-by-select').selectOption('type');
+    await expect.poll(async () => new Set(Object.values(await colors())).size).toBe(3);
+  });
+
+  test('disabling the last visible type cannot silently re-enable every type', async ({ page }) => {
+    await page.goto('/knowledge?vault=' + vaultId);
+    await clickNav(page, 'graph');
+    await page.locator('.graph-settings-btn').click();
+    const last = page.getByTestId('graph-type-document');
+    await page.getByTestId('graph-type-opinion').uncheck();
+    await page.getByTestId('graph-type-knowledge').uncheck();
+    await expect(last).toBeChecked();
+    await expect(last).toBeDisabled();
+    await page.getByTestId('graph-tab-legend').click();
+    await expect(page.locator('.graph-legend__item')).toHaveText(['文档 / 源文件']);
+    await page.getByTestId('graph-tab-filter').click();
+    await page.getByTestId('graph-type-knowledge').check();
+    await expect(last).toBeEnabled();
+  });
+
   test('force sliders exist and are interactive', async ({ page }) => {
     await page.goto(`/knowledge?vault=${vaultId}`);
     await clickNav(page, 'graph');
@@ -174,16 +232,16 @@ test.describe('Graph Settings Panel', () => {
     await orphans.uncheck();
     await expect.poll(async () => (await readStored())?.showOrphans).toBe(false);
 
-    // ② 改外观：主题换深色，节点着色切为按类型
+    // ② 改外观：主题换深色，显式开启按社区着色
     await panel.locator('.graph-settings__tab', { hasText: '外观' }).click();
     await panel.locator('[data-testid="graph-theme-select"]').selectOption('dark');
     await expect.poll(async () => (await readStored())?.theme).toBe('dark');
     const colorBySelect = panel.locator('[data-testid="graph-color-by-select"]');
-    await expect(colorBySelect).toHaveValue('community');
-    await colorBySelect.selectOption('type');
-    await expect.poll(async () => (await readStored())?.colorBy).toBe('type');
+    await expect(colorBySelect).toHaveValue('type');
+    await colorBySelect.selectOption('community');
+    await expect.poll(async () => (await readStored())?.colorBy).toBe('community');
     await panel.locator('.graph-settings__tab', { hasText: '图例' }).click();
-    await expect(panel.locator('.graph-legend__item').first()).toBeVisible();
+    await expect(panel.getByTestId('graph-community-hint')).toBeVisible();
 
     // ③ 改力度：拖动排斥力
     await panel.locator('.graph-settings__tab', { hasText: '力度' }).click();
@@ -201,7 +259,7 @@ test.describe('Graph Settings Panel', () => {
     expect(stored.showOrphans).toBe(true);
     expect(stored.showDeadLinks).toBe(true);
     expect(stored.theme).toBe('system');
-    expect(stored.colorBy).toBe('community');
+    expect(stored.colorBy).toBe('type');
     expect(stored.nodeScale).toBe(1);
     expect(stored.edgeWidth).toBe(0.8);
     expect(stored.forces.repelStrength).toBe(-120);

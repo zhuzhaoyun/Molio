@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { LIGHT_THEME, DARK_THEME } from '../types.ts';
 import {
   CARD_ASPECT_RATIO,
   cardInkFor,
@@ -94,27 +95,37 @@ describe('pickCoreTopics', () => {
 // ── collectLegend ──
 
 describe('collectLegend', () => {
-  const colors = { document: '#111', source: '#222', concept: '#333', weird: '#444' };
-  const labels = { document: '文档 / 源文件', source: '文档 / 源文件', concept: '概念 / 实体' };
+  const pages = ['concept', 'document', 'source', 'comparison', 'overview', 'session'].map(nodeType => ({ nodeType }));
 
-  it('collapses types that share a label into one entry', () => {
-    const nodes = [{ nodeType: 'document' }, { nodeType: 'source' }, { nodeType: 'concept' }];
-    assert.deepStrictEqual(collectLegend(nodes, colors, labels), [
-      { label: '文档 / 源文件', color: '#111' },
-      { label: '概念 / 实体', color: '#333' },
+  it('只列在屏类型，按筛选面板的固定顺序去重，并沿用三种笔记颜色', () => {
+    assert.deepStrictEqual(collectLegend(pages, 'type', LIGHT_THEME), [
+      { label: '文档 / 源文件', color: '#8899AA' },
+      { label: '概念 / 实体', color: '#8B5CF6' },
+      { label: '对比 / 问答', color: '#D97706' },
     ]);
   });
 
-  it('skips types without a known label or colour', () => {
-    assert.deepStrictEqual(collectLegend([{ nodeType: 'weird' }, { nodeType: null }], colors, labels), []);
+  it('对自定义类型显示中性标记，死链不冒充笔记', () => {
+    const legend = collectLegend([{ nodeType: 'personal' }, { nodeType: 'document', dead: true }], 'type', DARK_THEME);
+    assert.deepEqual(legend.map(item => item.label), ['其他', '死链接']);
+    assert.equal(legend[1].color, DARK_THEME.deadNode);
   });
 
-  it('keeps the order types appear in the graph', () => {
-    const nodes = [{ nodeType: 'concept' }, { nodeType: 'document' }];
-    assert.deepStrictEqual(
-      collectLegend(nodes, colors, labels).map((e) => e.label),
-      ['概念 / 实体', '文档 / 源文件'],
-    );
+  it('枝干优先解释外环，其后只列普通笔记的类型', () => {
+    for (const theme of [LIGHT_THEME, DARK_THEME]) {
+      assert.deepStrictEqual(collectLegend([{ nodeType: 'wiki' }], 'trunk', theme), [
+        { kind: 'ring', label: '主题簇', color: theme.clusterRing },
+        { label: '文档 / 源文件', color: '#8899AA' },
+      ]);
+    }
+  });
+
+  it('社区模式单独说明颜色含义和未分组的灰色，不混入类型图例', () => {
+    const legend = collectLegend(pages, 'community', LIGHT_THEME);
+    assert.equal(legend[0].kind, 'hint');
+    assert.match(legend[0].label, /社区/);
+    assert.deepStrictEqual(legend[1], { label: '未分组或不足 3 篇', color: LIGHT_THEME.node });
+    assert.equal(legend.length, 2);
   });
 });
 
@@ -353,6 +364,21 @@ describe('drawCard', () => {
     assert.strictEqual(wm.align, 'right');
     assert.strictEqual(wm.x, layout.width - layout.pad);
     assert.ok(wm.y > layout.graphRect.y + layout.graphRect.h);
+  });
+
+  it('draws a ring on trunk cards and a written color key in community mode', () => {
+    const draw = (mode: 'type' | 'community' | 'trunk') => {
+      const ctx = new FakeCtx();
+      const legend = collectLegend([{ nodeType: 'document' }], mode, LIGHT_THEME);
+      drawCard(ctx as unknown as CanvasRenderingContext2D, {} as CanvasImageSource, layout, { ...options, legend });
+      return ctx;
+    };
+    const trunk = draw('trunk');
+    assert.equal(trunk.strokes, draw('type').strokes + 1);
+    assert.ok(trunk.texts.some(t => t.text === '主题簇'));
+    const community = draw('community');
+    assert.ok(community.texts.some(t => t.text.includes('社区')));
+    assert.ok(!community.texts.some(t => t.text.includes('源文件')));
   });
 
   it('skips the topics line when there is nothing to say', () => {

@@ -400,19 +400,28 @@ export function assignCommunityColors(
   };
 
   const useCount = new Array<number>(palette.length).fill(0);
+  const usedColors = new Map<number, number>();
   const REUSE_MIN_RATIO = 0.5;
   for (const c of ranks) {
+    // 先看已经上色的真实邻居。把无连线社区也计入最小色距，会让色板
+    // 用完后所有候选都得 0 分。没有已上色邻居时才按全局色距分散。
+    const neighbors = new Map<number, number>();
+    for (const [n, weight] of adjW.get(c) ?? []) {
+      const index = out.get(n);
+      if (index !== undefined) neighbors.set(index, (neighbors.get(index) ?? 0) + weight);
+    }
+    const compare = neighbors.size ? neighbors : usedColors;
     let best = -1;
     let bestScore = -Infinity;
     let bestUnused = -1;
     let bestUnusedScore = -Infinity;
     for (let i = 0; i < palette.length; i++) {
       let score = Infinity;
-      for (const [n, ni] of out) {
-        if (n === c) continue;
-        const w = adjW.get(c)?.get(n) ?? 1;
+      for (const [ni, w] of compare) {
         score = Math.min(score, colorDist(i, ni) / w);
       }
+      // 当所有颜色都已出现在邻居中时，优先复用连接权重最小的一种。
+      if (neighbors.has(i)) score = -neighbors.get(i)!;
       const better = (cur: number, curScore: number) =>
         score > curScore + 1e-9 ||
         ((score === curScore || Math.abs(score - curScore) <= 1e-9) &&
@@ -428,6 +437,7 @@ export function assignCommunityColors(
     }
     const pick = bestUnused >= 0 && bestUnusedScore >= bestScore * REUSE_MIN_RATIO ? bestUnused : best;
     out.set(c, pick);
+    usedColors.set(pick, 1);
     useCount[pick]!++;
   }
   return out;

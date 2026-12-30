@@ -22,6 +22,9 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type ColorByMode = 'community' | 'type';
 
+/** 少于这个数量的可见笔记使用未分组色，面板与导出也展示这一规则。 */
+export const MIN_COMMUNITY_SIZE = 3;
+
 /** 持久化结构版本号，语义变更时递增以触发迁移 */
 export const SETTINGS_VERSION = 7;
 
@@ -53,7 +56,10 @@ export interface ThemeColors {
   label: string;
   deadNode: string;
   dimmed: string;
-  /** 社区着色调色板（Louvain / trunk 簇配色共用）；浅色/深色主题各一套 */
+  /** 枝干中的主题簇使用同一套中性色，实心笔记保留类型色。 */
+  clusterFill: string;
+  clusterRing: string;
+  /** 只在用户主动选择按社区着色时使用。 */
   communityPalette: string[];
 }
 
@@ -81,7 +87,7 @@ export const DEFAULT_SETTINGS: GraphSettings = {
   showDeadLinks: true,
   visibleTypes: [],  // empty = all visible
   globalView: 'trunk',
-  colorBy: 'community',
+  colorBy: 'type',
   forces: { ...DEFAULT_FORCE_PARAMS },
 };
 
@@ -125,6 +131,8 @@ export const LIGHT_THEME: ThemeColors = {
   label: '#6B6B6B',
   deadNode: '#D4D4D4',
   dimmed: 'rgba(0,0,0,0.04)',
+  clusterFill: '#DFE6EA',
+  clusterRing: '#5C6C7A',
   communityPalette: COMMUNITY_PALETTE_LIGHT,
 };
 
@@ -141,6 +149,8 @@ export const DARK_THEME: ThemeColors = {
   label: '#9CA3AF',
   deadNode: '#4A5360',
   dimmed: '#1A1D2A',
+  clusterFill: '#334252',
+  clusterRing: '#A3B5C6',
   communityPalette: COMMUNITY_PALETTE_DARK,
 };
 
@@ -179,13 +189,15 @@ export const NODE_TYPE_GROUP_COLORS: Record<NodeTypeGroup, string> = {
   document: '#8899AA',
   knowledge: '#8B5CF6',
   opinion: '#D97706',
-  other: '#8899AA',
+  other: '#808080',
 };
 
 const NODE_TYPE_GROUP_OF: Record<string, NodeTypeGroup> = {
   document: 'document',
   source: 'document',
   wiki: 'document',
+  overview: 'document',
+  session: 'document',
   project: 'document',
   concept: 'knowledge',
   entity: 'knowledge',
@@ -211,8 +223,7 @@ export const NODE_TYPE_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 export function nodeTypeGroup(nodeType: string | null | undefined): NodeTypeGroup {
-  if (!nodeType) return 'other';
-  return NODE_TYPE_GROUP_OF[nodeType] ?? 'other';
+  return nodeType && Object.hasOwn(NODE_TYPE_GROUP_OF, nodeType) ? NODE_TYPE_GROUP_OF[nodeType] : 'other';
 }
 
 export const NODE_TYPE_GROUP_ORDER: NodeTypeGroup[] = ['document', 'knowledge', 'opinion', 'other'];

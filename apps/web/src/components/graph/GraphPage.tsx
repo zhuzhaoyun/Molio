@@ -34,7 +34,7 @@ import {
 import { GraphSettingsPanel } from './GraphSettingsPanel';
 import { GraphSearchBox } from './GraphSearchBox';
 import { Minimap } from './Minimap';
-import { getThemeColors, resolveTheme, NODE_TYPE_COLORS, NODE_TYPE_LABELS } from './types';
+import { getThemeColors, resolveTheme } from './types';
 import {
   PixiGraphEngine,
   type EngineNode,
@@ -381,23 +381,23 @@ export function GraphPage({
   /** 当前层场景：root → trunkScene；cluster → childSceneOf（null → 视作 root 兜底）；
    *  members → null（成员层非 trunk——引擎此刻持成员子图）。 */
   const activeScene = useMemo<TrunkScene | null>(() => {
-    if (!trunkScene) return null;
+    if (!trunkView.active || !trunkScene) return null;
     if (navStack[navStack.length - 1]?.kind === 'members') return null;
     return sceneForStack(navStack, trunkScene, graphData) ?? trunkScene;
-  }, [trunkScene, graphData, navStack]);
+  }, [trunkView.active, trunkScene, graphData, navStack]);
   const activeSceneRef = useRef(activeScene);
   activeSceneRef.current = activeScene;
   /** 成员层在屏子图（ℹ 统计/出图 meta 的成员口径——引擎此刻所持的同源派生；
    *  activeScene 非 null 的层用 trunk 口径，见 Step 6.4） */
   const activeMembers = useMemo(() => {
-    if (!trunkScene || !graphData) return null;
+    if (!trunkView.active || !trunkScene || !graphData) return null;
     const top = navStack[navStack.length - 1];
     if (!top || top.kind !== 'members') return null;
     const cluster = findClusterDeep(trunkScene.clusters, top.clusterId);
-    return cluster ? memberSubgraphOf(cluster, graphData) : null;
-  }, [trunkScene, graphData, navStack]);
-  const activeMembersRef = useRef(activeMembers);
-  activeMembersRef.current = activeMembers;
+    if (!cluster) return null;
+    const { nodes, edges } = memberSubgraphOf(cluster, graphData);
+    return { nodes: nodes.map(toEngineNode), edges };
+  }, [trunkView.active, trunkScene, graphData, navStack]);
   const navDepth = navStack.length; // 1 = root
 
   /** 进入一簇（点圆 = 进入单焦点模型）：复合簇 → L1 子簇场景；叶子簇 → 成员层子图。
@@ -496,10 +496,11 @@ export function GraphPage({
     () => pickCoreTopics(engineData?.nodes ?? [], engineData?.edges ?? []),
     [engineData],
   );
-  const exportLegend = useMemo(
-    () => collectLegend(engineData?.nodes ?? [], NODE_TYPE_COLORS, NODE_TYPE_LABELS),
-    [engineData],
-  );
+  // 大库切回全量图后仍保留 trunkScene，图例和出图统计只读取当前显示的层。
+  const legend = useMemo(() => {
+    if (activeScene) return collectLegend(activeScene.hubs, 'trunk', themeColors);
+    return collectLegend(activeMembers?.nodes ?? engineData?.nodes ?? [], settings.colorBy, themeColors);
+  }, [activeScene, activeMembers, engineData, settings.colorBy, themeColors]);
 
   // 空态文案按 scope 细分——全量图空态只说「库里没有 md」，对局部图是误导
   // （库里有 md，只是这个文件/目录没有可显示的关系）。
@@ -871,8 +872,8 @@ export function GraphPage({
     // 统计行与图面严格对得起（出图红线）：trunk 场景层截的是 trunk 画布（几个团），
     // 统计换 trunk 口径；成员层截的是成员子图，计数/核心主题/图例取在屏子图（与引擎
     // 此刻所持同源派生）——写全库计数就是卡片撒谎（终审 Important-3）。
-    const scene = activeSceneRef.current;
-    const members = activeMembersRef.current;
+    const scene = activeScene;
+    const members = activeMembers;
     const metaLine = scene
       ? trunkExportMeta(scene, t('graph.trunkClustersLabel'), t('graph.trunkHubsLabel'))
       : `${t('graph.nodes', { count: members?.nodes.length ?? engineData?.nodes.length ?? 0 })} · ${t(
@@ -880,15 +881,12 @@ export function GraphPage({
           { count: members?.edges.length ?? engineData?.edges.length ?? 0 },
         )}`;
     const topics = members
-      ? pickCoreTopics(members.nodes.map(toEngineNode), members.edges)
+      ? pickCoreTopics(members.nodes, members.edges)
       : coreTopics;
     const topicsLine =
       !scene && topics.length
         ? `${t('graph.exportCoreTopics')}${topics.join(' · ')}`
         : '';
-    const legend = members
-      ? collectLegend(members.nodes.map(toEngineNode), NODE_TYPE_COLORS, NODE_TYPE_LABELS)
-      : exportLegend;
     const title = activeVault?.name ?? '';
     const aspect = exportAspect;
     const includeInfo = exportIncludeInfo;
@@ -912,7 +910,7 @@ export function GraphPage({
         title,
         meta: metaLine,
         topics: topicsLine,
-        legend: scene || settings.colorBy === 'community' ? [] : legend,
+        legend,
         watermark: EXPORT_WATERMARK,
         ink: cardInkFor(themeColors.bg),
         bg: themeColors.bg,
@@ -1445,7 +1443,8 @@ export function GraphPage({
             }}
             onReset={resetSettings}
             onClose={() => setShowSettings(false)}
-            trunkActive={trunkView.active && activeScene !== null}
+            trunkActive={activeScene !== null}
+            legend={legend}
             availableTypes={graphData.nodes
               .map(n => n.nodeType)
               .filter((t): t is string => !!t)}

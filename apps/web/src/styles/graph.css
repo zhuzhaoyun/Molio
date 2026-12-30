@@ -280,9 +280,13 @@
 /* ── Legend ── */
 
 .graph-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.graph-legend > .graph-hint {
+  grid-column: 1 / -1;
 }
 
 .graph-legend__item {
@@ -296,6 +300,13 @@
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+.graph-legend__dot--cluster {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid;
 }
 
 .graph-legend__dot--dead {
@@ -317,6 +328,11 @@
 .graph-hint {
   color: #777;
   font-size: 11px;
+  line-height: 1.6;
+}
+
+.graph-settings__group > .graph-hint {
+  margin-top: 6px;
 }
 
 /* Explicit dark theme (manual 深色 selection, regardless of OS) */
@@ -640,6 +656,10 @@
 
 .graph-settings__checkbox:hover {
   background: rgba(0, 0, 0, 0.03);
+}
+
+.graph-settings__checkbox:has(input:disabled) {
+  cursor: default;
 }
 
 .graph-settings__checkbox input[type="checkbox"] {

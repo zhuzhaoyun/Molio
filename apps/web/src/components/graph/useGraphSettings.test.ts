@@ -50,7 +50,7 @@ describe('DEFAULT_SETTINGS', () => {
     assert.strictEqual(DEFAULT_SETTINGS.showDeadLinks, true);
     assert.deepStrictEqual(DEFAULT_SETTINGS.visibleTypes, []);
     assert.strictEqual(DEFAULT_SETTINGS.globalView, 'trunk', '默认枝干（设计 §4.2）');
-    assert.strictEqual(DEFAULT_SETTINGS.colorBy, 'community', '默认按社区着色');
+    assert.strictEqual(DEFAULT_SETTINGS.colorBy, 'type', '默认按类型着色');
   });
 
   it('should have a deep copy of DEFAULT_FORCE_PARAMS', () => {
@@ -183,11 +183,12 @@ describe('migrateSettings', () => {
     assert.strictEqual(s.globalView, 'full');
   });
 
-  it('colorBy 缺失/非法回退 community，合法值保留', () => {
-    assert.strictEqual(migrateSettings({ version: 7 } as Partial<GraphSettings>).colorBy, 'community');
+  it('新安装、旧配置及非法值默认按类型着色，保留显式选择', () => {
+    assert.strictEqual(defaultSettings().colorBy, 'type');
+    assert.strictEqual(migrateSettings({ version: 7 } as Partial<GraphSettings>).colorBy, 'type');
     assert.strictEqual(
       migrateSettings({ version: 7, colorBy: 'invalid' as unknown as GraphSettings['colorBy'] }).colorBy,
-      'community',
+      'type',
     );
     assert.strictEqual(migrateSettings({ version: 7, colorBy: 'type' }).colorBy, 'type');
     assert.strictEqual(migrateSettings({ version: 7, colorBy: 'community' }).colorBy, 'community');
@@ -314,6 +315,16 @@ describe('NODE_TYPE_COLORS single source of truth', () => {
       );
     }
     assert.strictEqual(NODE_TYPE_COLORS['wiki'], NODE_TYPE_GROUP_COLORS.document);
+  });
+
+  it('matches Wiki overview/session pages to documents and handles arbitrary frontmatter types', () => {
+    for (const type of ['overview', 'session']) {
+      assert.equal(nodeTypeGroup(type), 'document');
+      assert.equal(NODE_TYPE_COLORS[type], NODE_TYPE_COLORS.document);
+    }
+    for (const type of ['custom', 'constructor', '__proto__']) {
+      assert.equal(nodeTypeGroup(type), 'other');
+    }
   });
 
   it('includes other group in NODE_TYPE_GROUP_ORDER with matching color and label', () => {
