@@ -171,14 +171,15 @@ export function conversationRoutes(
       return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
     }
 
-    // Cancel the active run ONLY if it belongs to this conversation (or a
-    // conversation-less stub) and is still alive.
+    // Cancel the active run ONLY if it strictly belongs to this conversation
+    // (never cancel standalone runs with conversationId === null or another
+    // conversation's run) and is still alive.
     const activeRunId = point.activeRunId;
     const activeRunCtx = activeRunId ? runManager.getRunContext(activeRunId) : null;
     const ownsActiveRun = Boolean(
       activeRunId &&
       activeRunCtx &&
-      (!activeRunCtx.conversationId || activeRunCtx.conversationId === convId),
+      activeRunCtx.conversationId === convId,
     );
     if (ownsActiveRun && activeRunId && !runManager.isTerminal(activeRunId)) {
       runManager.cancelRun(activeRunId, 'conversation:rewind-resend');
@@ -267,12 +268,22 @@ export function conversationRoutes(
       agentId,
     };
 
-    const committed = commitRewindReplace(db, {
-      conversationId: convId,
-      expectedStateToken: stateToken,
-      rewindPosition: point.position,
-      newUserMessage,
-    });
+    let committed: boolean;
+    try {
+      committed = commitRewindReplace(db, {
+        conversationId: convId,
+        expectedStateToken: stateToken,
+        rewindPosition: point.position,
+        newUserMessage,
+      });
+    } catch (err) {
+      swapState = 'aborted';
+      deferredReplies.length = 0;
+      runManager.cancelRun(runId, 'conversation:rewind-commit-failed');
+      return c.json({
+        error: { code: 'REWIND_FAILED', message: (err as Error).message },
+      }, 500);
+    }
 
     if (!committed) {
       swapState = 'aborted';

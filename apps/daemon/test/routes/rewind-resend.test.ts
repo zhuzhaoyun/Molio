@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import { conversationRoutes } from '../../src/routes/conversations.js';
 import { projectRoutes } from '../../src/routes/projects.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
@@ -36,6 +36,7 @@ class MockRunManager {
   readonly calls: Array<{ op: string; agentId?: string; message?: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string }> = [];
   readonly cancelled: string[] = [];
   readonly cancelReasons: Array<{ runId: string; reason?: string }> = [];
+  readonly waitedForStop: string[] = [];
   createRunError: Error | null = null;
   createRunImpl: ((opts: CreateRunOpts, defaultImpl: (opts: CreateRunOpts) => Promise<string>) => Promise<string>) | null = null;
   waitForStopImpl: ((runId: string) => Promise<boolean>) | null = null;
@@ -64,6 +65,7 @@ class MockRunManager {
   }
   getRunContext(runId: string) { return this.contexts.get(runId) ?? null; }
   async waitForStop(runId: string) {
+    this.waitedForStop.push(runId);
     if (this.waitForStopImpl) return this.waitForStopImpl(runId);
     return true;
   }
@@ -741,7 +743,79 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     const { status } = await postRewind(convA.id, { newContent: 'qA-new', agentId: 'claude' });
     assert.equal(status, 200);
     assert.deepEqual(runManager.cancelled, [], 'must never cancel a run owned by Conv B');
+    assert.deepEqual(runManager.waitedForStop, [], 'must never waitForStop on a run owned by Conv B');
     assert.equal(runManager.isTerminal('run-owned-by-B'), false);
+  });
+
+  it('[F5] does not cancel or waitForStop on standalone runs with conversationId === null', async () => {
+    const conv = createDesktopConversation(db, 'Conv Standalone');
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-standalone-test'), agentId: 'claude' });
+    (runManager as unknown as { contexts: Map<string, unknown> }).contexts.set('run-standalone-test', {
+      agentId: 'claude',
+      conversationId: null,
+    });
+
+    const { status } = await postRewind(conv.id, { newContent: 'q1-new', agentId: 'claude' });
+    assert.equal(status, 200);
+    assert.deepEqual(runManager.cancelled, [], 'must never cancel a standalone run with conversationId: null');
+    assert.deepEqual(runManager.waitedForStop, [], 'must never waitForStop on a standalone run with conversationId: null');
+    assert.equal(runManager.isTerminal('run-standalone-test'), false);
+  });
+
+  it('[F7] catches SQLITE_BUSY during commitRewindReplace, cancels new run, preserves data, and drops late replies', async () => {
+    const conv = createDesktopConversation(db, 'F7-SQLITE-BUSY');
+    const bigToolOutput = 'B'.repeat(10_000);
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1-busy'), agentId: 'claude' });
+    upsertMessage(db, conv.id, {
+      ...mkMsg('assistant', 'a1-busy', 'run-old'),
+      agentId: 'claude',
+      tools: [{ id: 'tb-1', name: 'Bash', input: {}, status: 'done', result: bigToolOutput }],
+    });
+
+    const locker = new Database(db.name);
+    let capturedOnTurnComplete: CreateRunOpts['onTurnComplete'];
+    try {
+      db.pragma('busy_timeout = 1');
+
+      runManager.createRunImpl = (opts) => {
+        capturedOnTurnComplete = opts.onTurnComplete;
+        // Acquire a real SQLite write lock on a second connection right before commitRewindReplace.
+        locker.exec('BEGIN IMMEDIATE');
+        // Emit an early synchronous reply before commit fails.
+        opts.onTurnComplete?.('early-reply-should-drop', [], 'run-busy');
+        return Promise.resolve('run-busy');
+      };
+
+      const { status, body } = await postRewind(conv.id, {
+        newContent: 'q1-retry-during-lock',
+        agentId: 'claude',
+      });
+
+      assert.equal(status, 500);
+      assert.equal(body.error?.code, 'REWIND_FAILED');
+      assert.match(body.error?.message ?? '', /database is locked|SQLITE_BUSY/i);
+      assert.deepEqual(runManager.cancelled, ['run-busy']);
+      assert.deepEqual(runManager.cancelReasons, [
+        { runId: 'run-busy', reason: 'conversation:rewind-commit-failed' },
+      ]);
+    } finally {
+      try { locker.exec('ROLLBACK'); } catch { /* ignore if not in tx */ }
+      locker.close();
+    }
+
+    // After the write lock is released, a late onTurnComplete from the aborted run must write nothing.
+    capturedOnTurnComplete?.('late-reply-should-drop', [], 'run-busy');
+
+    const msgs = listMessages(db, conv.id);
+    assert.deepEqual(
+      msgs.map((m) => ({ id: m.id, content: m.content, runId: m.runId })),
+      [
+        { id: 'user-q1-busy', content: 'q1-busy', runId: undefined },
+        { id: 'assistant-a1-busy', content: 'a1-busy', runId: 'run-old' },
+      ],
+    );
+    assert.equal(msgs[1]?.tools?.[0]?.result, bigToolOutput);
   });
 
   it('buffers synchronous/early onTurnComplete inside createRun so committed order is strictly user then assistant', async () => {
