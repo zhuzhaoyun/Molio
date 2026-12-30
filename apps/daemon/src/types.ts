@@ -44,6 +44,7 @@ export interface AcpModelOption {
 }
 
 import type { TranscriptWatcher } from './core/activity/transcript-watcher.js';
+import type { StderrBuffer, StderrLineBuffer } from './core/runtimes/stderr.js';
 
 export interface RunState {
   id: string;
@@ -109,4 +110,36 @@ export interface RunState {
   /** tool_use ids awaiting their tool_result — drives the phase-aware idle
    *  timeout (tool phase gets a longer budget than model-generation phase). */
   pendingToolUses?: Set<string>;
+  /** Non-banner stderr lines buffered during an active turn (head + tail with
+   *  omitted count). Retained until process close for single-turn agents, or
+   *  merged into `lastTurnStderr` at `turn_end` for multi-turn agents so
+   *  post-turn crash diagnostics survive without leaking across turns. */
+  pendingStderr?: StderrBuffer;
+  /** Buffered stderr archived from the most recently completed turn on a warm
+   *  multi-turn process; cleared as soon as the next `sendMessage` begins. */
+  lastTurnStderr?: StderrBuffer;
+  /** Final snapshot of deferred stderr captured in `finishRun` so callers such
+   *  as `/api/agents/:id/test` can still inspect fatal stderr after clean exit. */
+  terminalStderr?: StderrBuffer;
+  /** Whether an `error` event has been emitted during the current turn.
+   *  Replaces scanning the sliding `run.events` buffer (which evicts past
+   *  MAX_EVENTS and conflates prior turns on warm multi-turn runs). */
+  turnErrorEmitted?: boolean;
+  /** Non-blank text/thinking or a tool event in this turn. An empty
+   *  result, usage or turn_end alone does not count. */
+  turnHasProgress?: boolean;
+  /** Fast-fail stall timer armed on multi-turn `stdinOpen` runs when fatal
+   *  stderr arrives before any structured stdout progress. */
+  fatalStderrTimer?: ReturnType<typeof setTimeout> | null;
+  /** Wall-clock deadline (ms) for the currently armed `fatalStderrTimer`. */
+  fatalStderrDeadlineMs?: number;
+  /** Wall-clock deadline (ms) until which declared recoverable retries
+   *  (e.g. 429/503 `system/api_retry`) suppress premature fast-fail on
+   *  non-auth `Error:` stderr lines. */
+  retryGraceUntilMs?: number;
+  /** Incremental newline buffer for `child.stderr` (stdio-jsonl runs). */
+  stderrLineBuffer?: StderrLineBuffer;
+  /** Reset callback that discards unterminated stderr line fragments and
+   *  streaming decoder bytes when a new turn begins on a warm multi-turn run. */
+  resetStderrStream?: () => void;
 }

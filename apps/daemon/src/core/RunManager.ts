@@ -19,7 +19,21 @@ import {
 } from './runtimes/launch.js';
 import { buildSpawnEnv, createStderrDecoder } from './runtimes/env.js';
 import { codexLaunch, codexSettings } from './runtimes/codex-settings.js';
-import { classifyStderrChunk } from './runtimes/stderr.js';
+import {
+  classifyStderr,
+  createStderrBuffer,
+  appendStderrBuffer,
+  mergeStderrBuffers,
+  hasBufferedStderr,
+  snapshotStderrLines,
+  formatStderrError,
+  truncateStderrText,
+  hasFatalStderr,
+  isEffectiveOutput,
+  isUnrecoverableAuthOrCliStderrLine,
+  StderrLineBuffer,
+  type StderrBuffer,
+} from './runtimes/stderr.js';
 import { openUIHint } from './runtimes/openui-hint.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
 import { checkShimArgs, FILE_PROPOSAL_HINT } from './runtimes/file-policy.js';
@@ -73,6 +87,13 @@ const RUN_TTL_MS = 30 * 60 * 1000; // 30 minutes
  */
 const SPAWN_IDLE_MODEL_DEFAULT_MS = 10 * 60 * 1000;
 const SPAWN_IDLE_TOOL_DEFAULT_MS = 30 * 60 * 1000;
+/**
+ * Grace window (ms) for multi-turn `stdinOpen` stdio CLIs that print an
+ * unmistakable fatal stderr line before producing any structured turn progress
+ * and then stay alive waiting on stdin. Avoids forcing users to wait the full
+ * 10-minute idle watchdog budget. Override via MOLIO_SPAWN_FATAL_STDERR_STALL_MS.
+ */
+const SPAWN_FATAL_STDERR_STALL_DEFAULT_MS = 8_000;
 
 /**
  * Map ACP PromptResponse.stopReason → Molio turn_end.stopReason.
@@ -501,6 +522,35 @@ export class RunManager {
     };
   }
 
+  private getEffectiveStderrBuffer(run: RunState): StderrBuffer {
+    const combined = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+    const peeked = !TERMINAL_STATUSES.has(run.status) ? run.stderrLineBuffer?.peek() : null;
+    if (peeked) {
+      const classified = classifyStderr(run.agentId, peeked);
+      if (classified.deferredErrors.length > 0) {
+        appendStderrBuffer(combined, classified.deferredErrors);
+      }
+    }
+    if (hasBufferedStderr(combined)) {
+      return combined;
+    }
+    return run.terminalStderr ?? createStderrBuffer();
+  }
+
+  /** Snapshot buffered non-banner stderr lines for an active, dying, or recently finished run (used by `/test` probes and diagnostics). */
+  getPendingStderr(runId: string): string[] {
+    const run = this.runs.get(runId);
+    if (!run) return [];
+    return snapshotStderrLines(this.getEffectiveStderrBuffer(run));
+  }
+
+  /** Return the first fatal stderr line captured for the run (survives head/tail eviction and clean-exit finishRun). */
+  getFirstFatalStderr(runId: string): string | null {
+    const run = this.runs.get(runId);
+    if (!run) return null;
+    return this.getEffectiveStderrBuffer(run).firstFatalLine;
+  }
+
   getRunContext(runId: string): { agentId: string; conversationId: string | null } | null {
     const run = this.runs.get(runId);
     if (!run) return null;
@@ -670,6 +720,11 @@ export class RunManager {
       idleWatchdog: null,
       watchdogArmed: false,
       pendingToolUses: new Set<string>(),
+      pendingStderr: createStderrBuffer(),
+      lastTurnStderr: createStderrBuffer(),
+      turnErrorEmitted: false,
+      turnHasProgress: false,
+      fatalStderrTimer: null,
     };
     this.runs.set(runId, run);
 
@@ -803,7 +858,40 @@ export class RunManager {
     });
 
     child.stdout?.setEncoding('utf8');
-    const stderrDecoder = createStderrDecoder();
+    let stderrDecoder = createStderrDecoder();
+    let utf8FallbackDecoder = stderrDecoder ? null : new TextDecoder('utf-8');
+    const stderrLineBuffer = new StderrLineBuffer(def.id);
+    run.stderrLineBuffer = stderrLineBuffer;
+    run.resetStderrStream = () => {
+      stderrLineBuffer.reset();
+      stderrDecoder = createStderrDecoder();
+      utf8FallbackDecoder = stderrDecoder ? null : new TextDecoder('utf-8');
+    };
+
+    const handleStderrLines = (lines: readonly string[]): void => {
+      if (lines.length === 0) return;
+      const classified = classifyStderr(def.id, lines.join('\n'));
+      for (const event of classified.rawEvents) {
+        this.emitEvent(run, event);
+      }
+      for (const message of classified.immediateErrors) {
+        this.emitEvent(run, { type: 'error', message });
+      }
+      if (classified.deferredErrors.length > 0) {
+        const pending = (run.pendingStderr ??= createStderrBuffer());
+        appendStderrBuffer(pending, classified.deferredErrors);
+        checkStall(classified.deferredErrors);
+      }
+    };
+
+    const checkStall = (lines: readonly string[]): void => {
+      if (
+        def.multiTurn && run.stdinOpen && !run.turnHasProgress &&
+        !run.turnErrorEmitted && hasFatalStderr(lines)
+      ) {
+        this.armFatalStderrTimer(run, lines.some(isUnrecoverableAuthOrCliStderrLine));
+      }
+    };
 
     // Runtime identity hint — prepended to the first message so the agent
     // CLI knows which runtime it is running as inside Molio.
@@ -860,7 +948,21 @@ export class RunManager {
         // exactly what the watchdog must catch.
         if (ev.stopReason !== 'tool_use') {
           run.pendingToolUses?.clear();
-          if (def.multiTurn) this.disarmIdleWatchdog(run);
+          if (def.multiTurn) {
+            // An empty result may arrive before or after a fatal diagnostic.
+            // Only actual output or a structured error settles that timer.
+            if (run.turnHasProgress || run.turnErrorEmitted) this.clearFatalStderrTimer(run);
+            run.retryGraceUntilMs = undefined;
+            // Archive current turn's deferred stderr ONLY when non-empty,
+            // merging into lastTurnStderr so a duplicate turn_end (e.g. Qwen
+            // assistant.stop_reason followed by result) never clobbers the
+            // first archive with an empty buffer.
+            if (!run.error && hasBufferedStderr(run.pendingStderr)) {
+              run.lastTurnStderr = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+              run.pendingStderr = createStderrBuffer();
+            }
+            this.disarmIdleWatchdog(run);
+          }
         }
       }
 
@@ -891,14 +993,14 @@ export class RunManager {
 
     child.stderr?.on('data', (chunk: Buffer) => {
       if (this.stopping.has(run.id) || TERMINAL_STATUSES.has(run.status)) return;
-      const text = stderrDecoder ? stderrDecoder(chunk) : chunk.toString('utf8');
-      // Classify the chunk: Codex info lines are dropped, Claude Code
-      // `[claude-code:*]` diagnostics (e.g. unrecognized_model for any
-      // third-party provider) become `raw` log events, everything else stays
-      // an `error` event. See runtimes/stderr.ts for why.
-      for (const event of classifyStderrChunk(def.id, text)) {
-        this.emitEvent(run, event);
-      }
+      const text = stderrDecoder
+        ? stderrDecoder(chunk)
+        : utf8FallbackDecoder!.decode(chunk, { stream: true });
+      handleStderrLines(stderrLineBuffer.push(text));
+      // A prompt can block on stdin without printing a newline. Inspect the
+      // partial line for a timer only. Never emit or consume it prematurely.
+      const partial = def.multiTurn && stderrLineBuffer.peek();
+      if (partial) checkStall(classifyStderr(def.id, partial).deferredErrors);
     });
 
     child.on('error', (err) => {
@@ -907,9 +1009,21 @@ export class RunManager {
       this.finishRun(run, 'failed', 1, null);
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       parser.flush();
-      this.finishRun(run, code === 0 ? 'succeeded' : 'failed', code, null);
+      if (!this.stopping.has(run.id) && !TERMINAL_STATUSES.has(run.status)) {
+        const trailingDecoded = utf8FallbackDecoder ? utf8FallbackDecoder.decode() : '';
+        if (trailingDecoded) {
+          handleStderrLines(stderrLineBuffer.push(trailingDecoded));
+        }
+        handleStderrLines(stderrLineBuffer.flush());
+      }
+      // Some CLIs exit 0 after reporting a startup/auth error. A normal
+      // answer still wins over incidental diagnostics from optional tools.
+      const emptyFailure = !run.turnHasProgress && (
+        run.turnErrorEmitted || hasFatalStderr(run.pendingStderr) || hasFatalStderr(run.lastTurnStderr)
+      );
+      this.finishRun(run, code === 0 && !signal && !emptyFailure ? 'succeeded' : 'failed', code, signal);
     });
 
     // Arm the idle watchdog for the first turn (the prompt was just written to
@@ -1224,6 +1338,10 @@ export class RunManager {
       // against sending a malformed session/prompt with an empty sessionId.
       if (!sessionId) throw new Error('ACP session not initialized — sessionId is empty');
       run.betweenTurns = false;
+      run.error = null;
+      run.errorCode = null;
+      run.turnErrorEmitted = false;
+      run.turnHasProgress = false;
       const acp = def.acp!;
       // Prompt phase uses a longer idle timeout than handshake — hermes goes
       // silent while waiting for the LLM to respond (compiling system prompt,
@@ -1308,6 +1426,15 @@ export class RunManager {
       type: 'user',
       message: { role: 'user', content: message },
     });
+    this.clearFatalStderrTimer(run);
+    run.retryGraceUntilMs = undefined;
+    run.resetStderrStream?.();
+    run.error = null;
+    run.errorCode = null;
+    run.turnErrorEmitted = false;
+    run.turnHasProgress = false;
+    run.pendingStderr = createStderrBuffer();
+    run.lastTurnStderr = createStderrBuffer();
     run.child.stdin.write(msg + '\n', 'utf8');
     run.betweenTurns = false;
     // A new turn starts — re-arm the idle watchdog (disarmed at the previous
@@ -1379,9 +1506,10 @@ export class RunManager {
     // run-starter.ts:onTurnComplete (which checks isTerminal) blocks the
     // append. Local onTurnComplete callbacks that don't check isTerminal
     // (e.g. the shutdown-flush path) still receive the buffered text.
-    // Stop the idle watchdog first — a cancel must not race a watchdog fire
-    // (both would try to terminate the run; cancel semantics win).
+    // Stop the idle watchdog & fatal-stderr stall timer first — a cancel must
+    // not race a watchdog fire (both would try to terminate the run; cancel wins).
     this.disarmIdleWatchdog(run);
+    this.clearFatalStderrTimer(run);
 
     const wasTerminal = TERMINAL_STATUSES.has(run.status);
     console.log(
@@ -1460,22 +1588,43 @@ export class RunManager {
    * Emit an event: buffer it, write to JSONL log, and fan out to listeners.
    */
   private emitEvent(run: RunState, event: AgentEvent): void {
-    // Track error details
+    // Track error details & per-turn progress
     if (event.type === 'error') {
       run.error = event.message;
+      run.turnErrorEmitted = true;
+      this.clearFatalStderrTimer(run);
+    } else if (isEffectiveOutput(event)) {
+      run.turnHasProgress = true;
+      this.clearFatalStderrTimer(run);
+    } else if (event.type === 'status' && event.label === 'retrying') {
+      const retryStatus = event.retry?.errorStatus;
+      const isNonRecoverableAuth = retryStatus === 401 || retryStatus === 403;
+      if (!isNonRecoverableAuth) {
+        const declaredDelay =
+          typeof event.retry?.delayMs === 'number' &&
+          Number.isFinite(event.retry.delayMs) &&
+          event.retry.delayMs > 0
+            ? event.retry.delayMs
+            : this.fatalStderrStallTimeoutMs();
+        const graceUntil = Date.now() + declaredDelay + 5_000;
+        run.retryGraceUntilMs = Math.max(run.retryGraceUntilMs ?? 0, graceUntil);
+        // Leave an existing timer armed. At expiry it honors the grace
+        // period for transient errors, but never postpones an auth failure.
+      }
     }
 
     // Idle-watchdog bookkeeping (spawn path only; the Set exists on every run
     // but is only consumed by armIdleWatchdog, which ACP runs never call):
-    // pending tool_use ids select the phase budget, and ANY emitted event
-    // (stdout parse, transcript activity, …) proves the run is alive and
-    // resets the countdown.
+    // pending tool_use ids select the phase budget, and non-`raw` structured
+    // progress events prove the run is alive and reset the countdown. `raw`
+    // stderr/unstructured lines deliberately do NOT reset the watchdog so a
+    // looping/spammy stderr stream cannot keep a hung run alive indefinitely.
     if (event.type === 'tool_use') {
       run.pendingToolUses?.add(event.id);
     } else if (event.type === 'tool_result') {
       run.pendingToolUses?.delete(event.toolUseId);
     }
-    if (run.watchdogArmed) {
+    if (run.watchdogArmed && event.type !== 'raw') {
       this.armIdleWatchdog(run);
     }
 
@@ -1555,9 +1704,11 @@ export class RunManager {
   ): void {
     if (TERMINAL_STATUSES.has(run.status)) return;
 
-    // Terminal transition — stop the idle watchdog so a finished run never
-    // keeps a timer alive (and a late fire can't re-enter finishRun).
+    // Terminal transition — stop the idle watchdog & fatal-stderr stall timer
+    // so a finished run never keeps a timer alive.
     this.disarmIdleWatchdog(run);
+    this.clearFatalStderrTimer(run);
+    run.retryGraceUntilMs = undefined;
 
     run.status = status;
     run.exitCode = code;
@@ -1583,16 +1734,35 @@ export class RunManager {
       }
     }
 
-    // If the run failed with a tracked error that hasn't been sent yet, emit it
-    // so the frontend can display it. Skip if an error event was already emitted
-    // (e.g. from stderr handler) to avoid duplicate messages.
-    if (status === 'failed' && run.error) {
-      const alreadyEmitted = run.events.some(
-        (e) => e.event === 'error',
-      );
-      if (!alreadyEmitted) {
-        this.emitEvent(run, { type: 'error', message: run.error });
+    // Snapshot merged deferred stderr (preserving lastTurnStderr ahead of any
+    // post-turn exit chatter) so probes like `/api/agents/:id/test` can still
+    // inspect fatal stderr even after a clean-exit (`code === 0`) finishRun.
+    const combinedStderr = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+    run.terminalStderr = combinedStderr;
+    run.pendingStderr = createStderrBuffer();
+    run.lastTurnStderr = createStderrBuffer();
+
+    // Promote buffered non-banner stderr diagnostics on stdio-jsonl failures
+    // without an authoritative structured error frame on stdout; always preserve
+    // exit code / signal when terminated by signal or when only warnings were
+    // logged so failures are never silent or misleading.
+    const isAcpRun = getAgentDef(run.agentId)?.transport === 'acp-jsonrpc';
+    if (status === 'failed' && !run.error && !isAcpRun) {
+      const exitSummary = signal
+        ? `Agent process terminated by signal ${signal}`
+        : `Agent process exited with code ${code ?? 1}`;
+      if (hasBufferedStderr(combinedStderr)) {
+        const formatted = formatStderrError(combinedStderr);
+        run.error = (signal || !hasFatalStderr(combinedStderr))
+          ? truncateStderrText(`${exitSummary}\n${formatted}`)
+          : formatted;
+      } else {
+        run.error = exitSummary;
       }
+    }
+
+    if (status === 'failed' && run.error && !run.turnErrorEmitted) {
+      this.emitEvent(run, { type: 'error', message: run.error });
     }
 
     // Emit end event
@@ -1685,6 +1855,86 @@ export class RunManager {
     }
   }
 
+  private fatalStderrStallTimeoutMs(): number {
+    const envMs = Number(process.env.MOLIO_SPAWN_FATAL_STDERR_STALL_MS);
+    return envMs > 0 ? envMs : SPAWN_FATAL_STDERR_STALL_DEFAULT_MS;
+  }
+
+  private armFatalStderrTimer(run: RunState, hasUnrecoverableAuth = false): void {
+    if (TERMINAL_STATUSES.has(run.status)) return;
+    const baseStallMs = this.fatalStderrStallTimeoutMs();
+    let delayMs = baseStallMs;
+
+    // During a declared recoverable retry grace window (e.g. 503/429 backoff),
+    // defer non-auth Error: fast-fail until after the retry grace expires;
+    // explicit auth/CLI errors still fast-fail on the normal stall budget.
+    if (!hasUnrecoverableAuth && run.retryGraceUntilMs) {
+      const remainingGrace = run.retryGraceUntilMs - Date.now();
+      if (remainingGrace > delayMs) {
+        delayMs = remainingGrace;
+      }
+    }
+
+    const nextDeadline = Date.now() + delayMs;
+    if (run.fatalStderrTimer) {
+      if (hasUnrecoverableAuth && (run.fatalStderrDeadlineMs ?? 0) > nextDeadline) {
+        clearTimeout(run.fatalStderrTimer);
+        run.fatalStderrTimer = null;
+      } else {
+        return;
+      }
+    }
+
+    run.fatalStderrDeadlineMs = nextDeadline;
+    run.fatalStderrTimer = setTimeout(() => {
+      run.fatalStderrTimer = null;
+      run.fatalStderrDeadlineMs = undefined;
+      this.onFatalStderrStall(run);
+    }, delayMs);
+  }
+
+  private clearFatalStderrTimer(run: RunState): void {
+    if (run.fatalStderrTimer) {
+      clearTimeout(run.fatalStderrTimer);
+      run.fatalStderrTimer = null;
+    }
+    run.fatalStderrDeadlineMs = undefined;
+  }
+
+  private onFatalStderrStall(run: RunState): void {
+    if (
+      TERMINAL_STATUSES.has(run.status) ||
+      run.turnHasProgress ||
+      run.turnErrorEmitted
+    ) {
+      return;
+    }
+    const combined = this.getEffectiveStderrBuffer(run);
+    // A partial "Error" can have grown into a non-fatal line since arming.
+    if (!hasFatalStderr(combined)) return;
+    const lines = snapshotStderrLines(combined);
+    const hasAuthFatal =
+      (combined.firstFatalLine !== null && isUnrecoverableAuthOrCliStderrLine(combined.firstFatalLine)) ||
+      lines.some(isUnrecoverableAuthOrCliStderrLine);
+    if (!hasAuthFatal && run.retryGraceUntilMs && Date.now() < run.retryGraceUntilMs) {
+      this.armFatalStderrTimer(run, false);
+      return;
+    }
+    const formatted = formatStderrError(combined);
+    if (!formatted) return;
+    this.disarmIdleWatchdog(run);
+    this.clearFatalStderrTimer(run);
+    console.log(
+      `[runs] fatal stderr stall fired run=${run.id} agent=${run.agentId}`,
+    );
+    this.emitEvent(run, { type: 'error', message: formatted });
+    run.stdinOpen = false;
+    this.stopProcess(run, () => this.finishRun(run, 'failed', 1, null));
+    if (run.child?.stdin?.writable) {
+      try { run.child.stdin.end(); } catch { /* ignore */ }
+    }
+  }
+
   /**
    * The child produced nothing for a full phase budget — treat the run as
    * hung (2026-10-22: qwen3.8-max blocked on a dead provider request, alive
@@ -1697,15 +1947,20 @@ export class RunManager {
     // Disarm FIRST: the error/status events below flow through emitEvent,
     // which would otherwise re-arm a fresh countdown on a dying run.
     this.disarmIdleWatchdog(run);
+    this.clearFatalStderrTimer(run);
     const mins = Math.round(timeoutMs / 60_000);
     const phase = inToolPhase ? '工具执行' : '模型生成';
     const binarySuffix = run.binaryPath ? ` [binary: ${run.binaryPath}]` : '';
+    const deferredStderr = snapshotStderrLines(this.getEffectiveStderrBuffer(run));
+    const stderrSuffix = deferredStderr.length > 0
+      ? ` (stderr: ${truncateStderrText(deferredStderr.slice(-5).join(' | '), 1000)})`
+      : '';
     console.log(
       `[runs] idle watchdog fired run=${run.id} agent=${run.agentId} phase=${phase} timeoutMs=${timeoutMs}`,
     );
     this.emitEvent(run, {
       type: 'error',
-      message: `模型无响应：agent 已 ${mins} 分钟无任何输出（${phase}阶段）—— 判定为挂起，正在停止该任务${binarySuffix}`,
+      message: `模型无响应：agent 已 ${mins} 分钟无任何输出（${phase}阶段）—— 判定为挂起，正在停止该任务${binarySuffix}${stderrSuffix}`,
     });
     run.stdinOpen = false;
     this.stopProcess(run, () => this.finishRun(run, 'failed', 1, null));
