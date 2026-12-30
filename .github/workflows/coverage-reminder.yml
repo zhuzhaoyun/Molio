@@ -24,6 +24,10 @@ permissions:
   issues: write
   pull-requests: read
 
+concurrency:
+  group: coverage-reminder
+  cancel-in-progress: false
+
 jobs:
   remind:
     runs-on: ubuntu-latest
@@ -49,8 +53,20 @@ jobs:
             const isDryRun = context.eventName === 'schedule'
               ? false
               : process.env.INPUT_DRY_RUN !== 'false';
-            const rawLookback = Number.parseInt(process.env.INPUT_LOOKBACK_HOURS || '24', 10);
-            const lookbackHours = Number.isFinite(rawLookback) && rawLookback > 0 ? rawLookback : 24;
+            const MAX_LOOKBACK_HOURS = 720;
+            const rawLookbackInput = (process.env.INPUT_LOOKBACK_HOURS || '').trim();
+            let lookbackHours = 24;
+            if (rawLookbackInput !== '') {
+              if (!/^\d+$/.test(rawLookbackInput)) {
+                core.setFailed(`Invalid lookback_hours '${rawLookbackInput}': must be an integer between 1 and ${MAX_LOOKBACK_HOURS}.`);
+                return;
+              }
+              lookbackHours = Number.parseInt(rawLookbackInput, 10);
+              if (lookbackHours < 1 || lookbackHours > MAX_LOOKBACK_HOURS) {
+                core.setFailed(`Invalid lookback_hours ${lookbackHours}: must be between 1 and ${MAX_LOOKBACK_HOURS} (30 days).`);
+                return;
+              }
+            }
             const since = new Date(Date.now() - lookbackHours * 60 * 60 * 1000);
             const areaMap = JSON.parse(fs.readFileSync('apps/web/e2e/area-map.json', 'utf8'));
             const coreFlowFiles = areaMap.coreFlowFiles || [];
@@ -69,6 +85,7 @@ jobs:
 
             // Collect merged PRs in the lookback window (paginated; stop once updated_at <= since)
             const mergedRecently = [];
+            const seenPrNumbers = new Set();
             for (let page = 1; ; page++) {
               const prs = await github.rest.pulls.list({
                 owner,
@@ -81,7 +98,8 @@ jobs:
               });
               if (!prs.data || prs.data.length === 0) break;
               for (const pr of prs.data) {
-                if (pr.merged_at && new Date(pr.merged_at) > since) {
+                if (pr.merged_at && new Date(pr.merged_at) > since && !seenPrNumbers.has(pr.number)) {
+                  seenPrNumbers.add(pr.number);
                   mergedRecently.push(pr);
                 }
               }
@@ -141,6 +159,35 @@ jobs:
 
             // Create issues for missing coverage (if not dry run)
             if (!isDryRun) {
+              // Deduplicate against all existing [needs-e2e] reminder issues (open/closed, with or without label).
+              // Fail-closed: abort if querying existing issues fails to avoid duplicate issue storms.
+              const dedupSince = new Date(since.getTime() - 24 * 60 * 60 * 1000);
+              const existingPrNumbers = new Set();
+              let existingIssues;
+              try {
+                existingIssues = await github.paginate(github.rest.issues.listForRepo, {
+                  owner,
+                  repo,
+                  state: 'all',
+                  since: dedupSince.toISOString(),
+                  per_page: 100,
+                });
+              } catch (listErr) {
+                core.setFailed(`Failed to query existing reminder issues for deduplication: ${listErr?.message || listErr}`);
+                return;
+              }
+              for (const iss of existingIssues) {
+                if (iss.pull_request) continue;
+                const m = /^\[needs-e2e\]\s+PR\s+#(\d+):/.exec(iss.title || '');
+                if (m) existingPrNumbers.add(Number(m[1]));
+              }
+
+              const pending = needsE2E.filter(item => !existingPrNumbers.has(item.number));
+              if (pending.length === 0) {
+                console.log('All core flow PRs in window already have reminder issues, skipping.');
+                return;
+              }
+
               let labelReady = true;
               try {
                 await github.rest.issues.getLabel({ owner, repo, name: REMINDER_LABEL });
@@ -165,28 +212,10 @@ jobs:
                 }
               }
 
-              // Deduplicate against existing open [needs-e2e] reminder issues
-              const existingPrNumbers = new Set();
-              try {
-                const openIssues = await github.paginate(github.rest.issues.listForRepo, {
-                  owner,
-                  repo,
-                  state: 'open',
-                  ...(labelReady ? { labels: REMINDER_LABEL } : {}),
-                  per_page: 100,
-                });
-                for (const iss of openIssues) {
-                  if (iss.pull_request) continue;
-                  const m = /^\[needs-e2e\]\s+PR\s+#(\d+)\b/.exec(iss.title || '');
-                  if (m) existingPrNumbers.add(Number(m[1]));
-                }
-              } catch (listErr) {
-                console.warn(`Could not query open reminder issues for deduplication: ${listErr?.message || listErr}`);
-              }
-
+              const createFailures = [];
               for (const item of needsE2E) {
                 if (existingPrNumbers.has(item.number)) {
-                  console.log(`PR #${item.number}: open reminder issue already exists, skipping.`);
+                  console.log(`PR #${item.number}: reminder issue already exists, skipping.`);
                   continue;
                 }
                 const payload = {
@@ -198,20 +227,30 @@ jobs:
                 };
                 try {
                   await github.rest.issues.create(payload);
+                  existingPrNumbers.add(item.number);
                 } catch (err) {
                   // Fallback without labels if GitHub rejects label attachment (HTTP 422)
                   if (err && err.status === 422 && payload.labels) {
                     try {
                       const { labels: _dropped, ...withoutLabels } = payload;
                       await github.rest.issues.create(withoutLabels);
+                      existingPrNumbers.add(item.number);
                       continue;
                     } catch (retryErr) {
-                      console.error(`Failed to create reminder issue for PR #${item.number}: ${retryErr?.message || retryErr}`);
+                      const msg = `PR #${item.number} (fallback without labels): ${retryErr?.message || retryErr}`;
+                      console.error(`Failed to create reminder issue for ${msg}`);
+                      createFailures.push(msg);
                       continue;
                     }
                   }
-                  console.error(`Failed to create reminder issue for PR #${item.number}: ${err?.message || err}`);
+                  const msg = `PR #${item.number}: ${err?.message || err}`;
+                  console.error(`Failed to create reminder issue for ${msg}`);
+                  createFailures.push(msg);
                 }
+              }
+
+              if (createFailures.length > 0) {
+                core.setFailed(`Failed to create ${createFailures.length} E2E reminder issue(s):\n${createFailures.join('\n')}`);
               }
             } else {
               for (const item of needsE2E) {
