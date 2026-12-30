@@ -19,6 +19,19 @@ import {
 const CUSTOMER_LINE =
   '[claude-code:unrecognized_model] {"model":"deepseek-v4-pro","query_source":"sdk"}';
 
+it('only demotes the known Codex effort and analytics warnings, even with split color codes', () => {
+  const lines = new StderrLineBuffer('codex');
+  const warning = 'Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.';
+  const delivery = '2026-12-27Z WARN codex_analytics::delivery: analytics delivery failed event.name="codex.analytics.delivery_failed" reason="request" event_count=2';
+  const other = delivery.replace('reason="request"', 'reason="auth"');
+  assert.deepEqual(lines.push('\x1b[3'), []);
+  const completed = lines.push(`3m${warning}\x1b[0m\n${delivery}\n${other}\n`);
+  const result = classifyStderr('codex', completed.join('\n'));
+  assert.deepEqual(result.deferredErrors, [other]);
+  assert.deepEqual(result.rawEvents, [warning, delivery, other].map(line => ({ type: 'raw', line })));
+  assert.deepEqual(classifyStderr('claude', warning).deferredErrors, [warning]);
+});
+
 describe('classifyStderr — claude diagnostics', () => {
   it('persists [claude-code:*] diagnostics as raw only (neither immediate nor deferred error)', () => {
     const res = classifyStderr('claude', CUSTOMER_LINE + '\n');
@@ -201,5 +214,14 @@ describe('StderrLineBuffer, StderrBuffer truncation, fatal detection & secret re
       redactSecrets('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig'),
       'Authorization: Bearer [REDACTED]',
     );
+  });
+
+  it('masks quoted JSON credentials in raw and deferred diagnostics', () => {
+    const line = 'Error: {"api_key":"FAKE_REVIEW_VALUE","accessToken": "ANOTHER_TEST_VALUE","reason":"denied"}';
+    const masked = 'Error: {"api_key":"[REDACTED]","accessToken": "[REDACTED]","reason":"denied"}';
+    const result = classifyStderr('claude', line);
+    assert.deepEqual(result.rawEvents, [{ type: 'raw', line: masked }]);
+    assert.deepEqual(result.deferredErrors, [masked]);
+    assert.equal(redactSecrets(masked), masked);
   });
 });

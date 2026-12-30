@@ -1,6 +1,7 @@
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@molio/contracts';
@@ -56,6 +57,116 @@ function writeFakeAgent(dir: string, agentId: string, scriptBody: string): strin
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ agents: { [agentId]: { env: { [envKey]: binary } } } }));
   return binary;
 }
+
+describe('Ordinary CLI turns with stderr diagnostics', () => {
+  const fatal = 'Error: Invalid API key. Please log in';
+  const hang = 'setInterval(() => {}, 1000);';
+  const retry = { type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 4, retry_delay_ms: 1000, error_status: 503, error: 'busy' };
+  const answer = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'pong' }] } };
+  const empty = { type: 'result', subtype: 'success', is_error: false, usage: { output_tokens: 0 } };
+
+  async function run(t: TestContext, agentId: string, program: string) {
+    const dir = createTempDataDir('molio-stderr-turn-', t);
+    const previous = process.env.MOLIO_SPAWN_FATAL_STDERR_STALL_MS;
+    process.env.MOLIO_SPAWN_FATAL_STDERR_STALL_MS = '250';
+    t.after(() => {
+      if (previous === undefined) delete process.env.MOLIO_SPAWN_FATAL_STDERR_STALL_MS;
+      else process.env.MOLIO_SPAWN_FATAL_STDERR_STALL_MS = previous;
+    });
+    const binary = writeFakeAgent(dir, agentId, `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('CLI 1.0.0'); process.exit(0); }
+const send = value => console.log(JSON.stringify(value));
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+${program}
+`);
+    const manager = new RunManager({
+      resolveCandidates: async def => def.id === agentId ? [{ binary, source: 'env-override' }] : [],
+    });
+    t.after(() => manager.cancelAll());
+    const id = await manager.createRun({ agentId, cwd: dir, message: 'ping' });
+    const deadline = Date.now() + 4500;
+    while (!manager.isTerminal(id) && Date.now() < deadline) await delay(20);
+    const events = (manager.getBufferedEvents(id) ?? []).map(e => e.data as AgentEvent);
+    const errors = events.flatMap(e => e.type === 'error' ? [e.message] : []);
+    return { info: manager.getRunInfo(id), events, errors, log: join(dir, 'runs', id, 'events.jsonl') };
+  }
+
+  for (const agent of ['codex', 'claude']) {
+    it(`rejects a zero exit on ${agent} when authentication failed without a reply`, async t => {
+      const { info, errors } = await run(t, agent, `
+        console.error('${fatal}');
+        ${agent === 'claude' ? 'send(' + JSON.stringify(empty) + ');' : ''}
+      `);
+      assert.equal(info?.status, 'failed');
+      assert.deepEqual(errors, [fatal]);
+    });
+  }
+
+  for (const [name, program] of [
+    ['no trailing newline', `process.stderr.write('${fatal}');`],
+    ['empty result before stderr', `send(${JSON.stringify(empty)}); await wait(60); console.error('${fatal}');`],
+    ['empty result after stderr', `console.error('${fatal}'); await wait(60); send(${JSON.stringify(empty)});`],
+    ['late recoverable retry', `console.error('${fatal}'); await wait(90); send(${JSON.stringify(retry)});`],
+  ] as const) {
+    it(`fast-fails stalled authentication with ${name}`, async t => {
+      const { info, errors } = await run(t, 'claude', program + hang);
+      assert.equal(info?.status, 'failed');
+      assert.deepEqual(errors, [fatal]);
+    });
+  }
+
+  it('keeps a colored warning and a recoverable retry from interrupting a valid answer', async t => {
+    const { info, events, errors } = await run(t, 'claude', `
+      console.error('\\x1b[33mWarning: optional cache permission denied\\x1b[0m');
+      await wait(500);
+      console.error('Error: upstream unavailable');
+      await wait(50);
+      send(${JSON.stringify(retry)});
+      await wait(500);
+      send(${JSON.stringify(answer)});
+    `);
+    assert.equal(info?.status, 'succeeded');
+    assert.ok(events.some(e => e.type === 'text_delta' && e.delta === 'pong'));
+    assert.deepEqual(errors, []);
+  });
+
+  it('rechecks an incomplete Error prefix before interrupting a valid answer', async t => {
+    const { info, errors } = await run(t, 'claude', `
+      process.stderr.write('Error');
+      await wait(50);
+      console.error('Count: 0');
+      await wait(500);
+      send(${JSON.stringify(answer)});
+    `);
+    assert.equal(info?.status, 'succeeded');
+    assert.deepEqual(errors, []);
+  });
+
+  it('keeps split Codex warnings out of the failure and redacts before buffering or logging', async t => {
+    const { info, events, errors, log } = await run(t, 'codex', `
+      process.stderr.write('Warning: -c/--config for model_reasoning_effort is deprecated. Use ');
+      await wait(60);
+      console.error('--effort <LEVEL>.');
+      console.error('2026-12-27Z WARN codex_analytics::delivery: analytics delivery failed event.name="codex.analytics.delivery_failed" reason="request" event_count=2');
+      process.stderr.write('\\x1b[31mError: read failed\\x1b[0m api_key=FAKE_');
+      await wait(60);
+      process.stderr.write('REVIEW_VALUE');
+      process.exitCode = 1;
+    `);
+    assert.equal(info?.status, 'failed');
+    assert.deepEqual(errors, ['Error: read failed api_key=[REDACTED]']);
+    assert.equal(events.filter(e => e.type === 'raw' && e.line.includes('model_reasoning_effort')).length, 1);
+    assert.doesNotMatch(JSON.stringify({ info, events }), /FAKE_REVIEW_VALUE/);
+    // The diagnostic stream is asynchronous. Wait for the terminal event, not just file creation.
+    let content = '';
+    for (let i = 0; i < 100 && !content.includes('"label":"failed"'); i++) {
+      await delay(20);
+      if (existsSync(log)) content = readFileSync(log, 'utf8');
+    }
+    assert.match(content, /read failed/);
+    assert.doesNotMatch(content, /FAKE_REVIEW_VALUE/);
+  });
+});
 
 describe('Codex non-interactive startup diagnostics', () => {
   it('logs each line as raw without premature immediate errors', () => {

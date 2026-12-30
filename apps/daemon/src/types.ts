@@ -125,9 +125,8 @@ export interface RunState {
    *  Replaces scanning the sliding `run.events` buffer (which evicts past
    *  MAX_EVENTS and conflates prior turns on warm multi-turn runs). */
   turnErrorEmitted?: boolean;
-  /** Whether the current turn has produced meaningful structured stdout
-   *  progress (`text_delta` / `thinking_delta` / `tool_use` / `tool_result` /
-   *  `turn_end`). Reset on each `sendMessage`. */
+  /** Non-blank text/thinking or a tool event in this turn. An empty
+   *  result, usage or turn_end alone does not count. */
   turnHasProgress?: boolean;
   /** Fast-fail stall timer armed on multi-turn `stdinOpen` runs when fatal
    *  stderr arrives before any structured stdout progress. */

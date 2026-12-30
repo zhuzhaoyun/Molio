@@ -1,4 +1,11 @@
+import { stripVTControlCharacters } from 'node:util';
 import type { AgentEvent } from '@molio/contracts';
+
+/** Empty result/usage frames alone don't prove the CLI answered the prompt. */
+export function isEffectiveOutput(event: AgentEvent): boolean {
+  return ((event.type === 'text_delta' || event.type === 'thinking_delta') && event.delta.trim().length > 0)
+    || event.type === 'tool_use' || event.type === 'tool_result';
+}
 
 /**
  * Three-tier classification for agent CLI stderr chunks (`/correct` Level 1 Architecture):
@@ -125,15 +132,15 @@ export function formatStderrError(buf?: StderrBuffer, maxChars = MAX_STDERR_ERRO
 }
 
 /**
- * Redact common credential/token shapes before echoing stderr diagnostics back
- * in HTTP probe responses. Preserves human-readable error causes (e.g.
+ * Redact common credential/token shapes before logging stderr or returning
+ * HTTP probe responses. Preserves human-readable error causes (e.g.
  * `Error: Invalid API key format in ANTHROPIC_API_KEY`).
  */
 export function redactSecrets(text: string): string {
   return text
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,})/g, '[REDACTED]')
-    .replace(/((?:api[_-]?key|auth[_-]?token|access[_-]?token|secret)\s*[:=]\s*["']?)[^\s"',;}{]{8,}/gi, '$1[REDACTED]');
+    .replace(/((?:api[_-]?key|auth[_-]?token|access[_-]?token|secret)["']?\s*[:=]\s*["']?)[^\s"',;}{]{8,}/gi, '$1[REDACTED]');
 }
 
 /**
@@ -190,7 +197,7 @@ export class StderrLineBuffer {
       }
     }
 
-    if (!this.overflowing && this.pending && isHeadlessBlockingLine(this.agentId, this.pending.trim())) {
+    if (!this.overflowing && this.pending && isHeadlessBlockingLine(this.agentId, stripVTControlCharacters(this.pending).trim())) {
       lines.push(this.pending.replace(/\r$/, ''));
       this.pending = '';
     }
@@ -230,7 +237,9 @@ export function classifyStderr(agentId: string, text: string): ClassifiedStderr 
   const deferredErrors: string[] = [];
 
   for (const rawLine of trimmed.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    // Strip color after reassembly (including split CSI sequences), then mask
+    // secrets before either the raw log or a deferred failure sees this line.
+    const line = redactSecrets(stripVTControlCharacters(rawLine).trim());
     if (!line) continue;
 
     rawEvents.push({ type: 'raw', line });
@@ -313,6 +322,7 @@ const KNOWN_CODEX_BENIGN_WARN_PATTERNS: readonly RegExp[] = [
   /^\S+\s+WARN\s+codex_rollout::state_db:\s+state db discrepancy during read_repair_rollout_path: upsert_needed \(slow path\)$/,
   // Telemetry delivery can fail mid-answer independently of the model request.
   /^\S+\s+WARN\s+codex_analytics::client:\s+failed to send events request: /,
+  /^\S+\s+WARN\s+codex_analytics::delivery:\s+analytics delivery failed event\.name="codex\.analytics\.delivery_failed" reason="request" event_count=\d+$/,
   // Concurrent Codex turns can clean up the same obsolete shell snapshot.
   // Only a missing file during deletion is benign, not permission or creation failures.
   /^\S+\s+WARN\s+codex_core::shell_snapshot:\s+Failed to delete shell snapshot at .+: Os \{ code: 2, kind: NotFound, message: "[^"]*" \}$/,
@@ -348,6 +358,7 @@ function isKnownDiagnosticBanner(agentId: string, line: string): boolean {
     return (
       line.includes('Reading prompt from stdin') ||
       line.includes('Reading additional input from stdin') ||
+      line === 'Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.' ||
       line.startsWith('WARNING: This thread is configured to ask a human for approval.') ||
       line === '- To review requests yourself, run this turn from the TUI.' ||
       line.startsWith("- To change the thread's saved reviewer, pass `--config ") ||

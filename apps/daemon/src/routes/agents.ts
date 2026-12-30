@@ -13,6 +13,7 @@ import {
   type ApplyHermesProviderOpts,
 } from '../core/runtimes/hermes-config.js';
 import {
+  isEffectiveOutput,
   isFatalStderrLine,
   isUnrecoverableAuthOrCliStderrLine,
   redactSecrets,
@@ -166,12 +167,7 @@ export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions)
       };
 
       const unsubscribe = runManager.onEvent(runId, (event) => {
-        if (
-          (event.type === 'text_delta' && event.delta.trim().length > 0) ||
-          (event.type === 'thinking_delta' && event.delta.trim().length > 0) ||
-          event.type === 'tool_use' ||
-          event.type === 'tool_result'
-        ) {
+        if (isEffectiveOutput(event)) {
           sawEffectiveOutput = true;
         }
         if (acpPromptTest) {

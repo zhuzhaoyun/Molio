@@ -168,7 +168,7 @@ pnpm typecheck    # tsc --noEmit
 - **RunManager** 是核心单例，管理所有活跃 run 的生命周期
 - 每个 run 通过 `child_process.spawn` 启动本地 AI CLI 进程
 - stdout 输出经 stream handler 解析为 `AgentEvent`，通过 SSE 推送给前端
-- **stderr 非终态缓冲架构**：agent CLI 在正常回合中也会向 stderr 写启动横幅、模型回退与瞬时重试日志（Claude `[claude-code:*]`、Codex `WARN`/重试、Gemini 启动横幅等）。`runtimes/stderr.ts` 通过 `StderrLineBuffer` 按行拼包并由 `classifyStderr` 将所有 stderr 行即时记为 `raw` 日志事件（不刷新空闲看门狗），**不在进程运行期提前发 `error` 事件**（除无头环境退化为交互式审批的死锁行，以及多轮常驻进程无任何 stdout 进展且命中致命 stderr 后的快速兜底外），避免前端误置 `streaming:false` 吞掉正常回复；仅当子进程异常退出且 stdout 未产出结构化错误帧时，`RunManager.finishRun` 才将头尾截断缓冲的非横幅 stderr 升级为终态 `error` 事件上报
+- **stderr 非终态缓冲架构**：agent CLI 在正常回合中也会向 stderr 写启动横幅、模型回退与瞬时重试日志（Claude `[claude-code:*]`、Codex `WARN`/重试、Gemini 启动横幅等）。`runtimes/stderr.ts` 通过 `StderrLineBuffer` 按行拼包并由 `classifyStderr` 将 stderr 行去掉终端控制符、遮盖常见密钥后记为 `raw` 日志事件（不刷新空闲看门狗），**不在进程运行期提前发 `error` 事件**（除无头环境退化为交互式审批的死锁行，以及多轮常驻进程无任何 stdout 进展且命中致命 stderr 后的快速兜底外），避免前端误置 `streaming:false` 吞掉正常回复；若子进程异常退出，或退出码为 0 但无有效输出且有致命诊断，且 stdout 未产出结构化错误帧，`RunManager.finishRun` 才将头尾截断缓冲的非横幅 stderr 升级为终态 `error` 事件上报
 - 事件缓冲区限制 2000 条，run TTL 30 分钟
 - 支持多轮对话 (transcript 构建)
 - SQLite 存储项目、会话、知识库等持久化数据

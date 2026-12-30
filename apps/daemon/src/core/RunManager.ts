@@ -29,6 +29,7 @@ import {
   formatStderrError,
   truncateStderrText,
   hasFatalStderr,
+  isEffectiveOutput,
   isUnrecoverableAuthOrCliStderrLine,
   StderrLineBuffer,
   type StderrBuffer,
@@ -879,19 +880,16 @@ export class RunManager {
       if (classified.deferredErrors.length > 0) {
         const pending = (run.pendingStderr ??= createStderrBuffer());
         appendStderrBuffer(pending, classified.deferredErrors);
-        if (
-          def.multiTurn &&
-          run.stdinOpen &&
-          !run.betweenTurns &&
-          !run.turnHasProgress &&
-          !run.turnErrorEmitted &&
-          hasFatalStderr(classified.deferredErrors)
-        ) {
-          const hasUnrecoverableAuth = classified.deferredErrors.some(
-            isUnrecoverableAuthOrCliStderrLine,
-          );
-          this.armFatalStderrTimer(run, hasUnrecoverableAuth);
-        }
+        checkStall(classified.deferredErrors);
+      }
+    };
+
+    const checkStall = (lines: readonly string[]): void => {
+      if (
+        def.multiTurn && run.stdinOpen && !run.turnHasProgress &&
+        !run.turnErrorEmitted && hasFatalStderr(lines)
+      ) {
+        this.armFatalStderrTimer(run, lines.some(isUnrecoverableAuthOrCliStderrLine));
       }
     };
 
@@ -951,7 +949,9 @@ export class RunManager {
         if (ev.stopReason !== 'tool_use') {
           run.pendingToolUses?.clear();
           if (def.multiTurn) {
-            this.clearFatalStderrTimer(run);
+            // An empty result may arrive before or after a fatal diagnostic.
+            // Only actual output or a structured error settles that timer.
+            if (run.turnHasProgress || run.turnErrorEmitted) this.clearFatalStderrTimer(run);
             run.retryGraceUntilMs = undefined;
             // Archive current turn's deferred stderr ONLY when non-empty,
             // merging into lastTurnStderr so a duplicate turn_end (e.g. Qwen
@@ -997,6 +997,10 @@ export class RunManager {
         ? stderrDecoder(chunk)
         : utf8FallbackDecoder!.decode(chunk, { stream: true });
       handleStderrLines(stderrLineBuffer.push(text));
+      // A prompt can block on stdin without printing a newline. Inspect the
+      // partial line for a timer only. Never emit or consume it prematurely.
+      const partial = def.multiTurn && stderrLineBuffer.peek();
+      if (partial) checkStall(classifyStderr(def.id, partial).deferredErrors);
     });
 
     child.on('error', (err) => {
@@ -1014,7 +1018,12 @@ export class RunManager {
         }
         handleStderrLines(stderrLineBuffer.flush());
       }
-      this.finishRun(run, code === 0 && !signal ? 'succeeded' : 'failed', code, signal);
+      // Some CLIs exit 0 after reporting a startup/auth error. A normal
+      // answer still wins over incidental diagnostics from optional tools.
+      const emptyFailure = !run.turnHasProgress && (
+        run.turnErrorEmitted || hasFatalStderr(run.pendingStderr) || hasFatalStderr(run.lastTurnStderr)
+      );
+      this.finishRun(run, code === 0 && !signal && !emptyFailure ? 'succeeded' : 'failed', code, signal);
     });
 
     // Arm the idle watchdog for the first turn (the prompt was just written to
@@ -1584,13 +1593,7 @@ export class RunManager {
       run.error = event.message;
       run.turnErrorEmitted = true;
       this.clearFatalStderrTimer(run);
-    } else if (
-      event.type === 'text_delta' ||
-      event.type === 'thinking_delta' ||
-      event.type === 'tool_use' ||
-      event.type === 'tool_result' ||
-      event.type === 'turn_end'
-    ) {
+    } else if (isEffectiveOutput(event)) {
       run.turnHasProgress = true;
       this.clearFatalStderrTimer(run);
     } else if (event.type === 'status' && event.label === 'retrying') {
@@ -1605,7 +1608,8 @@ export class RunManager {
             : this.fatalStderrStallTimeoutMs();
         const graceUntil = Date.now() + declaredDelay + 5_000;
         run.retryGraceUntilMs = Math.max(run.retryGraceUntilMs ?? 0, graceUntil);
-        this.clearFatalStderrTimer(run);
+        // Leave an existing timer armed. At expiry it honors the grace
+        // period for transient errors, but never postpones an auth failure.
       }
     }
 
@@ -1900,13 +1904,14 @@ export class RunManager {
   private onFatalStderrStall(run: RunState): void {
     if (
       TERMINAL_STATUSES.has(run.status) ||
-      run.betweenTurns ||
       run.turnHasProgress ||
       run.turnErrorEmitted
     ) {
       return;
     }
-    const combined = mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr);
+    const combined = this.getEffectiveStderrBuffer(run);
+    // A partial "Error" can have grown into a non-fatal line since arming.
+    if (!hasFatalStderr(combined)) return;
     const lines = snapshotStderrLines(combined);
     const hasAuthFatal =
       (combined.firstFatalLine !== null && isUnrecoverableAuthOrCliStderrLine(combined.firstFatalLine)) ||
@@ -1946,9 +1951,7 @@ export class RunManager {
     const mins = Math.round(timeoutMs / 60_000);
     const phase = inToolPhase ? '工具执行' : '模型生成';
     const binarySuffix = run.binaryPath ? ` [binary: ${run.binaryPath}]` : '';
-    const deferredStderr = snapshotStderrLines(
-      mergeStderrBuffers(run.lastTurnStderr, run.pendingStderr),
-    );
+    const deferredStderr = snapshotStderrLines(this.getEffectiveStderrBuffer(run));
     const stderrSuffix = deferredStderr.length > 0
       ? ` (stderr: ${truncateStderrText(deferredStderr.slice(-5).join(' | '), 1000)})`
       : '';
