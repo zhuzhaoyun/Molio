@@ -138,6 +138,19 @@ async function enterFullscreen(page: Page) {
   await expect(fullscreenChatLog(page)).toBeVisible({ timeout: 10_000 });
 }
 
+/** 首次上翻前等长历史完成贴底。只轮询起点，滚动一次，不能重试滚动掩盖位置被重置。 */
+async function scrollFromBottom(log: ReturnType<typeof fullscreenChatLog>, top: number) {
+  await expect.poll(() => log.evaluate(async (el, target) => {
+    const { scrollHeight, clientHeight } = el;
+    if (!clientHeight || scrollHeight - clientHeight <= target + 120) return false;
+    // 消息区可见时仍可能在换行或挂载子内容，等两帧再确认几何尺寸和贴底位置。
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return el.scrollHeight === scrollHeight && el.clientHeight === clientHeight
+      && scrollHeight - clientHeight - el.scrollTop <= 2;
+  }, top), { timeout: 5_000 }).toBe(true);
+  await log.evaluate((el, target) => { el.scrollTop = target; }, top);
+}
+
 let vault: TempVault;
 
 test.describe('Chat scroll memory', () => {
@@ -157,7 +170,7 @@ test.describe('Chat scroll memory', () => {
     await expect(fullscreenChatLog(page)).toContainText('会话甲 回答 19', { timeout: 10_000 });
 
     // 甲上翻到顶阅读 → 脱离贴底，浮标出现
-    await fullscreenChatLog(page).evaluate((el) => { el.scrollTop = 0; });
+    await scrollFromBottom(fullscreenChatLog(page), 0);
     await expect(page.locator('.home-page.chat-active [data-testid="chat-jump-bottom"]')).toBeVisible({ timeout: 5_000 });
 
     // 切到乙再切回甲 → 甲必须还在顶部附近，而不是被拽回底部
@@ -179,7 +192,7 @@ test.describe('Chat scroll memory', () => {
     await enterFullscreen(page);
 
     // 全屏里把会话乙翻到顶部
-    await fullscreenChatLog(page).evaluate((el) => { el.scrollTop = 0; });
+    await scrollFromBottom(fullscreenChatLog(page), 0);
     await expect(page.locator('.home-page.chat-active [data-testid="chat-jump-bottom"]')).toBeVisible({ timeout: 5_000 });
 
     // 最小化回面板 → 乙还在顶部（修复前：面板 view 是进全屏前的旧位置=底部）
@@ -204,7 +217,7 @@ test.describe('Chat scroll memory', () => {
     await enterFullscreen(page);
 
     // 全屏（宽）滚到中段，记录视口顶内容
-    await fullscreenChatLog(page).evaluate((el) => { el.scrollTop = 3000; });
+    await scrollFromBottom(fullscreenChatLog(page), 3000);
     const anchored = await topVisibleMessageText(page, fullscreenChatLog(page));
     expect(anchored).toBeTruthy();
 
@@ -223,7 +236,7 @@ test.describe('Chat scroll memory', () => {
     await openTwoLongTabs(page, vault);
 
     // 乙上翻到顶 → 浮标出现
-    await panelChatLog(page).evaluate((el) => { el.scrollTop = 0; });
+    await scrollFromBottom(panelChatLog(page), 0);
     await expect(page.locator('[data-testid="kb-chat-panel"] [data-testid="chat-jump-bottom"]')
       .filter({ visible: true })).toBeVisible({ timeout: 5_000 });
 
@@ -244,7 +257,7 @@ test.describe('Chat scroll memory', () => {
     await openTwoLongTabs(page, vault);
     await enterFullscreen(page);
     // 乙翻到顶，留下一条「中段位置」的记忆
-    await fullscreenChatLog(page).evaluate((el) => { el.scrollTop = 0; });
+    await scrollFromBottom(fullscreenChatLog(page), 0);
     await expect(page.locator('.home-page.chat-active [data-testid="chat-jump-bottom"]')).toBeVisible({ timeout: 5_000 });
 
     // 回面板，关掉乙标签

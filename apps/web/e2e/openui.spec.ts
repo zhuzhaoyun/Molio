@@ -42,6 +42,8 @@ async function ask(page: Page, answer: string, panel = false) {
     { type: 'status', label: 'running' },
     { type: 'text_delta', delta: answer },
     { type: 'turn_end', stopReason: 'end_turn' },
+    // 这段模拟只返回一轮。标记进程结束，避免浏览器重连后重复投递整段回答。
+    { type: 'status', label: 'completed' },
   ] });
   if (panel) {
     await page.goto('/knowledge?vault=' + vault.id);
