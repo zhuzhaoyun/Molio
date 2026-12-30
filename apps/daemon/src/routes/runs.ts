@@ -35,6 +35,7 @@ export function runsRoutes(
       return badRequest(c, 'history must be an array of valid ChatMessage objects when provided');
     }
     const body = raw as unknown as CreateRunRequest;
+    const model = typeof raw['model'] === 'string' ? raw['model'] : undefined;
 
     try {
       assertPermissionSupported(body.agentId);
@@ -69,7 +70,7 @@ export function runsRoutes(
         conversationId: conversation.id,
         history: body.history,
         cwd: body.cwd,
-        model: body.model,
+        model,
         openUIVersion: body.openUIVersion,
       });
 

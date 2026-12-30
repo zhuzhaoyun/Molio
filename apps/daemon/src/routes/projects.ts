@@ -13,7 +13,7 @@ import {
   listMessages,
   upsertMessage,
 } from '../core/db.js';
-import { badRequest, isNonEmptyString, isOptionalString, isValidChatMessage, parseJsonRecord, parseOptionalJsonRecord } from './validate.js';
+import { badRequest, isNonBlankString, isOptionalString, isValidChatMessage, parseJsonRecord, parseOptionalJsonRecord } from './validate.js';
 
 export function projectRoutes(db: Database.Database): Hono {
   const app = new Hono();
@@ -30,7 +30,7 @@ export function projectRoutes(db: Database.Database): Hono {
     if (!parsed.ok) return parsed.response;
     const name = parsed.data['name'];
     const metadata = parsed.data['metadata'];
-    if (!isNonEmptyString(name)) {
+    if (!isNonBlankString(name)) {
       return badRequest(c, 'name is required');
     }
     if (metadata !== undefined && (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata))) {

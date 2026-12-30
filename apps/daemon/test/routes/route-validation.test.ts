@@ -10,13 +10,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase, closeDatabase, createProject, createConversation, listConversations, listMessages } from '../../src/core/db.js';
+import { openDatabase, closeDatabase, createProject, createConversation, createDesktopConversation, listConversations, listMessages, upsertMessage } from '../../src/core/db.js';
 import { RunManager } from '../../src/core/RunManager.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
 import { runsRoutes } from '../../src/routes/runs.js';
 import { projectRoutes } from '../../src/routes/projects.js';
 import { toolResultRoutes } from '../../src/routes/tool-result.js';
 import { conversationRoutes } from '../../src/routes/conversations.js';
+import { isValidChatMessage } from '../../src/routes/validate.js';
 
 function withTestEnv(fn: (ctx: {
   db: ReturnType<typeof openDatabase>;
@@ -74,6 +75,10 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
         [{ id: 'm1', role: 'user', content: 123, timestamp: 1700000000000 }],
         [{ id: 'm1', role: 'hacker', content: 'hi', timestamp: 1700000000000 }],
         [{ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, tools: [null] }],
+        [{ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, tools: [{ id: 't1', name: 123, status: 'done' }] }],
+        [{ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, tools: [{ id: 't1', name: '', status: 'invalid' }] }],
+        [{ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, usage: { input: 10, output: 5, cost: 'bad' } }],
+        [{ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, usage: { input: 'bad' } }],
       ]) {
         const res = await app.request('/', {
           method: 'POST',
@@ -83,12 +88,67 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
         assert.equal(res.status, 400, `expected 400 for history=${JSON.stringify(badHistory)}`);
       }
 
+      // 内存中直接验证 NaN / Infinity 也会被 usage 校验拒绝（JSON.stringify 会把 NaN 序列化为 null）
+      assert.equal(
+        isValidChatMessage({ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, usage: { cost: Number.NaN } }),
+        false,
+      );
+      assert.equal(
+        isValidChatMessage({ id: 'm1', role: 'assistant', content: 'hi', timestamp: 1700000000000, usage: { input: Number.POSITIVE_INFINITY } }),
+        false,
+      );
+
       // 确认校验失败发生在会话写入与 spawn 之前：0 会话、0 消息、0 活跃 run
       const convCount = (db.prepare('SELECT COUNT(*) AS cnt FROM conversations').get() as { cnt: number }).cnt;
       const msgCount = (db.prepare('SELECT COUNT(*) AS cnt FROM messages').get() as { cnt: number }).cnt;
       assert.equal(convCount, 0, '边界校验拒绝后不得向 SQLite 写入孤儿会话');
       assert.equal(msgCount, 0, '边界校验拒绝后不得向 SQLite 写入孤儿消息');
       assert.deepEqual(runManager.listRuns(), []);
+    }),
+  );
+
+  it(
+    'POST /api/runs 接受合法空工具名/省略 input 的 tools、cost: null 的 usage 及 model: null（并归一化为 undefined）',
+    withTestEnv(async ({ db, runManager, conversations }) => {
+      const app = runsRoutes(db, runManager, conversations);
+      const captured: Array<{ model?: string; history?: unknown[] }> = [];
+      runManager.createRun = (async (opts) => {
+        captured.push({ model: opts.model, history: opts.history });
+        return 'run-stub-1';
+      }) as typeof runManager.createRun;
+
+      const history = [
+        {
+          id: 'm1',
+          role: 'assistant',
+          content: 'done',
+          timestamp: 1700000000000,
+          tools: [{ id: 't1', name: '', status: 'done' }],
+          usage: { input: 10, output: 5, cost: null },
+        },
+        {
+          id: 'm2',
+          role: 'assistant',
+          content: 'third-party-usage',
+          timestamp: 1700000001000,
+          usage: { inputTokens: 10, outputTokens: 5, cost: null },
+        },
+      ];
+
+      const res = await app.request('/', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          agentId: 'claude',
+          message: 'follow up',
+          model: null,
+          history,
+        }),
+      });
+      assert.equal(res.status, 201);
+      assert.equal(captured.length, 1);
+      assert.equal(captured[0]!.model, undefined, 'model: null 传给下游时应归一化为 undefined');
+      assert.equal(captured[0]!.history?.length, 2);
     }),
   );
 
@@ -110,6 +170,15 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
         body: JSON.stringify({ name: 999 }),
       });
       assert.equal(numName.status, 400);
+
+      for (const blankName of ['', '   ', '\t\n']) {
+        const blankRes = await app.request('/', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: blankName }),
+        });
+        assert.equal(blankRes.status, 400, `expected 400 for blank project name=${JSON.stringify(blankName)}`);
+      }
 
       const proj = createProject(db, 'TestProj');
       // 损坏 JSON 与顶层 null/数组必须返回 400 且不新建会话
@@ -172,6 +241,46 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
         body: JSON.stringify({ ids: [123, null] }),
       });
       assert.equal(badDeleteIds.status, 400);
+
+      // PATCH /:id 统一走 parseJsonRecord，拒绝顶层数组/null/损坏 JSON 返回统一 400
+      const conv = createDesktopConversation(db, 'InitialTitle');
+      for (const badPatch of ['{broken', 'null', '[]']) {
+        const patchRes = await app.request(`/${conv.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: badPatch,
+        });
+        assert.equal(patchRes.status, 400, `expected 400 for PATCH body=${badPatch}`);
+        const errBody = await patchRes.json() as { error: { code: string; message: string } };
+        assert.equal(errBody.error.code, 'BAD_REQUEST');
+        if (badPatch !== '{broken') {
+          assert.equal(errBody.error.message, 'JSON body must be an object');
+        }
+      }
+
+      const okPatch = await app.request(`/${conv.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'RenamedTitle', pinned: true }),
+      });
+      assert.equal(okPatch.status, 200);
+
+      // rewind-resend 对 model: null 归一化为 undefined
+      upsertMessage(db, conv.id, { id: 'u1', role: 'user', content: 'hi', timestamp: 1700000000000 });
+      upsertMessage(db, conv.id, { id: 'a1', role: 'assistant', content: 'hello', timestamp: 1700000001000, agentId: 'claude' });
+      const rewindModels: Array<string | undefined> = [];
+      runManager.createRun = (async (opts) => {
+        rewindModels.push(opts.model);
+        return 'run-rewind-1';
+      }) as typeof runManager.createRun;
+
+      const rewindOk = await app.request(`/${conv.id}/rewind-resend`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ newContent: 'edited', agentId: 'claude', model: null }),
+      });
+      assert.equal(rewindOk.status, 200);
+      assert.deepEqual(rewindModels, [undefined]);
     }),
   );
 

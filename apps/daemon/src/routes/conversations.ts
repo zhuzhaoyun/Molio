@@ -2,7 +2,7 @@ import { assertPermissionSupported } from '../core/runtimes/permission.js';
 import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
-import { badRequest, isNonEmptyString, isNonEmptyStringArray, isNullableString, isOptionalString, parseJsonRecord } from './validate.js';
+import { badRequest, isNonBlankString, isNonEmptyStringArray, isNullableString, isOptionalString, parseJsonRecord } from './validate.js';
 import type { RewindResendRequest, DeleteMessagesRequest, UpdateConversationRequest, BatchDeleteConversationsRequest } from '@molio/contracts';
 import type { RunManager } from '../core/RunManager.js';
 import type { ConversationService } from '../core/conversations/service.js';
@@ -79,25 +79,21 @@ export function conversationRoutes(
     if (!getConversation(db, convId)) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
     }
-    let body: UpdateConversationRequest | null;
-    try {
-      body = await c.req.json<UpdateConversationRequest>();
-    } catch {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
+    const title = raw['title'];
+    const pinned = raw['pinned'];
+    if (title === undefined && pinned === undefined) {
+      return badRequest(c, 'title or pinned required');
     }
-    if (body == null || typeof body !== 'object') {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    if (title !== undefined && !isNonBlankString(title)) {
+      return badRequest(c, 'title must be a non-empty string');
     }
-    if (body.title === undefined && body.pinned === undefined) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'title or pinned required' } }, 400);
+    if (pinned !== undefined && typeof pinned !== 'boolean') {
+      return badRequest(c, 'pinned must be a boolean');
     }
-    if (body.title !== undefined && (typeof body.title !== 'string' || !body.title.trim())) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'title must be a non-empty string' } }, 400);
-    }
-    if (body.pinned !== undefined && typeof body.pinned !== 'boolean') {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'pinned must be a boolean' } }, 400);
-    }
-    const updated = updateConversation(db, convId, { title: body.title, pinned: body.pinned });
+    const updated = updateConversation(db, convId, { title, pinned });
     return c.json(updated);
   });
 
@@ -111,13 +107,14 @@ export function conversationRoutes(
     if (!parsed.ok) return parsed.response;
     const raw = parsed.data;
 
-    if (!isNonEmptyString(raw['newContent']) || !raw['newContent'].trim()) {
+    if (!isNonBlankString(raw['newContent'])) {
       return badRequest(c, 'newContent is required');
     }
     if (!isOptionalString(raw['agentId']) || !isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
       return badRequest(c, 'agentId, cwd, and model must be strings when provided');
     }
     const body = raw as unknown as RewindResendRequest;
+    const model = typeof raw['model'] === 'string' ? raw['model'] : undefined;
 
     const conv = getConversation(db, convId);
     if (!conv) {
@@ -183,7 +180,7 @@ export function conversationRoutes(
         conversationId: convId,
         history,
         cwd: body.cwd,
-        model: body.model,
+        model,
         openUIVersion: body.openUIVersion,
       });
       return c.json({ runId, conversationId: convId }, 200);

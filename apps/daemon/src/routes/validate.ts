@@ -62,6 +62,10 @@ export function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;
 }
 
+export function isNonBlankString(v: unknown): v is string {
+  return typeof v === 'string' && v.trim().length > 0;
+}
+
 export function isOptionalString(v: unknown): v is string | undefined {
   return v === undefined || typeof v === 'string';
 }
@@ -74,15 +78,14 @@ export function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((item) => typeof item === 'string' && item.length > 0);
 }
 
-function isOptionalFiniteNumber(v: unknown): v is number | undefined {
-  return v === undefined || (typeof v === 'number' && Number.isFinite(v));
+function isNullableFiniteNumber(v: unknown): v is number | null | undefined {
+  return v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
 }
 
 function isValidToolEvent(v: unknown): v is ToolEvent {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const rec = v as Record<string, unknown>;
-  if (!isNonEmptyString(rec['id']) || !isNonEmptyString(rec['name'])) return false;
-  if (!('input' in rec)) return false;
+  if (!isNonEmptyString(rec['id']) || typeof rec['name'] !== 'string') return false;
   if (!isOptionalString(rec['result'])) return false;
   if (rec['isError'] !== undefined && typeof rec['isError'] !== 'boolean') return false;
   if (rec['status'] !== 'running' && rec['status'] !== 'done' && rec['status'] !== 'error') return false;
@@ -93,9 +96,9 @@ function isValidChatUsage(v: unknown): boolean {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
   const rec = v as Record<string, unknown>;
   return (
-    isOptionalFiniteNumber(rec['input']) &&
-    isOptionalFiniteNumber(rec['output']) &&
-    isOptionalFiniteNumber(rec['cost'])
+    isNullableFiniteNumber(rec['input']) &&
+    isNullableFiniteNumber(rec['output']) &&
+    isNullableFiniteNumber(rec['cost'])
   );
 }
 
