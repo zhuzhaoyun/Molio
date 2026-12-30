@@ -10,7 +10,7 @@ import type { ConversationService } from '../core/conversations/service.js';
 import { startConversationRun } from '../core/conversations/run-starter.js';
 import { deriveConversationTitle } from '../core/conversations/title.js';
 import { getVaultByPath } from '../core/db.js';
-import { badRequest, isNonEmptyString, isNullableString, isOptionalString, isValidChatHistory, parseJsonRecord } from './validate.js';
+import { badRequest, isNonBlankString, isNullableString, isOptionalFiniteNumber, isOptionalString, isValidChatHistory, parseJsonRecord } from './validate.js';
 
 export function runsRoutes(
   db: Database.Database,
@@ -25,11 +25,20 @@ export function runsRoutes(
     if (!parsed.ok) return parsed.response;
     const raw = parsed.data;
 
-    if (!isNonEmptyString(raw['agentId']) || !isNonEmptyString(raw['message'])) {
+    if (!isNonBlankString(raw['agentId']) || !isNonBlankString(raw['message'])) {
       return badRequest(c, 'agentId and message are required strings');
     }
-    if (!isOptionalString(raw['conversationId']) || !isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
-      return badRequest(c, 'conversationId, cwd, and model must be strings when provided');
+    if (!getAgentDef(raw['agentId'])) {
+      return badRequest(c, `Unknown agent: ${raw['agentId']}`);
+    }
+    if (raw['conversationId'] !== undefined && !isNonBlankString(raw['conversationId'])) {
+      return badRequest(c, 'conversationId must be a non-blank string when provided');
+    }
+    if (!isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
+      return badRequest(c, 'cwd and model must be strings when provided');
+    }
+    if (!isOptionalFiniteNumber(raw['openUIVersion'])) {
+      return badRequest(c, 'openUIVersion must be a finite number when provided');
     }
     if (raw['history'] !== undefined && !isValidChatHistory(raw['history'])) {
       return badRequest(c, 'history must be an array of valid ChatMessage objects when provided');
@@ -107,7 +116,7 @@ export function runsRoutes(
     const parsed = await parseJsonRecord(c);
     if (!parsed.ok) return parsed.response;
     const message = parsed.data['message'];
-    if (!isNonEmptyString(message)) {
+    if (!isNonBlankString(message)) {
       return badRequest(c, 'message is required');
     }
     const body = { message };

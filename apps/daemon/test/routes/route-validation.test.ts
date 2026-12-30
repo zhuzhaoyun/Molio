@@ -40,6 +40,42 @@ function withTestEnv(fn: (ctx: {
 }
 
 describe('Daemon HTTP 路由 JSON 边界窄化', () => {
+  it('拒绝未知运行时、空白输入与错误的渲染版本，不建会话、不重写历史', withTestEnv(async ({ db, runManager, conversations }) => {
+    const runs = runsRoutes(db, runManager, conversations);
+    const rewinds = conversationRoutes(db, runManager, conversations);
+    const conv = createDesktopConversation(db, 'existing');
+    upsertMessage(db, conv.id, { id: 'u', role: 'user', content: 'original', timestamp: 1 });
+    upsertMessage(db, conv.id, { id: 'a', role: 'assistant', content: 'answer', timestamp: 2, agentId: 'claude', runId: 'active' });
+    const before = listMessages(db, conv.id);
+    let started = 0;
+    runManager.createRun = async () => { started++; return 'unexpected'; };
+    let canceled = 0;
+    runManager.cancelRun = () => { canceled++; };
+    const reject = async (app: typeof runs, path: string, payload: unknown) => {
+      const res = await app.request(path, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      assert.equal(res.status, 400, path + ' ' + JSON.stringify(payload));
+      assert.equal((await res.json() as { error: { code: string } }).error.code, 'BAD_REQUEST');
+      assert.deepEqual(listMessages(db, conv.id), before);
+      assert.equal(db.prepare('SELECT count(*) FROM conversations').pluck().get(), 1);
+      assert.equal(db.prepare('SELECT count(*) FROM messages').pluck().get(), 2);
+      assert.equal(started, 0);
+      assert.equal(canceled, 0);
+    };
+    for (const invalid of [
+      { agentId: 'no-such-agent' }, { agentId: '   ' }, { agentId: '' },
+      { openUIVersion: {} }, { openUIVersion: '1' }, { openUIVersion: null },
+    ]) {
+      await reject(runs, '/', { agentId: 'codex', message: 'question', ...invalid });
+      await reject(runs, '/', { agentId: 'codex', message: 'question', conversationId: conv.id, ...invalid });
+      await reject(rewinds, '/' + conv.id + '/rewind-resend', { newContent: 'edit', ...invalid });
+    }
+    await reject(runs, '/', { agentId: 'codex', message: '  \t' });
+    await reject(runs, '/', { agentId: 'codex', message: 'question', conversationId: '  ' });
+    await reject(runs, '/active/messages', { message: ' \n' });
+  }));
+
   it(
     'POST /api/runs 拒绝损坏 JSON、null、非字符串 message 及非法 history 元素，且不泄漏会话或子进程',
     withTestEnv(async ({ db, runManager, conversations }) => {
@@ -111,9 +147,9 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
     'POST /api/runs 接受合法空工具名/省略 input 的 tools、cost: null 的 usage 及 model: null（并归一化为 undefined）',
     withTestEnv(async ({ db, runManager, conversations }) => {
       const app = runsRoutes(db, runManager, conversations);
-      const captured: Array<{ model?: string; history?: unknown[] }> = [];
+      const captured: Array<{ model?: string; history?: unknown[]; openUIVersion?: number }> = [];
       runManager.createRun = (async (opts) => {
-        captured.push({ model: opts.model, history: opts.history });
+        captured.push({ model: opts.model, history: opts.history, openUIVersion: opts.openUIVersion });
         return 'run-stub-1';
       }) as typeof runManager.createRun;
 
@@ -142,6 +178,7 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
           agentId: 'claude',
           message: 'follow up',
           model: null,
+          openUIVersion: 1,
           history,
         }),
       });
@@ -149,6 +186,7 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
       assert.equal(captured.length, 1);
       assert.equal(captured[0]!.model, undefined, 'model: null 传给下游时应归一化为 undefined');
       assert.equal(captured[0]!.history?.length, 2);
+      assert.equal(captured[0]!.openUIVersion, 1);
     }),
   );
 
@@ -271,13 +309,14 @@ describe('Daemon HTTP 路由 JSON 边界窄化', () => {
       const rewindModels: Array<string | undefined> = [];
       runManager.createRun = (async (opts) => {
         rewindModels.push(opts.model);
+        assert.equal(opts.openUIVersion, 1);
         return 'run-rewind-1';
       }) as typeof runManager.createRun;
 
       const rewindOk = await app.request(`/${conv.id}/rewind-resend`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ newContent: 'edited', agentId: 'claude', model: null }),
+        body: JSON.stringify({ newContent: 'edited', agentId: 'claude', model: null, openUIVersion: 1 }),
       });
       assert.equal(rewindOk.status, 200);
       assert.deepEqual(rewindModels, [undefined]);

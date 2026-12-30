@@ -70,6 +70,10 @@ export function isOptionalString(v: unknown): v is string | undefined {
   return v === undefined || typeof v === 'string';
 }
 
+export function isOptionalFiniteNumber(v: unknown): v is number | undefined {
+  return v === undefined || (typeof v === 'number' && Number.isFinite(v));
+}
+
 export function isNullableString(v: unknown): v is string | null | undefined {
   return v === undefined || v === null || typeof v === 'string';
 }
@@ -79,7 +83,7 @@ export function isNonEmptyStringArray(v: unknown): v is string[] {
 }
 
 function isNullableFiniteNumber(v: unknown): v is number | null | undefined {
-  return v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
+  return v === null || isOptionalFiniteNumber(v);
 }
 
 function isValidToolEvent(v: unknown): v is ToolEvent {
