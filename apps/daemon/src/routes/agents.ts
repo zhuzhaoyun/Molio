@@ -12,12 +12,26 @@ import {
   HermesConfigError,
   type ApplyHermesProviderOpts,
 } from '../core/runtimes/hermes-config.js';
+import {
+  isEffectiveOutput,
+  isFatalStderrLine,
+  isUnrecoverableAuthOrCliStderrLine,
+  redactSecrets,
+  truncateStderrText,
+} from '../core/runtimes/stderr.js';
 import type { InstallEvent, ApiRetryInfo } from '@molio/contracts';
 
 /** Agent ids whose provider config Molio manages (native config files). */
 const PROVIDER_AGENTS = new Set(['codex', 'hermes']);
 
-export function agentsRoutes(runManager: RunManager): Hono {
+export interface AgentsRoutesOptions {
+  /** Override connectivity test outer timeout budget (ms) — used by unit tests. */
+  testTimeoutMs?: number;
+  /** Grace window (ms) after deferred stderr appears with zero structured stdout before failing fast in `/test`. */
+  stderrStallMs?: number;
+}
+
+export function agentsRoutes(runManager: RunManager, opts?: AgentsRoutesOptions): Hono {
   const app = new Hono();
 
   // GET / — list detected agents. Detection is async + TTL-cached + probed in
@@ -38,7 +52,8 @@ export function agentsRoutes(runManager: RunManager): Hono {
     // ACP agents (Hermes) have a slow cold start — plugin/MCP loading can
     // take well over 30s on a slow machine. Give them a longer outer budget.
     const isAcp = def?.transport === 'acp-jsonrpc';
-    const timeoutMs = isAcp ? 120_000 : agentId === 'codex' ? 60_000 : 30_000;
+    const timeoutMs = opts?.testTimeoutMs ?? (isAcp ? 120_000 : agentId === 'codex' ? 60_000 : 30_000);
+    const stderrStallMs = opts?.stderrStallMs ?? 2_500;
 
     // Snapshot the exact draft before any asynchronous probe. Never persist a
     // test or retry a malformed request using the last saved provider.
@@ -125,8 +140,36 @@ export function agentsRoutes(runManager: RunManager): Hono {
       // 401/403 never reach here — the stream handler fails fast on those.
       // Holder object: TS CFA narrows closure-assigned `let`s to null/never.
       const retryState: { last: ApiRetryInfo | null } = { last: null };
+      let retryGraceUntilMs = 0;
+      let sawEffectiveOutput = false;
+      let sawNormalTurnEnd = false;
+      let firstFatalStderrAt: number | null = null;
+
+      const getProbeStderrState = (): { lines: string[]; firstFatal: string | null } => {
+        const lines = runManager.getPendingStderr?.(runId) ?? [];
+        const firstFatal =
+          runManager.getFirstFatalStderr?.(runId) ??
+          lines.find((l) => isFatalStderrLine(l)) ??
+          null;
+        return { lines, firstFatal };
+      };
+
+      const maybeCompleteStdioTurn = (): void => {
+        if (isAcp || turnCompleted) return;
+        // Require BOTH a normal `turn_end` AND effective reply/tool output
+        // before declaring early success on an open stdio process. Empty
+        // `result` (`turn_end` + `usage` without text/tool output) must wait
+        // for process exit (or real reply content) so late/unterminated fatal
+        // stderr cannot be masked as ok:true.
+        if (sawNormalTurnEnd && sawEffectiveOutput) {
+          turnCompleted = true;
+        }
+      };
 
       const unsubscribe = runManager.onEvent(runId, (event) => {
+        if (isEffectiveOutput(event)) {
+          sawEffectiveOutput = true;
+        }
         if (acpPromptTest) {
           // Real-turn mode: `models` fires early (right after session/new)
           // and must NOT count as success — only turn_end proves credentials
@@ -141,17 +184,36 @@ export function agentsRoutes(runManager: RunManager): Hono {
           // ACP handshake complete: initialize + session/new succeeded,
           // plugins loaded, provider connected, models returned.
           turnCompleted = true;
-        } else if (!isAcp && event.type === 'usage') {
-          turnCompleted = true;
         } else if (event.type === 'error') {
           turnError = event.message;
           turnCompleted = true;
+        } else if (!isAcp && event.type === 'turn_end') {
+          if (event.stopReason === 'error') {
+            const { lines: pending, firstFatal } = getProbeStderrState();
+            const detail = pending.length > 0 ? pending.join('\n') : (firstFatal ?? 'Agent turn ended with error');
+            turnError = redactSecrets(truncateStderrText(detail));
+            turnCompleted = true;
+          } else if (event.stopReason !== 'tool_use') {
+            sawNormalTurnEnd = true;
+            maybeCompleteStdioTurn();
+          }
         } else if (event.type === 'status' && event.label === 'retrying' && event.retry) {
           retryState.last = event.retry;
+          const retryStatus = event.retry.errorStatus;
+          if (retryStatus !== 401 && retryStatus !== 403) {
+            const delayMs =
+              typeof event.retry.delayMs === 'number' &&
+              Number.isFinite(event.retry.delayMs) &&
+              event.retry.delayMs > 0
+                ? event.retry.delayMs
+                : stderrStallMs;
+            retryGraceUntilMs = Math.max(retryGraceUntilMs, Date.now() + delayMs + 5_000);
+          }
         }
       });
 
-      // Poll until turn completes, process exits, or timeout
+      // Poll until turn completes, process exits, stderr stall, or timeout
+      const pollMs = Math.min(300, Math.max(25, Math.floor(stderrStallMs / 4)));
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         if (turnCompleted) {
@@ -163,7 +225,7 @@ export function agentsRoutes(runManager: RunManager): Hono {
             ok,
             elapsed,
             status: ok ? 'succeeded' : 'failed',
-            error: ok ? undefined : turnError,
+            error: ok ? undefined : redactSecrets(turnError!),
           });
         }
 
@@ -171,19 +233,68 @@ export function agentsRoutes(runManager: RunManager): Hono {
           unsubscribe?.();
           const info = runManager.getRunInfo(runId);
           const elapsed = Date.now() - startedAt;
+          const { lines: pendingStderr, firstFatal } = !isAcp
+            ? getProbeStderrState()
+            : { lines: [], firstFatal: null };
+          if (
+            !isAcp &&
+            info?.status === 'succeeded' &&
+            !sawEffectiveOutput &&
+            firstFatal
+          ) {
+            const detail = pendingStderr.length > 0 ? pendingStderr.join('\n') : firstFatal;
+            return c.json({
+              ok: false,
+              elapsed,
+              status: 'failed',
+              stopReason: info?.lastStopReason ?? null,
+              error: redactSecrets(truncateStderrText(detail)),
+            });
+          }
           const ok = info?.status === 'succeeded';
           return c.json({
             ok,
             elapsed,
             status: info?.status ?? 'unknown',
             stopReason: info?.lastStopReason ?? null,
-            error: ok ? undefined : (info?.error ?? null),
+            error: ok ? undefined : (info?.error ? redactSecrets(info.error) : null),
           });
         }
-        await new Promise((r) => setTimeout(r, 300));
+
+        // Non-ACP stdio CLIs (e.g. multiTurn Claude) that emit fatal auth/arg
+        // stderr on startup and stay alive reading stdin without producing any
+        // effective output fail fast after `stderrStallMs` instead of hanging
+        // 30s, while benign slow-startup warnings and declared recoverable
+        // retry backoffs do not prematurely kill probes.
+        if (!isAcp) {
+          const { lines: pending, firstFatal } = getProbeStderrState();
+          const hasAuthFatal =
+            (firstFatal !== null && isUnrecoverableAuthOrCliStderrLine(firstFatal)) ||
+            pending.some(isUnrecoverableAuthOrCliStderrLine);
+          const inRetryGrace = !hasAuthFatal && retryGraceUntilMs > 0 && Date.now() < retryGraceUntilMs;
+          if (!sawEffectiveOutput && firstFatal && !inRetryGrace) {
+            firstFatalStderrAt ??= Date.now();
+            if (Date.now() - firstFatalStderrAt >= stderrStallMs) {
+              unsubscribe?.();
+              runManager.cancelRun(runId, 'agent-test:stderr-stall');
+              const detail = pending.length > 0 ? pending.join('\n') : firstFatal;
+              return c.json({
+                ok: false,
+                elapsed: Date.now() - startedAt,
+                status: 'failed',
+                error: redactSecrets(truncateStderrText(detail)),
+              });
+            }
+          } else {
+            firstFatalStderrAt = null;
+          }
+        }
+
+        await new Promise((r) => setTimeout(r, pollMs));
       }
 
-      // Timeout — clean up
+      // Timeout — snapshot any buffered stderr BEFORE cancelRun clears state
+      const pendingBeforeCancel = runManager.getPendingStderr?.(runId) ?? [];
       unsubscribe?.();
       runManager.cancelRun(runId, 'agent-test:timeout');
       const elapsed = Date.now() - startedAt;
@@ -196,7 +307,10 @@ export function agentsRoutes(runManager: RunManager): Hono {
           + `${lastRetry.errorStatus ? `, HTTP ${lastRetry.errorStatus}` : ''}`
           + `${lastRetry.error ? ` ${lastRetry.error}` : ''})`
         : '';
-      return c.json({ ok: false, elapsed, error: `Test timed out after ${Math.round(timeoutMs / 1000)}s${retryHint}` }, 408);
+      const stderrHint = pendingBeforeCancel.length > 0
+        ? ` (stderr: ${redactSecrets(truncateStderrText(pendingBeforeCancel.slice(-5).join(' | '), 1000))})`
+        : '';
+      return c.json({ ok: false, elapsed, error: `Test timed out after ${Math.round(timeoutMs / 1000)}s${retryHint}${stderrHint}` }, 408);
     } catch (err) {
       if (probe) return c.json({ ok: false, error: 'Codex test failed', code: 'testFailed' }, 500);
       const elapsed = Date.now() - startedAt;
