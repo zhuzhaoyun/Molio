@@ -1,0 +1,77 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>首次体验观察表 · Molio Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f6f0;color:#202f2c;font:15px/1.75 system-ui,sans-serif}
+main{width:min(1060px,92%);margin:40px auto}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #dedacf;padding-bottom:18px;color:#8e4933;font-weight:bold;letter-spacing:.08em}
+h1,h2{font-family:Georgia,'Songti SC',serif;line-height:1.35}h1{font-size:clamp(28px,4vw,43px);margin:28px 0 12px}h2{font-size:21px}
+p{color:#616960;margin:8px 0 18px}a,button,select{border:1px solid #d5d8cf;border-radius:8px;background:white;padding:9px 14px;cursor:pointer;font:inherit;color:#234e41;text-decoration:none}
+a,button.primary{background:#214a3e;color:white;border:0}article{background:#fffefa;padding:20px;border:1px solid #e3dfd4;border-radius:14px;margin:18px 0}
+ol{margin:0;padding-left:24px}li+li{margin-top:8px}small{color:#606a63;font-size:14px}strong{font-size:24px}
+#status{padding:15px 20px;background:#eee9dd;border-radius:10px;margin-bottom:16px}
+#status[data-state=ready]{background:#dceddf}#status[data-state=revise]{background:#f7e1d8}
+.person{display:grid;grid-template-columns:40px repeat(4,1fr) 1.2fr;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #e3dfd4}
+label{font-size:13px;color:#585f57}select{display:block;width:100%;margin-top:5px;font-size:14px;padding:8px 4px}
+#msg{color:#8e4933}footer{justify-content:flex-start}
+@media(max-width:820px){.person{grid-template-columns:1fr 1fr}.person b{grid-column:1/-1}main{margin:18px auto}}
+</style></head><body><main>
+<header>Molio Lab　 /　V2.1　主持人用表<a href="Molio-Lab-V2.html" target="_blank" rel="noopener">打开参与者页面 ↗</a></header>
+<h1>第一次来，能带走一条有出处的笔记吗？</h1>
+<p>请只向参与者展示新打开的原型窗口。每人从首页开始，使用示例材料。先听对方讲，再记录第一次停顿。</p>
+<article><h2>按顺序读给参与者，每次只读一项</h2>
+<ol><li>选一道你感兴趣的题。不同做法得到的回答有什么差别？你觉得 Molio 在其中做了什么？</li>
+<li>如果你要把其中一句写进文章，怎么确认它有出处？请在页面上做给我看。</li>
+<li>请把这句话和出处留成一份关掉页面后还能使用的笔记，再打开它给我看。</li></ol>
+<details><summary>主持人判定标准</summary><p>解释差异需说出模型看到了不同材料，并指向具体回答。核对原句需指出卷号和支持答案的文字。留存需打开导出的 Markdown，确认问题、原句和出处吻合。给过路径提示即记「提示后」。若误以为试搜覆盖 294 卷或上传了文件，追问依据并记录停顿位置。</p></details>
+</article>
+<div id="status" role="status"></div>
+<article><div class="line"><h2>五位首次使用者</h2><small>不填写姓名、文件内容或联系方式</small></div><div id="slots"></div></article>
+<footer><button class="primary" id="save">导出记录 JSON</button><button id="load">继续上次记录</button><input type="file" id="file" accept=".json" hidden>
+<button id="report">导出评审摘要</button></footer>
+<p>记录只在此页内存中，刷新前请先导出 JSON。下次打开本页可导入继续。</p><div id="msg" role="status"></div>
+</main><script>
+const el=id=>document.getElementById(id)
+const levels=['独立完成','提示后','未完成']
+const fields=[['使用场景',['研究写作','团队协作','其他']],['解释差异',levels],['核对原句',levels],['导出笔记',levels],['首次停顿',['没有停顿','首页入口','对比回答','试搜范围','核对出处','保存与导出','数据去向','其他']]]
+const slots=el('slots')
+slots.innerHTML=Array.from({length:5},(_,i)=>'<div class="person"><b>0'+(i+1)+'</b>'+fields.map(([title,options])=>'<label>'+title+'<select autocomplete="off"><option value="">待记录</option>'+options.map(o=>'<option>'+o+'</option>').join('')+'</select></label>').join('')+'</div>').join('')
+const controls=[...slots.children].map(row=>[...row.querySelectorAll('select')])
+const values=()=>controls.map(row=>row.map(s=>s.value))
+function update(){
+ const rows=values().filter(r=>r.every(Boolean))
+ const count=rows.filter(r=>r.slice(1,4).every(x=>x===levels[0])).length
+ const both=fields[0][1].slice(0,2).every(role=>rows.some(r=>r[0]===role))
+ const state=rows.length<5?'pending':!both?'coverage':count>=4?'ready':'revise'
+ const advice={pending:'等待完成五份观察',coverage:'尚未覆盖研究写作和团队协作两类场景',ready:'达到建议的试用门槛，可讨论接入设计，仍需单独验证检索质量',revise:'先修改首次停顿集中的步骤，再找新用户复测'}[state]
+ el('status').dataset.state=state
+ el('status').innerHTML='<div class="line"><strong>已记录 '+rows.length+' / 5　·　独立完成 '+count+' 人</strong><span>'+advice+'</span></div>'
+ el('msg').textContent=''
+}
+slots.onchange=update
+update()
+function download(name,text,type){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([text],{type}))
+ a.download=name
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+}
+el('save').onclick=()=>download('Molio-Lab-观察记录.json',JSON.stringify({version:1,rows:values()},null,2),'application/json')
+el('report').onclick=()=>download('Molio-Lab-观察摘要.md',['# Molio Lab 首次使用观察',el('status').innerText,'判定建议为五人中至少四人独立完成三项任务，覆盖研究写作和团队协作。仅统计填全的记录。','| 编号 | '+fields.map(f=>f[0]).join(' | ')+' |\n|---|---|---|---|---|---|\n'+values().map((row,i)=>'| 0'+(i+1)+' | '+row.map(s=>s||'待记录').join(' | ')+' |').join('\n')].join('\n\n'),'text/markdown')
+el('load').onclick=()=>el('file').click()
+el('file').onchange=async e=>{
+ const file=e.target.files[0]
+ e.target.value=''
+ if(!file)return
+ try{
+  if(file.size>16000)throw Error()
+  const {rows,version}=JSON.parse(await file.text())
+  if(version!==1||!Array.isArray(rows)||rows.length!==5||!rows.every(r=>Array.isArray(r)&&r.length===fields.length&&r.every((s,i)=>s===''||fields[i][1].includes(s))))throw Error()
+  if(values().flat().some(Boolean)&&!confirm('导入会替换当前五份记录。确认继续吗？'))return
+  controls.forEach((row,i)=>row.forEach((s,j)=>s.value=rows[i][j]))
+  update()
+ }catch{el('msg').textContent='无法读取这份记录，请选择本页导出的 JSON。当前内容已保留。'}
+}
+</script></body></html>

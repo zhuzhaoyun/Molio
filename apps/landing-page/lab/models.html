@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="用 GLM 5.4 对照《资治通鉴》十道题，逐题检查答案、卷号与原文，再用十段摘录试搜并导出引用笔记。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>翻遍 294 卷，能找到那句话吗？ · Molio Lab</title>
+  <link rel="stylesheet" href="lab.css?v=20261216b">
+  <script defer src="issue-01.js?v=20261216a"></script>
+  <script defer src="lab.js?v=20261216b"></script>
+</head>
+<body>
+<header><div class="wrap row">
+  <a class="brand" href="index.html"><img src="../images/home/logo-mark.png" alt="" width="28" height="28">Molio <em>Lab</em></a>
+  <nav><a href="#q09" id="compare">十题对照</a><a href="#try09" id="practice">本地试搜</a><a href="#method">评测方法</a></nav>
+</div></header>
+<main class="wrap">
+  <section class="lead">
+    <div class="eyebrow"><a href="research.html">← 魏徵碑研究实录</a>　/　模型对照　·　2026.12.15</div>
+    <h1>翻遍 294 卷，能找到那句话吗？</h1>
+    <p>让 GLM 5.4 回答十道《资治通鉴》问题。答案、卷号和引文都对，才算通过。三组各答一次，关闭深度思考。</p>
+    <div id="scores"></div>
+    <div class="row"><small>实验脚本使用 Molio 检索。每组十题一起提交，可能借用其他题的材料。结果仅适用于本次补测。</small>
+      <a href="reports/index.html" data-testid="lab-reports">查看历次实测报告 →</a>
+    </div>
+  </section>
+  <noscript>请启用 JavaScript 查看逐题答卷与原文。页面在浏览器内运行，无需模型账号。</noscript>
+  <section id="case" aria-labelledby="question">
+    <div class="row chooser"><div id="tabs" role="group" aria-label="选择题号"></div><a id="example" href="#q04">看检索后退步的题 ↗</a></div>
+    <h2 id="question" tabindex="-1"></h2>
+    <div id="answers"></div>
+    <div id="audit" hidden aria-live="polite"></div>
+    <p id="finding"></p>
+    <details id="sent"><summary>查看检索片段与参考原文</summary><div id="passages"></div></details>
+    <div class="row next"><a href="#try09" id="launch" class="primary"></a><a id="reference" target="_blank" rel="noopener noreferrer">对照维基文库同卷 ↗</a></div>
+  </section>
+  <section id="trial" hidden>
+    <div class="eyebrow">本地试搜　/　十段公开摘录</div>
+    <h2 tabindex="-1">找出原句，留一份能复查的笔记</h2>
+    <p>这里仅查十段摘录，按中文词组重合程度排序。问题留在浏览器中，不调用模型。完整实测用了 294 卷。</p>
+    <form id="lookup"><input id="query" aria-label="检索问题" required maxlength="150"><button class="primary">搜原文</button></form>
+    <div id="results"></div>
+    <div id="cite" hidden>
+      <label for="quotation">核对引文</label>
+      <textarea id="quotation" rows="2" placeholder="在原文里划选一句，或在此输入要核对的原话"></textarea>
+      <div class="row"><small id="status" role="status"></small><button id="save" class="primary" disabled>导出核对笔记 ↓</button></div>
+    </div>
+    <p><a id="back" href="#q09">← 返回这道题</a></p>
+  </section>
+  <details id="method"><summary>评测方法与完整答卷</summary>
+    <h3>三组分别读到了什么？</h3>
+    <p>直接作答只给题目。整句检索用 Molio 混合检索取前五卷。拆词检索再合并双字组合的搜索结果。两组都由实验脚本按一至四字重合度选择每题最多两个片段，合并去重后随整卷提交。客户端默认设置不同。</p>
+    <p>按预定答案和卷号判定。引文只保留汉字后须有 6 至 32 字、包含答案，且在指定原段连续出现。试搜中的笔记核对更严格，保留标点逐字检查。其他版本或合理出处可能未计入。</p>
+    <div id="metrics"></div>
+    <p>首轮输出上限为 16,384 token，直接作答和整句检索均截断，只有拆词组交卷。上方统一展示关闭深度思考、上限 2,048 token 的补测。每组只有一次结果，不能用于模型排名。</p>
+    <button id="record">下载补测输入、原答与逐题判定 JSON ↓</button>
+  </details>
+</main>
+<footer class="wrap row"><a href="index.html#models">← 返回 Molio Lab</a><span>Molio Lab　·　史料问答 01</span></footer>
+</body></html>

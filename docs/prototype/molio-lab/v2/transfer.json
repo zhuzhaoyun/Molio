@@ -1,0 +1,1318 @@
+{
+  "plan": {
+    "files": [
+      "claude-code-gui-guide.html",
+      "drawing-data-extraction.html",
+      "hongloumeng-knowledge-graph.html",
+      "knowledge-engineering-green-paper.html",
+      "knowledge-graph-building-tools.html",
+      "knowledge-graph-resource-sites.html",
+      "local-knowledge-base.html",
+      "mingshi-people-and-institutions.html",
+      "molio-vs-obsidian.html",
+      "obsidian-alternative.html",
+      "ontology-modeling-guide.html",
+      "own-materials-to-knowledge-base.html",
+      "sanguo-people-graph.html",
+      "shiji-knowledge-system.html",
+      "web-clipper-guide.html",
+      "wechat-formatting.html",
+      "western-philosophy-history-map.html",
+      "workbuddy-obsidian-knowledge-base.html",
+      "zizhitongjian-people-graph.html"
+    ],
+    "corpusSHA": "2a9ba7ef5f1f89c1dc2a0d43005852549e2dd18d61135ca53067fac9bd026e02",
+    "scriptSHA": "a49f8fc1c2fd1722512805ccbeb0fb88ef0c973d4825db17a5466561a9a5acac",
+    "engine": "2202750c22d91567ca87933c485db954b4490c92be0599f3690c2f9e3bff5eaf",
+    "baseline": "ff7c7b851da01814da08225a44217f85c3d5e6f906cce0a1d11ebd749c2efb13",
+    "paragraphs": 927
+  },
+  "rows": [
+    {
+      "q": "图纸数据提取要依次经过哪三个层次",
+      "v": 2,
+      "line": 4,
+      "key": "图像级、图形级、语义级",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              2,
+              3,
+              0
+            ],
+            [
+              2,
+              25,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              2,
+              3,
+              0
+            ],
+            [
+              2,
+              25,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              2,
+              3,
+              0
+            ],
+            [
+              2,
+              25,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "红楼梦判词里的咏絮才用了谁的典故",
+      "v": 3,
+      "line": 7,
+      "key": "谢道韫",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              3,
+              5,
+              0
+            ],
+            [
+              3,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              3,
+              5,
+              0
+            ],
+            [
+              3,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 11,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              3,
+              5,
+              0
+            ],
+            [
+              3,
+              1,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "知识工程绿皮书的内容按几个维度组织",
+      "v": 4,
+      "line": 12,
+      "key": "六个维度",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              76,
+              0
+            ],
+            [
+              11,
+              40,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              76,
+              0
+            ],
+            [
+              11,
+              40,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              76,
+              0
+            ],
+            [
+              11,
+              40,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "知识图谱工具里，页面链接和本体定义有什么差别",
+      "v": 5,
+      "line": 3,
+      "key": "表达能力和使用方式不同",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": false,
+          "top": [
+            [
+              11,
+              34,
+              0
+            ],
+            [
+              6,
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              13,
+              0
+            ],
+            [
+              5,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              13,
+              0
+            ],
+            [
+              5,
+              1,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "维基数据的条目用哪种编号来标识",
+      "v": 6,
+      "line": 4,
+      "key": "Q 编号",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              6,
+              4,
+              0
+            ],
+            [
+              18,
+              17,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              6,
+              4,
+              0
+            ],
+            [
+              8,
+              32,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              6,
+              4,
+              0
+            ],
+            [
+              8,
+              32,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "本地知识库第一步怎么判断工具有没有把数据留给我",
+      "v": 7,
+      "line": 4,
+      "key": "开放格式",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              7,
+              1,
+              0
+            ],
+            [
+              7,
+              17,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              7,
+              1,
+              0
+            ],
+            [
+              7,
+              17,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              7,
+              1,
+              0
+            ],
+            [
+              7,
+              17,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "明史资料库的索引说核对过多少条引文",
+      "v": 8,
+      "line": 7,
+      "key": "3,209 条",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              8,
+              35,
+              0
+            ],
+            [
+              6,
+              21,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 14,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              8,
+              35,
+              0
+            ],
+            [
+              6,
+              21,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              8,
+              35,
+              0
+            ],
+            [
+              6,
+              21,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "Obsidian 把每条笔记存成什么样的文件",
+      "v": 9,
+      "line": 3,
+      "key": ".md 文件",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 2,
+          "inPool": true,
+          "top": [
+            [
+              7,
+              19,
+              0
+            ],
+            [
+              9,
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              143,
+              0
+            ],
+            [
+              2,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              143,
+              0
+            ],
+            [
+              2,
+              1,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "找黑曜石平替时能不能完整沿用原先的插件生态",
+      "v": 10,
+      "line": 4,
+      "key": "插件体系与 Obsidian 不同",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              9,
+              1,
+              0
+            ],
+            [
+              10,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 16,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              9,
+              1,
+              0
+            ],
+            [
+              10,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              9,
+              1,
+              0
+            ],
+            [
+              10,
+              1,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "哪类本体负责约束智能体执行操作",
+      "v": 11,
+      "line": 11,
+      "key": "Agent 本体",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              339,
+              0
+            ],
+            [
+              4,
+              238,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 14,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              339,
+              0
+            ],
+            [
+              4,
+              238,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              4,
+              339,
+              0
+            ],
+            [
+              4,
+              238,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "自己的资料做成知识库后为什么只靠相似度还会漏答案",
+      "v": 12,
+      "line": 3,
+      "key": "相似的块",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              23,
+              0
+            ],
+            [
+              12,
+              25,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              23,
+              0
+            ],
+            [
+              5,
+              25,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              23,
+              0
+            ],
+            [
+              5,
+              25,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "三国演义人物图谱里有多少个人物组织势力实体",
+      "v": 13,
+      "line": 3,
+      "key": "157 个",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              13,
+              3,
+              0
+            ],
+            [
+              13,
+              16,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 18,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              13,
+              3,
+              0
+            ],
+            [
+              13,
+              16,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              13,
+              3,
+              0
+            ],
+            [
+              13,
+              16,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "史记里鸿门宴分散在哪三篇传记中",
+      "v": 14,
+      "line": 5,
+      "key": "留侯世家",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              14,
+              2,
+              0
+            ],
+            [
+              14,
+              12,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 14,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              14,
+              2,
+              0
+            ],
+            [
+              14,
+              12,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              14,
+              2,
+              0
+            ],
+            [
+              14,
+              12,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "网页剪藏会保留标题列表和代码吗",
+      "v": 15,
+      "line": 10,
+      "key": "代码块",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              15,
+              10,
+              0
+            ],
+            [
+              15,
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 13,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              15,
+              10,
+              0
+            ],
+            [
+              15,
+              2,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 1,
+          "inPool": true,
+          "top": [
+            [
+              15,
+              10,
+              0
+            ],
+            [
+              15,
+              2,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "公众号排版用的核心引擎是哪一个",
+      "v": 16,
+      "line": 4,
+      "key": "doocs/md",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              16,
+              1,
+              0
+            ],
+            [
+              16,
+              6,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              16,
+              1,
+              0
+            ],
+            [
+              16,
+              6,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              16,
+              1,
+              0
+            ],
+            [
+              16,
+              6,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "休谟对因果关系的看法为什么震动了康德",
+      "v": 17,
+      "line": 11,
+      "key": "习惯性联想",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 2,
+          "inPool": true,
+          "top": [
+            [
+              17,
+              5,
+              0
+            ],
+            [
+              17,
+              11,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 17,
+          "rank": 2,
+          "inPool": true,
+          "top": [
+            [
+              17,
+              5,
+              0
+            ],
+            [
+              17,
+              11,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 2,
+          "inPool": true,
+          "top": [
+            [
+              17,
+              5,
+              0
+            ],
+            [
+              17,
+              11,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "两个地方都叫项目却不是同一件事，助手会遇到什么困难",
+      "v": 18,
+      "line": 12,
+      "key": "同名不同物",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              7,
+              0
+            ],
+            [
+              2,
+              5,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 17,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              7,
+              0
+            ],
+            [
+              2,
+              5,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              12,
+              7,
+              0
+            ],
+            [
+              2,
+              5,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "安禄山原来叫什么名字",
+      "v": 19,
+      "line": 12,
+      "key": "阿荦山",
+      "arms": [
+        {
+          "count": 5,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              19,
+              40,
+              0
+            ],
+            [
+              19,
+              14,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 14,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              19,
+              40,
+              0
+            ],
+            [
+              19,
+              14,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": 0,
+          "inPool": true,
+          "top": [
+            [
+              19,
+              40,
+              0
+            ],
+            [
+              19,
+              14,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "王仁皎展览预约的截止日期",
+      "arms": [
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              15,
+              12,
+              0
+            ],
+            [
+              19,
+              6,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 8,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              73,
+              0
+            ],
+            [
+              4,
+              188,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 3,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              73,
+              0
+            ],
+            [
+              4,
+              188,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "云桥西区审批会议的主持人",
+      "arms": [
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              272,
+              0
+            ],
+            [
+              4,
+              75,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 7,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              272,
+              0
+            ],
+            [
+              4,
+              75,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              272,
+              0
+            ],
+            [
+              4,
+              75,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "西堤雨量计检修工单编号",
+      "arms": [
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              44,
+              0
+            ],
+            [
+              2,
+              19,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              44,
+              0
+            ],
+            [
+              2,
+              19,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 4,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              44,
+              0
+            ],
+            [
+              2,
+              19,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "q": "知识图谱工具测评作者的办公楼门牌号",
+      "arms": [
+        {
+          "count": 5,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              102,
+              0
+            ],
+            [
+              5,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 19,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              102,
+              0
+            ],
+            [
+              5,
+              1,
+              0
+            ]
+          ]
+        },
+        {
+          "count": 12,
+          "rank": null,
+          "inPool": null,
+          "top": [
+            [
+              4,
+              102,
+              0
+            ],
+            [
+              5,
+              1,
+              0
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

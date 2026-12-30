@@ -1,0 +1,88 @@
+[
+  [
+    {
+      "model": "deepseek-flash",
+      "base": "https://api.deepseek.com/anthropic",
+      "paperSHA": "7eda4c962053a1e23c62eed14bf41d7a4a50fc7835f6e97220c1d7dee35487db",
+      "rubricSHA": "a07ea6bbe1e2c4acccef40bcf8cc5666f5728b025ff27172e8c100af6393efb2",
+      "max_tokens": 4096,
+      "started": "2026-12-15T09:31:14.534Z",
+      "status": 200,
+      "reported": "deepseek-flash",
+      "stop": "end_turn",
+      "raw": "01 C S08\n02 C S08\n03 B S01\n04 A S04 S01\n05 B S07 S08\n06 B S10\n07 A S09 S10\n08 C S03\n09 A S06\n10 A S05 S02",
+      "input": 676,
+      "output": 3812,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "ms": 16699
+    },
+    {
+      "model": "glm-5.3",
+      "base": "https://open.bigmodel.cn/api/anthropic",
+      "paperSHA": "7eda4c962053a1e23c62eed14bf41d7a4a50fc7835f6e97220c1d7dee35487db",
+      "rubricSHA": "a07ea6bbe1e2c4acccef40bcf8cc5666f5728b025ff27172e8c100af6393efb2",
+      "max_tokens": 4096,
+      "started": "2026-12-15T09:31:31.234Z",
+      "status": 200,
+      "reported": "glm-5.3",
+      "stop": "max_tokens",
+      "raw": "01",
+      "input": 681,
+      "output": 4096,
+      "cacheRead": 0,
+      "ms": 39483
+    }
+  ],
+  [
+    {
+      "model": "deepseek-flash",
+      "base": "https://api.deepseek.com/anthropic",
+      "paperSHA": "7eda4c962053a1e23c62eed14bf41d7a4a50fc7835f6e97220c1d7dee35487db",
+      "rubricSHA": "a07ea6bbe1e2c4acccef40bcf8cc5666f5728b025ff27172e8c100af6393efb2",
+      "max_tokens": 16384,
+      "started": "2026-12-15T09:32:52.894Z",
+      "status": 200,
+      "reported": "deepseek-flash",
+      "stop": "end_turn",
+      "raw": "01 C S08\n02 B S08\n03 B S01\n04 A S04 S01\n05 B S07 S08\n06 B S10\n07 A S09 S10\n08 C S03\n09 A S06\n10 A S05 S02",
+      "input": 164,
+      "output": 3094,
+      "cacheRead": 512,
+      "cacheWrite": 0,
+      "ms": 13650
+    },
+    {
+      "model": "glm-5.3",
+      "base": "https://open.bigmodel.cn/api/anthropic",
+      "paperSHA": "7eda4c962053a1e23c62eed14bf41d7a4a50fc7835f6e97220c1d7dee35487db",
+      "rubricSHA": "a07ea6bbe1e2c4acccef40bcf8cc5666f5728b025ff27172e8c100af6393efb2",
+      "max_tokens": 16384,
+      "started": "2026-12-15T09:33:06.545Z",
+      "status": 200,
+      "reported": "glm-5.3",
+      "stop": "end_turn",
+      "raw": "01 C S08\n02 C S08\n03 B S01\n04 A S01 S04\n05 B S07 S08\n06 B S10\n07 A S09 S10\n08 C S03\n09 A S06\n10 A S02 S05",
+      "input": 169,
+      "output": 14982,
+      "cacheRead": 512,
+      "ms": 134612
+    },
+    {
+      "model": "glm-5.4",
+      "base": "https://open.bigmodel.cn/api/anthropic",
+      "paperSHA": "7eda4c962053a1e23c62eed14bf41d7a4a50fc7835f6e97220c1d7dee35487db",
+      "rubricSHA": "a07ea6bbe1e2c4acccef40bcf8cc5666f5728b025ff27172e8c100af6393efb2",
+      "max_tokens": 16384,
+      "started": "2026-12-15T09:33:31.419Z",
+      "status": 200,
+      "reported": "glm-5.4",
+      "stop": "end_turn",
+      "raw": "01 C S08\n02 C S08\n03 B S01\n04 A S01 S04\n05 B S07 S08\n06 B S09 S10\n07 A S09 S10\n08 C S03\n09 A S06\n10 A S02 S05",
+      "input": 681,
+      "output": 2945,
+      "cacheRead": 0,
+      "ms": 42790
+    }
+  ]
+]

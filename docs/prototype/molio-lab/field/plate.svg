@@ -1,0 +1,26 @@
+<svg class="plate" viewBox="0 0 460 345" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+  <linearGradient id="ink" x1="0" x2=".1" y1="0" y2="1"><stop stop-color="#334b41"/><stop offset="1" stop-color="#637063"/></linearGradient>
+  <pattern id="script" width="8" height="11" patternUnits="userSpaceOnUse"><path fill="none" d="M2 2h4m-3 2h2m-4 2h5m-3-5v7m1-3 2 3" stroke="#a6a18a" stroke-width=".8"/></pattern>
+  <path id="pine" d="M0 0v-55m0 4-4-4m4 12 9-5m-9 16-12-5m13 3 13-7m-14 17 17-7m-17 9-14-3" stroke-width="1.6" stroke="currentColor" fill="none"/>
+  <g id="tree" fill="currentColor"><use href="#pine"/><path d="M-12-51q9-12 16-4l7 4-10 2zm5 7 15-8 10 6-5 1zm-13 7 12-7 10 8-15 1zm20-2 15-6 8 6-17 2zm-26 14 10-7 14 6-14 4zM3-28l12-7 14 5-17 4z"/></g>
+</defs>
+<circle cx="238" cy="165" r="158" fill="#e7dcc5"/>
+<circle cx="339" cy="77" r="38" fill="#c0603d"/>
+<path fill="#d7cbb3" d="M33 219 89 137 104 129 134 86 176 160 214 133 247 153 285 115 299 119 317 94 332 119 347 121 388 196 410 227Z"/>
+<path d="M70 197 129 95 113 146 130 135 103 179 123 166 98 207ZM279 184l35-81-3 40 14 20-9-7 13 42z" fill="#efe5cf"/>
+<path d="M0 242 55 209 87 176 109 189 139 149 177 174 207 161 250 194 287 174 320 181 362 135 384 147 440 233 454 249Z" fill="#b6b39b"/>
+<path d="M28 201q64-20 134-2t141-5l-41 16-144 4 43 4-70 4zm216-63 87-5 69 4-84 3z" fill="#f4ebdb"/>
+<path d="M15 265q31-34 71-31l36-26 44 16 71-9 40 11 60-24 25 1 35-27 30 48 17 26-63 35H69Z" fill="#8e9682"/>
+<g color="#647668"><use href="#tree" transform="translate(97 261) scale(1.6)"/><use href="#tree" transform="translate(51 267) scale(1)"/><use href="#tree" transform="translate(373 261) scale(1.35)"/><use href="#tree" transform="translate(396 277) scale(1.9)"/></g>
+<path d="M6 279q40-34 104-13l42-22 125-2 51 25q56-14 116 16z" fill="#53665b"/>
+<path d="M132 269h190v13H132zM149 256h156v13H149z" fill="#233f37"/>
+<path d="M171 254V107q0-42 45-58l17-8q53 18 53 66v147z" fill="#243d36"/>
+<path d="M171 254V107q0-42 45-58 53 17 53 58v147Z" fill="url(#ink)" stroke="#53675a" stroke-width="3"/>
+<path d="M179 245V108q0-35 37-49 44 16 44 49v137zM184 240V108q0-31 32-43 39 14 39 43v132z" fill="none" stroke="#b6ae91"/>
+<path d="M191 130h56v103h-56z" fill="url(#script)"/>
+<text x="218" y="115" text-anchor="middle" fill="#ede1c4" font-family="Songti SC,serif" font-weight="bold" font-size="23">徵</text>
+<path d="M150 257h138m-155 12h167" stroke="#b5b099" stroke-width="3"/>
+<g fill="#6a7869"><path d="M72 294h306l-74 5H168zm33 14h89l48 2H109zm142-4h80l-35 4h-55zm-62 13h90l-10 5h-55z"/></g>
+<path d="M38 92q7-3 14 5 6-9 12-9m-5-15q8-1 11 4 4-6 9-6M18 112q9 0 14 7 6-7 11-6" stroke="#393e34" fill="none" stroke-width="1.6"/>
+</svg>

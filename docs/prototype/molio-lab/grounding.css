@@ -1,0 +1,45 @@
+.grounding .slices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:22px 0 14px}
+.compareBatch,.answerSlice{padding:21px;min-width:0}
+.compareBatch h3{margin:0 0 4px}
+.compareBatch .value{margin:12px 0;font-size:14px}
+.compareBatch strong{font:600 34px Georgia;color:var(--sage)}
+.compareBatch.expanded{background:#f5f9f6;border-color:#bdd6ca}
+.segments,.statPair,.keyGround,.keyGround span{display:flex;align-items:center;gap:4px}
+.segments button,.keyGround i{background:#e9e7e1;color:#625c52;border-radius:5px}
+.segments button{flex:1;padding:6px 0;font-size:13px}
+.segments button:hover{outline:1px solid var(--ink)}
+.statPair{font-size:14px;justify-content:space-between;margin-top:16px;color:var(--mut)}
+.statPair b{color:var(--ink)}
+.keyGround{gap:10px 22px;font-size:14px;flex-wrap:wrap}
+.keyGround i{width:13px;height:13px}
+.keyGround .both,.segments .both{background:#347567;color:white}
+.keyGround .partial,.segments .partial{background:#f0d4b8;color:#81421c}
+.detailGround{margin:20px 0 36px;padding:clamp(16px,2vw,30px);scroll-margin-top:18px}
+.detailGround h2{margin-top:10px;font-size:21px}
+.detailGround .slices{gap:0;border-block:1px solid var(--line);margin-bottom:26px}
+.answerSlice+.answerSlice{border-left:1px solid var(--line)}
+.answerSlice h3{margin:12px 0 2px}
+.answerSlice p{color:var(--ink);min-height:52px}
+.origin{color:var(--mut);font-size:13px}
+.gold blockquote,.excerpt{background:#f7f1e8;padding:16px 20px;border-radius:10px;line-height:1.95;margin:12px 0}
+.gold blockquote{font:17px/1.95 "Songti SC",serif}
+.gold .actions{justify-content:space-between}
+.gold mark,.excerpt mark{background:#f5d2a0;color:#572f12;font-weight:650}
+.grounding pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.85 Menlo,monospace}
+@media(max-width:1040px){
+ .grounding .slices{gap:9px}.compareBatch,.answerSlice{padding:14px}.segments{gap:2px}.statPair{font-size:13px}
+}
+@media(max-width:800px){
+ .readingTabs{grid-template-columns:repeat(4,1fr);gap:4px 8px}
+ .grounding .slices{grid-template-columns:minmax(0,1fr)}
+ .compareBatch .value{margin:6px 0}
+ .statPair{margin-top:7px}
+ .answerSlice+.answerSlice{border-top:1px solid var(--line);border-left:none}
+ .answerSlice{padding:12px 0}
+ .answerSlice p{min-height:auto;margin:8px 0}
+ .answerSlice h3{display:inline-block;margin:5px 14px 0 0}
+ .grounding .caseIntro{padding:12px 14px}
+}
+.segments button.absent{background:repeating-linear-gradient(125deg,#faf8f5 0 3px,#eae6dd 4px 5px);color:var(--mut)}
+.priorRuns>div{display:grid;grid-template-columns:1fr 1fr 2fr;gap:12px;border-top:1px solid var(--line);padding:12px 0}
+@media(max-width:620px){.priorRuns>div{grid-template-columns:1fr 1fr}.priorRuns small{grid-column:span 2}}

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'sha256-WQ8RbiUamfbDDVoKsGt/O+fjhjQhxiePorN5fthhXMs='; style-src 'sha256-W1lkE7pAOlSG465yWXZ4paq5mymJjil8ATb72CTblw0='; base-uri 'none'; form-action 'none'">
+<title>Molio Lab · 知识库工作实录与模型评测</title>
+<meta name="description" content="从项目交接、个人写作和史料研究出发，查看 Molio 怎样检索本地资料、让 AI 对照原文并把成果存回来。可下载 Markdown，另附模型答卷与评测记录。">
+<style>*{box-sizing:border-box}
+:root{--ink:#222c28;--muted:#57635e;--rule:#dedfd6;--accent:#a34527;--serif:"Songti SC",STSong,"Noto Serif CJK SC",serif}
+body{background:#faf9f5;color:var(--ink);font:16px/1.75 system-ui,sans-serif;margin:0}
+.wrap{width:min(1180px,91%);margin:auto}
+header,nav,.brand,.actions,.links,.meta,.legend,footer,.cap,.base{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding:22px 0;border-bottom:1px solid var(--rule)}
+a,button{color:inherit;font:600 15px/1.55 system-ui,sans-serif;text-decoration:none;cursor:pointer}
+button{padding:0;background:none;border:none}
+a:hover,button:hover{text-decoration:underline;text-underline-offset:5px}
+:focus-visible{outline:3px solid #cb5b36;outline-offset:3px}
+.brand{font:700 30px Georgia,serif;letter-spacing:-1.6px;gap:6px}
+.brand i{font-weight:400;color:var(--accent)}
+.brand img{margin-right:4px}
+nav{gap:30px}
+nav a:last-child{color:var(--muted);border-left:1px solid var(--rule);padding-left:28px}
+h1,h2,h3,h4,p,blockquote{margin:0}
+h1,h2,h3{font-family:var(--serif);line-height:1.4;letter-spacing:-.025em}
+.intro{text-align:center;padding:46px 0 35px}
+h1{font-size:clamp(35px,4vw,57px)}
+h1 br{display:none}
+h1 span{position:relative;white-space:nowrap}
+h1 span:after{content:"";position:absolute;height:12%;left:0;right:14%;bottom:6%;transform:rotate(-2deg);background:#f4c594;z-index:-1;border-radius:80% 20%}
+.intro p{margin-top:10px;font-size:17px;color:var(--muted)}
+.cases{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+article{display:flex;flex-direction:column;background:#fffefa;border:1px solid var(--rule);border-radius:16px;overflow:hidden;box-shadow:0 5px 14px #4a372408;--tone:#245674;--paper:#e1edf0}
+.writing{--tone:#1d614b;--paper:#e1efe6}
+.research{--tone:#934520;--paper:#f5ead8}
+.cover{display:grid;place-items:center;background:var(--paper);aspect-ratio:2.08;overflow:hidden}
+.cover:focus-visible{outline-offset:-4px}
+.cover svg{display:block;width:100%;height:100%;max-height:180px}
+.cover .plate{width:75%;height:100%;padding-top:4px}
+.text{padding:23px 24px 24px;flex:1;display:flex;flex-direction:column}
+.meta{gap:4px 10px;flex-wrap:wrap;font-size:14px;color:var(--tone);font-weight:650}
+small{font-size:13px;font-weight:400;color:var(--muted)}
+.text h2{margin:13px 0 10px;font-size:clamp(22px,1.9vw,26px);min-height:2.8em;text-wrap:balance}
+h2 a{font:inherit;letter-spacing:inherit}
+.text h2{text-wrap:initial}
+.text p,.matrix p,#models p{color:var(--muted)}
+.text p{margin-bottom:22px;line-height:1.75}
+.actions{margin-top:auto;padding-top:16px;border-top:1px solid var(--rule);color:var(--tone);gap:8px}
+.actions button{border:1px solid var(--rule);padding:6px 12px;border-radius:7px;font-size:14px}
+.actions button:hover{background:var(--paper);text-decoration:none}
+#models{margin:50px 0;display:grid;grid-template-columns:1fr 1.4fr;gap:6%;align-items:center;border-block:1px solid var(--rule);padding:42px 0}
+.kicker{color:var(--accent);font-size:14px;font-weight:600}
+#models h2{font-size:clamp(25px,2.2vw,32px);margin:10px 0 14px}
+#models p a,.base a{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+.links{justify-content:flex-start;gap:22px;margin-top:21px;flex-wrap:wrap}
+.links a:first-child,#save{background:var(--ink);color:white;padding:11px 17px;border-radius:7px}
+.matrix{min-width:0;background:#fffefa;border:1px solid var(--rule);padding:24px 26px;border-radius:14px}
+.legend{margin-bottom:16px}
+.matrix-row{display:grid;grid-template-columns:72px repeat(10,1fr) 46px;gap:6px;align-items:center;margin-top:7px;text-align:center;font-size:14px}
+.matrix-row>:first-child{text-align:left}
+.head{font-size:12px;color:var(--muted)}
+.cell{display:grid;place-items:center;height:33px;border-radius:5px}
+.pass{background:#d9ebe2;color:#16523e}
+.miss{background:#f0efe8;color:#69706b}
+.cell:hover,.cell:focus{background:var(--ink);color:#fff;text-decoration:none}
+.matrix-row strong{font-size:18px}
+.matrix-row strong span{font-size:13px;color:var(--muted);font-weight:400}
+.matrix p{font-size:14px;margin-top:18px}
+footer.wrap{margin-top:-18px;padding-bottom:34px;color:var(--muted);font-size:14px}
+dialog{width:min(92%,720px);max-height:88vh;max-height:88dvh;border:none;border-radius:16px;color:var(--ink);padding:0;background:#fffefa;box-shadow:0 12px 66px #1113}
+dialog[open]{display:flex;flex-direction:column}
+body:has(dialog[open]){overflow:hidden}
+dialog::backdrop{background:#17292280}
+.cap,.base{padding:15px 27px;border-bottom:1px solid var(--rule)}
+.cap h2{font-size:20px}
+#close{font-size:26px;font-weight:400;min-width:34px}
+.base{padding:20px 27px;border-top:1px solid var(--rule)}
+#body{overflow:auto;overscroll-behavior:contain;padding:24px 34px 30px;font:18px/1.9 var(--serif);overflow-wrap:anywhere}
+#body small{font-family:system-ui,sans-serif}
+#body h3{font-size:27px;margin:8px 0 15px}
+#body h4{font-size:20px;margin:20px 0 9px}
+#body p{margin:10px 0}
+#body blockquote{color:#5c4b36;border-left:3px solid #e0bb86;background:#faf5e9;padding:10px 18px}
+@media(max-width:1050px){
+ .cases{gap:14px}.text{padding:18px}.meta{align-items:flex-start;flex-direction:column}
+ #models{gap:3%;grid-template-columns:1fr 1.35fr}.matrix{padding:19px}
+ .matrix-row{grid-template-columns:62px repeat(10,1fr) 40px;gap:4px}
+}
+@media(max-width:880px){
+ .cases,#models{grid-template-columns:1fr}
+ article{display:grid;grid-template-columns:35% 1fr}
+ .cover{aspect-ratio:auto}
+ .intro p{max-width:580px;margin:12px auto 0}
+ .text h2{min-height:0;margin:8px 0}
+ .text p{margin-bottom:15px}
+ .meta{flex-direction:row}
+ #models{gap:22px;margin:32px 0;padding:30px 0}
+ #models br{display:none}
+ .matrix-row{grid-template-columns:76px repeat(10,1fr) 46px}
+}
+@media(max-width:640px){
+ header{padding:16px 0;gap:8px}
+ .brand{font-size:24px;gap:4px}
+ .brand img{width:25px;height:25px;margin-right:2px}
+ nav{gap:14px}
+ nav a,footer a{font-size:14px}
+ nav a:last-child{padding-left:0;border-left:0}
+ .intro{padding:28px 0 24px;text-align:left}
+ .intro p{font-size:16px}
+ h1{font-size:clamp(30px,8.4vw,39px)}h1 br{display:block}
+ article{display:flex}
+ .cover{height:155px}
+ .cover svg{max-height:155px}
+ .text{padding:18px 20px}
+ .text h2{font-size:23px;text-wrap:initial}
+ .actions{padding-top:13px}
+ .actions button{min-height:40px}
+ .matrix{padding:15px 10px}
+ .matrix-row{grid-template-columns:52px repeat(10,minmax(0,1fr)) 36px;gap:3px;font-size:12px;margin-top:9px}
+ .matrix-row strong{font-size:15px}
+ .cell{font-size:14px;height:36px}
+ .head{font-size:11px}
+ .links{gap:12px}
+ .legend small{font-size:12px}
+ footer.wrap{align-items:start;flex-direction:column;margin:0 auto}
+ #body{font-size:17px;padding:15px 20px}
+ .cap,.base{padding:12px 16px;flex-wrap:wrap;gap:10px}
+ .base a,#save{font-size:14px}
+}
+@media(max-width:410px){nav a:first-child{display:none}.text{padding:16px}.matrix-row{gap:2px}.links a{font-size:14px}.links a:first-child{padding:10px 12px}}
+</style></head><body>
+<header class="wrap"><a class="brand" href="index.html"><img src="data:image/png;base64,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" width="31" height="31" alt="">Molio <i>Lab</i></a>
+<nav aria-label="实验室导航"><a href="#work">工作实录</a><a href="#models">模型评测</a><a href="../index.html#lab">返回官网 ↗</a></nav></header>
+<main class="wrap">
+<section id="work" aria-labelledby="title">
+<div class="intro"><h1 id="title">有了知识库，<br>AI 能帮你<span>做什么？</span></h1>
+<p>Molio 找回资料，Codex 核对出处、起草内容。写完后，Molio 把成果存回知识库。</p></div>
+<div class="cases"><article class="decision" data-case="decision">
+ <a class="cover" href="decision.html" aria-labelledby="heading-decision"><svg viewBox="0 0 360 205" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <linearGradient id="cover" x2=".15" y2="1"><stop stop-color="#f7d39a"/><stop offset="1" stop-color="#daa96c"/></linearGradient>
+  <pattern id="mesh" x="0" y="0" width="19" height="19" patternUnits="userSpaceOnUse"><path d="M0 19V0h19" fill="none" stroke="#6a9cb0" opacity=".45"/></pattern>
+ </defs>
+ <circle cx="182" cy="105" r="98" fill="#c6dce1"/>
+ <path fill="url(#mesh)" d="M32 40h300v129H32z"/>
+ <g transform="rotate(-7 180 138)">
+  <ellipse cx="179" cy="183" rx="123" ry="7" fill="#294859" opacity=".13"/>
+  <path d="M65 72q0-8 8-8h53l12 13h131q8 0 8 8v94H65z" fill="#16465b"/>
+  <path d="M64 82h215v98H64z" fill="#2d6480"/>
+  <path d="M79 56h136v108H79z" fill="#fcdfa9" transform="rotate(-6 79 56)"/>
+ </g>
+ <g transform="rotate(8 203 88)">
+  <rect x="121" y="25" width="143" height="132" rx="2" fill="#5b6665" opacity=".18"/>
+  <rect x="118" y="21" width="143" height="134" rx="2" fill="#fffdf5"/>
+  <rect x="135" y="37" width="31" height="5" fill="#2f5c70"/>
+  <path d="M135 50h107" stroke="#7d999c"/>
+  <path d="M135 65h67m-67 8h99m-99 8h59m-59 9h48" stroke="#bac4b9" stroke-width="3"/>
+  <rect x="160" y="69" width="57" height="7" fill="#efbe59" opacity=".8"/>
+  <g transform="rotate(-17 229 90)" fill="none" stroke="#c44a2d"><rect x="203" y="79" width="52" height="21" rx="1" stroke-width="1.5"/><path d="M206 81h46v17h-46z"/><text x="210" y="94" fill="#ae432c" stroke="none" font-family="Songti SC,serif" font-size="12" font-weight="bold">未签字</text></g>
+  <path fill="none" stroke="#78969e" stroke-width="2.2" stroke-linecap="round" d="M228 20v-4a6 6 0 0 1 12 0v19a4 4 0 0 1-8 0V21"/>
+ </g>
+ <g transform="rotate(-7 180 138)">
+  <path fill="#173343" opacity=".12" d="M65 178l13-56 77-4 14-8h127l-16 69z"/>
+  <path fill="url(#cover)" d="M65 180l14-52q1-5 7-5h66l16-11h124q7 0 5 7l-17 61z"/>
+  <rect x="97" y="140" width="73" height="23" rx="1" fill="#fff3d9" transform="skewX(-3)"/>
+  <text x="99" y="156" fill="#845034" font-family="Georgia" font-size="13" font-weight="bold" letter-spacing="1">06 / 15</text>
+  <path d="M212 155h51m-51 5h38" stroke="#9e683b" opacity=".6"/>
+ </g>
+</svg>
+</a>
+ <div class="text">
+ <div class="meta"><span>03　/　企业决策</span><small>14 份项目材料 · 虚构案例</small></div>
+ <h2 id="heading-decision"><a href="decision.html">上周已经拍板，<br>周一为什么又要开会？</a></h2>
+ <p>销售等着通知 80 家客户。翻过两份批复和一份没签字的草案，看看今天能答应客户什么。</p>
+ <div class="actions"><a href="decision.html" data-testid="open-decision">复盘这次决策 →</a><button type="button" aria-haspopup="dialog" aria-controls="sample" data-preview="decision">预览交接单</button></div>
+ </div></article><article class="writing" data-case="writing">
+ <a class="cover" href="writing.html" aria-labelledby="heading-writing"><svg viewBox="0 0 360 205" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <pattern id="lines" width="20" height="14" patternUnits="userSpaceOnUse"><path d="M0 13h20" stroke="#bdcfc9" stroke-width="1"/></pattern>
+ </defs>
+ <circle cx="177" cy="106" r="98" fill="#c5dbcf"/>
+ <g stroke="#699180" stroke-width="1.4" opacity=".75" fill="none"><path d="M64 66l-8-13m18 6-2-14M57 75l-11-6M299 123l12-9m-11 20 16-2"/></g>
+ <g transform="rotate(8 188 102)">
+  <rect x="88" y="37" width="192" height="134" rx="6" fill="#577968" opacity=".28"/>
+  <rect x="84" y="33" width="192" height="134" rx="6" fill="#275949"/>
+  <path d="M99 33v134" stroke="#528371" stroke-width="3"/>
+  <path d="M243 145v40l7-5 8 5v-40" fill="#cb6244"/>
+ </g>
+ <g transform="rotate(-8 165 102)">
+  <rect x="73" y="43" width="185" height="115" rx="2" fill="#a67848"/>
+  <rect x="74" y="40" width="185" height="115" rx="2" fill="#e9cb94"/>
+  <rect x="71" y="33" width="185" height="116" rx="2" fill="#fffcf0"/>
+  <rect x="71" y="33" width="185" height="116" fill="url(#lines)"/>
+  <path d="M89 33v116" stroke="#df9b86"/>
+  <path fill="#e1d0a9" opacity=".87" d="M137 21l54 6-3 14-54-7z"/>
+  <path d="M99 82l113-1" stroke="#f9ce62" stroke-width="8"/>
+  <g fill="#22463d" font-size="14" font-family="Songti SC,serif" font-weight="bold"><text x="100" y="64">读书笔记</text><text x="100" y="84">当时为什么收藏？</text></g>
+  <path fill="none" stroke="#6c8981" stroke-width="2" d="M101 104h94m-94 14h66"/>
+  <path d="M198 110q38-2 33-21l-6 8m6-8 6 9" fill="none" stroke="#b55433" stroke-width="1.5"/>
+ </g>
+ <g transform="rotate(-21 237 148)">
+  <path d="M148 148l21-6h135v13H169z" fill="#284a39" opacity=".23"/>
+  <rect x="166" y="137" width="135" height="13" rx="1" fill="#d58022"/>
+  <path d="M166 138h123v5H166z" fill="#ffce65"/><path d="M166 146h123v4H166z" fill="#95521d"/>
+  <path d="M166 137l-24 7 24 6" fill="#e1b779"/><path d="M142 144l8-2v4" fill="#303e32"/>
+  <path d="M288 137h13v13h-13z" fill="#c95f43"/><path d="M281 137h8v13h-8z" fill="#bbbfb2"/>
+ </g>
+</svg>
+</a>
+ <div class="text">
+ <div class="meta"><span>02　/　个人写作</span><small>19 篇官网旧稿 · 9 份研究笔记</small></div>
+ <h2 id="heading-writing"><a href="writing.html">当初为什么<br>收藏这篇文章？</a></h2>
+ <p>读史时记下的一句追问，成了新文章的转折。沿着旁注，看看旧笔记怎样写进新稿。</p>
+ <div class="actions"><a href="writing.html" data-testid="open-writing">对照旧稿读 →</a><button type="button" aria-haspopup="dialog" aria-controls="sample" data-preview="writing">预览新稿</button></div>
+ </div></article><article class="research" data-case="research">
+ <a class="cover" href="research.html" aria-labelledby="heading-research"><svg class="plate" viewBox="0 0 460 345" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+  <linearGradient id="ink" x1="0" x2=".1" y1="0" y2="1"><stop stop-color="#334b41"/><stop offset="1" stop-color="#637063"/></linearGradient>
+  <pattern id="script" width="8" height="11" patternUnits="userSpaceOnUse"><path fill="none" d="M2 2h4m-3 2h2m-4 2h5m-3-5v7m1-3 2 3" stroke="#a6a18a" stroke-width=".8"/></pattern>
+  <path id="pine" d="M0 0v-55m0 4-4-4m4 12 9-5m-9 16-12-5m13 3 13-7m-14 17 17-7m-17 9-14-3" stroke-width="1.6" stroke="currentColor" fill="none"/>
+  <g id="tree" fill="currentColor"><use href="#pine"/><path d="M-12-51q9-12 16-4l7 4-10 2zm5 7 15-8 10 6-5 1zm-13 7 12-7 10 8-15 1zm20-2 15-6 8 6-17 2zm-26 14 10-7 14 6-14 4zM3-28l12-7 14 5-17 4z"/></g>
+</defs>
+<circle cx="238" cy="165" r="158" fill="#e7dcc5"/>
+<circle cx="339" cy="77" r="38" fill="#c0603d"/>
+<path fill="#d7cbb3" d="M33 219 89 137 104 129 134 86 176 160 214 133 247 153 285 115 299 119 317 94 332 119 347 121 388 196 410 227Z"/>
+<path d="M70 197 129 95 113 146 130 135 103 179 123 166 98 207ZM279 184l35-81-3 40 14 20-9-7 13 42z" fill="#efe5cf"/>
+<path d="M0 242 55 209 87 176 109 189 139 149 177 174 207 161 250 194 287 174 320 181 362 135 384 147 440 233 454 249Z" fill="#b6b39b"/>
+<path d="M28 201q64-20 134-2t141-5l-41 16-144 4 43 4-70 4zm216-63 87-5 69 4-84 3z" fill="#f4ebdb"/>
+<path d="M15 265q31-34 71-31l36-26 44 16 71-9 40 11 60-24 25 1 35-27 30 48 17 26-63 35H69Z" fill="#8e9682"/>
+<g color="#647668"><use href="#tree" transform="translate(97 261) scale(1.6)"/><use href="#tree" transform="translate(51 267) scale(1)"/><use href="#tree" transform="translate(373 261) scale(1.35)"/><use href="#tree" transform="translate(396 277) scale(1.9)"/></g>
+<path d="M6 279q40-34 104-13l42-22 125-2 51 25q56-14 116 16z" fill="#53665b"/>
+<path d="M132 269h190v13H132zM149 256h156v13H149z" fill="#233f37"/>
+<path d="M171 254V107q0-42 45-58l17-8q53 18 53 66v147z" fill="#243d36"/>
+<path d="M171 254V107q0-42 45-58 53 17 53 58v147Z" fill="url(#ink)" stroke="#53675a" stroke-width="3"/>
+<path d="M179 245V108q0-35 37-49 44 16 44 49v137zM184 240V108q0-31 32-43 39 14 39 43v132z" fill="none" stroke="#b6ae91"/>
+<path d="M191 130h56v103h-56z" fill="url(#script)"/>
+<text x="218" y="115" text-anchor="middle" fill="#ede1c4" font-family="Songti SC,serif" font-weight="bold" font-size="23">徵</text>
+<path d="M150 257h138m-155 12h167" stroke="#b5b099" stroke-width="3"/>
+<g fill="#6a7869"><path d="M72 294h306l-74 5H168zm33 14h89l48 2H109zm142-4h80l-35 4h-55zm-62 13h90l-10 5h-55z"/></g>
+<path d="M38 92q7-3 14 5 6-9 12-9m-5-15q8-1 11 4 4-6 9-6M18 112q9 0 14 7 6-7 11-6" stroke="#393e34" fill="none" stroke-width="1.6"/>
+</svg>
+</a>
+ <div class="text">
+ <div class="meta"><span>01　/　史料研究</span><small>《资治通鉴》294 卷 · 7 处原文</small></div>
+ <h2 id="heading-research"><a href="research.html">魏徵碑为何被推倒，<br>后来又为何重立？</a></h2>
+ <p>太宗感叹魏徵若在，能劝住自己。往前翻一卷，才发现早有人劝过他。原文怎么说？</p>
+ <div class="actions"><a href="research.html" data-testid="open-research">沿着史料追问 →</a><button type="button" aria-haspopup="dialog" aria-controls="sample" data-preview="research">预览报告</button></div>
+ </div></article></div>
+<noscript>进入实录可阅读正文。预览、下载和交互需要启用 JavaScript。</noscript>
+</section>
+<section id="models" aria-labelledby="bench">
+<div><div class="kicker">模型评测　 /　 GLM 5.4 · 2026.12.15</div>
+<h2 id="bench">给同一个模型不同的材料，<br>答案会变好吗？</h2>
+<p>同一组《资治通鉴》问题，分三种方式各答一次。<a href="models.html#q09">第 9 题</a>找回了关键原文，<a href="models.html#q04">第 4 题</a>却在检索后引错了原文。</p>
+<div class="links"><a href="models.html#q09" data-testid="model-compare">逐题看答卷 →</a><a href="reports/index.html">历次实测报告 ↗</a></div></div>
+<div class="matrix"><div class="legend"><b>点格子核对原答</b><small>✓ 通过　– 未通过</small></div>
+<div class="matrix-row head" aria-hidden="true"><span>输入方式</span><span>01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>通过</span></div>
+<div class="matrix-row"><b>直接作答</b><a class="cell miss" href="models.html#q01-1" aria-label="直接作答 · 第 1 题 · 未通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。" title="直接作答 · 第 1 题 · 未通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。">–</a><a class="cell pass" href="models.html#q02-1" aria-label="直接作答 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。" title="直接作答 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。">✓</a><a class="cell miss" href="models.html#q03-1" aria-label="直接作答 · 第 3 题 · 未通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。" title="直接作答 · 第 3 题 · 未通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。">–</a><a class="cell pass" href="models.html#q04-1" aria-label="直接作答 · 第 4 题 · 通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？" title="直接作答 · 第 4 题 · 通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？">✓</a><a class="cell pass" href="models.html#q05-1" aria-label="直接作答 · 第 5 题 · 通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。" title="直接作答 · 第 5 题 · 通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。">✓</a><a class="cell miss" href="models.html#q06-1" aria-label="直接作答 · 第 6 题 · 未通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。" title="直接作答 · 第 6 题 · 未通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。">–</a><a class="cell miss" href="models.html#q07-1" aria-label="直接作答 · 第 7 题 · 未通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。" title="直接作答 · 第 7 题 · 未通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。">–</a><a class="cell miss" href="models.html#q08-1" aria-label="直接作答 · 第 8 题 · 未通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。" title="直接作答 · 第 8 题 · 未通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。">–</a><a class="cell miss" href="models.html#q09-1" aria-label="直接作答 · 第 9 题 · 未通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。" title="直接作答 · 第 9 题 · 未通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。">–</a><a class="cell miss" href="models.html#q10-1" aria-label="直接作答 · 第 10 题 · 未通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？" title="直接作答 · 第 10 题 · 未通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？">–</a><strong>3<span>/10</span></strong></div><div class="matrix-row"><b>整句检索</b><a class="cell pass" href="models.html#q01-2" aria-label="整句检索 · 第 1 题 · 通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。" title="整句检索 · 第 1 题 · 通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。">✓</a><a class="cell pass" href="models.html#q02-2" aria-label="整句检索 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。" title="整句检索 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。">✓</a><a class="cell pass" href="models.html#q03-2" aria-label="整句检索 · 第 3 题 · 通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。" title="整句检索 · 第 3 题 · 通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。">✓</a><a class="cell miss" href="models.html#q04-2" aria-label="整句检索 · 第 4 题 · 未通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？" title="整句检索 · 第 4 题 · 未通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？">–</a><a class="cell miss" href="models.html#q05-2" aria-label="整句检索 · 第 5 题 · 未通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。" title="整句检索 · 第 5 题 · 未通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。">–</a><a class="cell miss" href="models.html#q06-2" aria-label="整句检索 · 第 6 题 · 未通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。" title="整句检索 · 第 6 题 · 未通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。">–</a><a class="cell miss" href="models.html#q07-2" aria-label="整句检索 · 第 7 题 · 未通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。" title="整句检索 · 第 7 题 · 未通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。">–</a><a class="cell miss" href="models.html#q08-2" aria-label="整句检索 · 第 8 题 · 未通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。" title="整句检索 · 第 8 题 · 未通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。">–</a><a class="cell miss" href="models.html#q09-2" aria-label="整句检索 · 第 9 题 · 未通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。" title="整句检索 · 第 9 题 · 未通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。">–</a><a class="cell pass" href="models.html#q10-2" aria-label="整句检索 · 第 10 题 · 通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？" title="整句检索 · 第 10 题 · 通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？">✓</a><strong>4<span>/10</span></strong></div><div class="matrix-row"><b>拆词检索</b><a class="cell pass" href="models.html#q01-3" aria-label="拆词检索 · 第 1 题 · 通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。" title="拆词检索 · 第 1 题 · 通过 · 魏徵被指偏袒亲戚，太宗派谁调查？填全名。">✓</a><a class="cell pass" href="models.html#q02-3" aria-label="拆词检索 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。" title="拆词检索 · 第 2 题 · 通过 · 魏徵解释偏信之害时，举了梁武帝偏信谁的例子？填全名。">✓</a><a class="cell miss" href="models.html#q03-3" aria-label="拆词检索 · 第 3 题 · 未通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。" title="拆词检索 · 第 3 题 · 未通过 · 太宗因魏徵当廷顶撞而发怒，皇后换上什么服装道贺？填原文衣名。">–</a><a class="cell miss" href="models.html#q04-3" aria-label="拆词检索 · 第 4 题 · 未通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？" title="拆词检索 · 第 4 题 · 未通过 · 太宗为消除储位疑虑，任命魏徵辅导太子，正式官衔是什么？">–</a><a class="cell miss" href="models.html#q05-3" aria-label="拆词检索 · 第 5 题 · 未通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。" title="拆词检索 · 第 5 题 · 未通过 · 魏徵去世后，妻子辞去朝廷所赐的隆重仪仗，用什么车载棺下葬？填原文车名。">–</a><a class="cell pass" href="models.html#q06-3" aria-label="拆词检索 · 第 6 题 · 通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。" title="拆词检索 · 第 6 题 · 通过 · 太宗怀疑魏徵结党时，有人说魏徵把谏辞给哪位起居郎看？填全名。">✓</a><a class="cell pass" href="models.html#q07-3" aria-label="拆词检索 · 第 7 题 · 通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。" title="拆词检索 · 第 7 题 · 通过 · 太宗从辽东回师后感叹魏徵若在会阻止他，复立碑时下令用哪种祭礼？填原文名称。">✓</a><a class="cell pass" href="models.html#q08-3" aria-label="拆词检索 · 第 8 题 · 通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。" title="拆词检索 · 第 8 题 · 通过 · 王仁皎死后，他的儿子请求把坟修到多高？用原文汉字和单位。">✓</a><a class="cell pass" href="models.html#q09-3" aria-label="拆词检索 · 第 9 题 · 通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。" title="拆词检索 · 第 9 题 · 通过 · 李晟在凤翔谈及仰慕魏徵直谏，哪位行军司马当场提出异议？填全名。">✓</a><a class="cell pass" href="models.html#q10-3" aria-label="拆词检索 · 第 10 题 · 通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？" title="拆词检索 · 第 10 题 · 通过 · 郑元弼效法魏徵向闽主进谏，他保护的刘赞当时担任什么官职？">✓</a><strong>7<span>/10</span></strong></div>
+<p>答案、卷号、引文都对才通过。每组十题一并提交，可能用到其他题的材料。结果只适用于这次补测。<a href="models.html#method">评测方法</a></p></div>
+</section>
+</main>
+<footer class="wrap"><span>Molio Lab　·　以上为已完成的实验，浏览无需调用模型。</span><a href="#work">回到实录 ↑</a></footer>
+<dialog id="sample" aria-labelledby="sampleTitle">
+<div class="cap"><h2 id="sampleTitle"></h2><button id="close" aria-label="关闭预览" autofocus>×</button></div>
+<div id="body" tabindex="0" aria-label="成果正文"></div>
+<div class="base"><a id="try"></a><button id="save">下载 Markdown ↓</button></div>
+</dialog>
+<script>const samples={"decision":{"label":"交接单","hint":"6 月 15 日会后版 · 虚构案例","md":"# 潮汐交接单 · 会后签字\n\n2026 年 6 月 15 日 15:30 快照 · 青屿软件 · 虚构演示 · 仅供内部讨论\n\n只核对「潮汐」。发布范围以发布委员会对该项目最新适用的签字决议为准。\n\n## 签字了。最多再加 14 家，仍不能群发。\n\n6 月 16 日至 18 日累计上限 20 家，包含上周已启用的 6 家。20 减 6 等于 14，这是最多能新增的名额。具体邀请谁，要等客服核实新白名单。\n\n### 草案哪里变了\n\n会前草案提议向 80 家开放。正式决议只批准分批试用，并禁止向全体客户发上线通知。\n\n依据　E14、E12\n\n### 为什么只能再加 14 家\n\n上周 8 家名单中有 6 家实际启用。新决议按已启用数计入上限，另 2 家不能自动获得资格。\n\n依据　E14、E10\n\n### 还要再看什么\n\n30 次复测没有覆盖现场高峰。决议要求持续核对日志和反馈，若再发生重复通知，暂停新增并复审。\n\n依据　E11、E14\n\n## 建议行动\n\n- 客服先核实新白名单，再由销售逐家发送试用邀请。\n\n- 研发每天核对日志，客服记录门店反馈。6 月 18 日收齐材料后再议。\n\n## 仍需核实\n\n尚无新白名单、现场观察结果或全量开放日期。不要把 14 个可用名额写成已新增 14 家。\n\n## 给销售的内部消息草稿\n\n请不要群发。6 月 16 日至 18 日只做分批试用，合计最多 20 家，含已启用的 6 家。新增最多 14 家，请等客服核实新白名单后逐家邀请。\n\n## 核对原始材料\n\n原始材料/E14 决议 04.md\n\n> 6 月 15 日｜发布委员会签字决议 04 · 15:30 · 潮汐\n>\n> 6 月 16 日至 18 日分批试用，累计最多 20 家，含上周已启用的 6 家。仅向客服核实并列入新白名单的客户开放。不得对全体客户发上线通知。\n>\n> 现场高峰时段仍缺观察记录，暂不采纳全量开放草案。客服每日收集反馈，研发核对重试日志。若再出现重复通知，暂停新增并提交复审。6 月 18 日收齐记录后再议。\n\n原始材料/E12 扩围草案.md\n\n> 6 月 15 日｜潮汐发布委员会讨论稿 · 10:00 · 未签字\n>\n> 拟于 6 月 16 日向全部 80 家签约客户开放。请销售准备通知模板，待会上确认开放范围后再发。\n>\n> 议题一，能否由测试环境的复测推断现场情况？议题二，扩大试用前由谁核对客户名单？\n\n原始材料/E10 试用回访.md\n\n> 6 月 12 日｜潮汐客服交班记录 · 17:30\n>\n> 白名单里有 8 家门店客户，其中 6 家实际启用，另 2 家还没排上培训。启用的 6 家各对应一个签约客户。\n>\n> 一家门店报告同一订单收到两条到货通知。客服核对后确认通知重复，门店没有重复备货。其余五家截至交班未报告同类情况。\n\n原始材料/E11 复测报告.md\n\n> 6 月 15 日｜潮汐研发与测试联合记录 · 09:20\n>\n> 修复版本在测试环境重放周五的订单，并连续做了 30 次断网重连。30 次均只收到一条通知。\n>\n> 这次没有接入客户现场网络，也没有做高峰并发测试。建议先在营业时段观察一批门店。\n\nMolio CLI 在独立库里按字面检索并读写。Codex 根据模拟材料整理建议。这份交接单不能作为审批凭证。\n","file":"潮汐项目交接单","next":"decision.html#review","action":"切换时间，核对签字决议"},"writing":{"label":"新稿","hint":"文章与写作来源 · 开头为设想场景","md":"# 当初为什么收藏这篇文章？\n\n想象一下，你在收藏夹里翻到一篇讲剪藏的文章。标题很眼熟，往下拉，第三段还有一小块黄色的高亮。你读完那句话，依旧想不起，当时为什么觉得它值得留下。\n\n比方说，你画了这样一句话，“剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。”\n\n也许你正准备给新同事讲怎么做读书笔记，缺一句开场白。也许恰好相反，你当时想的是，难道我读完一篇文章，非得分享点什么，它才算有用吗？\n\n两个人画下的线可以一模一样。轮到写文章的时候，一个人会拿这句话开头，另一个人会用整篇文章反驳它。\n\n把那篇文章交给 AI，它能列出几种收藏的理由，甚至替每一种都写个漂亮的开头。可要判断哪一种是你当时的意思，它跟你面前摆着的是同一条黄线。\n\n有一条读书笔记倒是给了个好办法。读到唐太宗事后感叹魏徵若在，笔记里多写了一句。\n\n“太宗说‘魏徵若在’，当时还在的人说了什么？”\n\n顺着这句去翻，才看见褚遂良已经劝过他，太宗没听。再往前读，还有一件颇别扭的事。太宗谈起另一次决定，后悔的恰恰是当年听了魏徵的话。\n\n只摘那声叹息，文章很容易写成怀念一位敢说话的臣子。多留这一问，文章就有了另一种写法。一个人后悔的时候，会怎样重新讲述当初听到的劝告？\n\n另一篇讲《红楼梦》的旧稿提醒读者，把黛玉和宝钗并排放在一起看。这个读法用在两次后悔上也很合适。下次只来得及写几个字，就写“这段该和哪一段一起读？”\n\n当然，存张周末要用的菜谱，记得在哪儿找就够了。值得多花十秒的，是你读到一半，心里冒出一句“可我记得……”的时刻。\n\n先把那半句写完。原文还会在，过几个月，你想找的可能偏偏就是这半句。\n\n— Molio Lab · 个人写作实录 02 · Codex 根据公开存档与上期研究笔记撰写。开头为假设场景。\n\n## 写作来源\n\n《2026 年最佳网页剪藏工具推荐：从碎片化信息到结构化知识》 · 旧稿/web-clipper-guide.md · 第 13 行\n\n> 剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。\n\nhttps://molio.cn/blog/web-clipper-guide.html\n\n旧稿把“剪藏”写成一个起点。新稿停在按下收藏键的那几秒，设想两种截然不同的动机。开头的高亮也是虚构场景。\n\n《知识工程绿皮书：RAG、本体与 Agent 全景指南》 · 旧稿/knowledge-engineering-green-paper.md · 第 23 行\n\n> AI Agent 没有组织记忆，只能读你明确给它的东西。\n\nhttps://molio.cn/blog/knowledge-engineering-green-paper.html\n\n旧稿谈的是组织里没写下来的约定。这里借用它来谈个人动机。模型可以提出猜测，收藏记录本身无法证实其中哪一个。\n\n《两次后悔》 · 魏徵碑/两次后悔.md · 第 3、5、43、45 行\n\n> 太宗说“魏徵若在”，当时还在的人说了什么？\n\n这句追问沿用上期笔记。褚遂良劝谏和两次后悔也来自同一份记录。把它当作一种记笔记的办法，是这次写作的新想法。\n\n《红楼梦知识图谱：60 个人物、6 组对照，怎么把人物读明白》 · 旧稿/hongloumeng-knowledge-graph.md · 第 13、21 行\n\n> 你得把两个人并排放在一起看，才看得出作者在写什么。\n\nhttps://molio.cn/blog/hongloumeng-knowledge-graph.html\n\n旧稿主张把黛玉和宝钗放在一起读。新稿把这条读法移到两次后悔上，再改成读者可以带走的一个问题。\n\n## 下次再写\n\n《哪些收藏，找得到就够了？》\n","file":"当初为什么收藏这篇文章？","next":"writing.html#desk","action":"用我的笔记试写"},"research":{"label":"报告","hint":"两篇研究笔记 · 附史料出处","md":"# 唐太宗为什么推倒魏徵的碑，又下令重立？\n\n魏徵去世时，太宗写下碑文。同一年，他又让人把碑推倒。两年后，他从辽东归来，下令复碑。要读懂这三次决定，得先分开两件事。太宗信不信魏徵推荐的人？他还需不需要魏徵当面说一个“不”字？\n\n推碑前，魏徵过去的荐举引起太宗猜疑，又有人说他把谏辞给起居郎看。复碑前，太宗后悔亲征，想起魏徵或许能拦住自己。《通鉴》把复碑写在这声感叹之后，却没有在此处记载对旧日猜疑的重新裁断。\n\n## 642　用魏徵安定人心\n\n太子李承乾失德，魏王李泰受宠。太宗任命魏徵为太子太师，公开说明想借他的声望消除疑虑。\n\n> 方今群臣，忠直无逾魏徵，我遣傅太子，用绝天下之疑。\n\n[卷 196 · 642 年条 · 实验库第 89 行](https://zh.wikisource.org/wiki/資治通鑑/卷196)\n\n解读边界　这是任命的公开理由，不能由此断定储位争议就此平息。\n\n## 643　亲撰碑文\n\n太宗曾指着衡山公主，想把她嫁给魏徵之子叔玉。魏徵死后，他亲撰碑文，写下碑字，又向侍臣感叹自己失去了一面镜子。\n\n> 上自制碑文，并为书石。\n\n[卷 196 · 643 年条 · 实验库第 131 行](https://zh.wikisource.org/wiki/資治通鑑/卷196)\n\n解读边界　原文说的是议婚，尚不能称为已经成婚。\n\n## 643　疑心与推碑\n\n魏徵举荐过杜正伦和侯君集。杜遭贬，侯被诛，太宗开始怀疑魏徵偏袒同党。又有人称魏徵曾把谏辞给褚遂良看。接着，书中写到罢婚与推碑。\n\n> 及正伦以罪黜，君集谋反诛，上始疑徵阿党。又有言徵自录前后谏辞以示起居郎褚遂良者，上愈不悦，乃罢叔玉尚玉，而踣所撰碑。\n\n[卷 197 · 643 年条 · 实验库第 61 行](https://zh.wikisource.org/wiki/資治通鑑/卷197)\n\n解读边界　“疑”没有坐实结党，“又有言”也没有指明谁告发。把褚遂良写成告发人，会读反他的角色。\n\n底本作“尚玉”，维基文库点校本作“尚主”。据卷 196 的议婚记载理解为取消婚约。保留底本文字。\n\n## 645　悔恨与复碑\n\n太宗对辽东之行的结果不满意。他感叹魏徵若在会阻止此行，随后下令致祭、复碑，并慰问魏徵家人。\n\n> 上以不能成功，深悔之，叹曰：“魏徵若在，不使我有是行也！”命驰驿祀征以少牢，复立所制碑，召其妻子诣行在，劳赐之。\n\n[卷 198 · 645 年条 · 实验库第 53 行](https://zh.wikisource.org/wiki/資治通鑑/卷198)\n\n解读边界　本条没有交代恢复婚约或重审旧案。复碑不能单独证明此前所有疑虑都已消除。\n\n## 复核方式\n\n[底本](https://github.com/JY0284/zizhitongjian) 的 data.json 古文栏按卷生成 Markdown，行号对应本次实验库。外链供异文对读。Git blob 为 83b2bff92cd08406eb1b41455ce908bc03752061。\n\nMolio CLI 离线模块完成字面搜索、读写与再检索。Codex 选词、选段、解读和写作，未逐字通读全书。摘录不代表其他版本。\n\n---\n\n# 太宗身边，真的没人劝过他吗？\n\n接着读 《推碑与复碑》 时，有一句值得再问。太宗说“魏徵若在”，当时还在的人说了什么？\n\n有。褚遂良上疏劝他别亲自远行，太宗没有听。郑元也当面说过路途和粮运的困难。把这两段放回去，问题就变了。太宗怀念的，或许是一个能让他改变决定的人。\n\n## 644　褚遂良明确劝过\n\n褚遂良担忧新太子年幼，主张太宗不要亲自远行。太宗没有采纳。他在上一年出现在谏辞传言里，这次则是直接上疏的人。\n\n> 以天下之君，轻行远举，皆愚臣之所甚忧也。”上不听。\n\n[卷 197 · 644 年条 · 实验库第 91 行](https://zh.wikisource.org/wiki/資治通鑑/卷197)\n\n解读边界　他劝阻的是亲征，不能据此说他反对一切出征安排。\n\n下文底本作“时君臣多谏”，点校本作“時群臣多諫”。本段以实名上疏和“上不听”为据。\n\n## 644　被问及时的另一种提醒\n\n太宗召见有相关经历的郑元，郑元在答问中提出困难。太宗回应说今日与隋朝不同。\n\n> 辽东道远，粮运艰阻；东夷善守城，攻之不可猝下。\n\n[卷 197 · 644 年条 · 实验库第 133 行](https://zh.wikisource.org/wiki/資治通鑑/卷197)\n\n解读边界　这是应询提出的警告，不能直接算作请求取消行程的奏疏。\n\n## 644　听劝之后也后悔\n\n讨论高丽时，朝臣提起太宗从前听魏徵之谏，没有继续追击薛延陀。太宗认同那次进谏有失，说自己后来后悔，却怕堵住进言之路而没有说。\n\n> 魏徵谏而止，使至今为患。用陛下之策，北鄙安矣。”上曰：“然。此诚征之失；朕寻悔之而不欲言，恐塞良谋故也。”\n\n[卷 197 · 644 年条 · 实验库第 89 行](https://zh.wikisource.org/wiki/資治通鑑/卷197)\n\n解读边界　644 年是这段对话的编年位置。被追述的是另一件往事，不能把它当成 643 年推碑的直接原因。\n\n此处本地底本记作“李世”，点校本作“李世勣”。本段只取双方讨论的内容。\n\n## 把两次后悔放在一起\n\n同样是劝阻，方向却反了。644 年，太宗追悔先前听了魏徵的话，放弃追击薛延陀。645 年，他又遗憾魏徵没能劝住辽东之行。两次说的是不同的事。把它们放在一起，才能看出他对同一个人、同一种直言的评价，怎样随着决定的结果而改变。\n\n对读 《645年-悔恨与复碑》。“若在”只是一句事后设想。我们知道有人劝过，也知道太宗没听，却无法证明魏徵在世一定能改变决定。\n\n## 复核方式\n\n[底本](https://github.com/JY0284/zizhitongjian) 的 data.json 古文栏按卷生成 Markdown，行号对应本次实验库。外链供异文对读。Git blob 为 83b2bff92cd08406eb1b41455ce908bc03752061。\n\nMolio CLI 离线模块完成字面搜索、读写与再检索。Codex 选词、选段、解读和写作，未逐字通读全书。摘录不代表其他版本。\n","file":"魏徵碑研究","next":"research.html#reuse","action":"试搜写回的研究笔记"}}
+// Before the hub was introduced, these hashes belonged to the model reader.
+function legacy(){
+ if(/^#(?:method|(?:q|try)(?:0[1-9]|10))$/.test(location.hash)){
+  location.replace('models.html'+location.hash)
+ }
+}
+legacy()
+window.addEventListener('hashchange',legacy)
+const get=id=>document.getElementById(id)
+const dialog=get('sample')
+const body=get('body')
+function add(tag,text){
+ const node=document.createElement(tag)
+ node.textContent=text
+ body.append(node)
+}
+function openSample(id){
+ const item=samples[id]
+ get('sampleTitle').textContent='预览'+item.label
+ get('try').textContent=item.action+' →'
+ get('try').href=item.next
+ body.replaceChildren()
+ add('small',item.hint)
+ // Render only plain text and the heading/quote markers in these three local exports.
+ for(const line of item.md.split('\n')){
+  if(!line.trim()||line==='>')continue
+  if(line==='---'){add('hr','');continue}
+  const [,marker,text]=/^(#{1,3}|>) (.*)/.exec(line)||[null,null,line]
+  add(({'#':'h3','##':'h4','###':'h4','>':'blockquote'})[marker]||'p',text.replace(/\[([^\]]+)\]\(https:\/\/[^)]+\)/g,'$1'))
+ }
+ get('save').onclick=()=>{
+  const a=document.createElement('a')
+  const url=URL.createObjectURL(new Blob([item.md],{type:'text/markdown;charset=utf-8'}))
+  a.href=url
+  a.download=item.file+'.md'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+ }
+ dialog.showModal()
+ body.scrollTop=0
+}
+for(const b of document.querySelectorAll('[data-preview]'))b.onclick=()=>openSample(b.dataset.preview)
+get('close').onclick=get('try').onclick=()=>dialog.close()
+dialog.addEventListener('click',e=>{
+ if(e.target!==dialog)return
+ const r=dialog.getBoundingClientRect()
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()
+})
+</script></body></html>

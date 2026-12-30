@@ -28,8 +28,8 @@ function tagFor(htmlSrc, attr) {
   return htmlSrc.match(re) ?? [];
 }
 
-test('首页结构：七屏顺序固定 hero→workflow→graph→assistants→resources→pricing→download，随后页脚', () => {
-  const order = ['id="hero"', 'id="workflow"', 'id="graph"', 'id="assistants"', 'id="resources"', 'id="pricing"', 'id="download"', '<footer class="site-footer">'];
+test('首页结构：八屏顺序固定 hero→workflow→graph→assistants→lab→resources→pricing→download，随后页脚', () => {
+  const order = ['id="hero"', 'id="workflow"', 'id="graph"', 'id="assistants"', 'id="lab"', 'id="resources"', 'id="pricing"', 'id="download"', '<footer class="site-footer">'];
   let cursor = -1;
   for (const marker of order) {
     const at = body.indexOf(marker);
@@ -154,15 +154,17 @@ test('首页降噪：删除旧淡线框世界、右侧四点导航与 extensions
   assert.doesNotMatch(html, /看演示视频\s*<|home-demo-link/, '旧首屏演示小链接已删除');
 });
 
-test('脚本装载顺序：styles.css → home.css → auth.js → shared.js → home-download.js，全部带新版本查询串', () => {
+test('脚本装载顺序：styles.css → home.css → plans.css → auth.js → shared.js → home-download.js，全部带新版本查询串', () => {
   const at = (s) => html.indexOf(s);
   const stylesAt = at('styles.css?v=20261214d');
-  const homeAt = at('home.css?v=20261218a');
+  const homeAt = at('home.css?v=20261224a');
+  const plansAt = at('plans.css?v=');
   const sharedAt = at('shared.js?v=20261218a');
   const dlAt = at('home-download.js?v=20261218a');
   assert.ok(stylesAt > -1, 'styles.css 带新查询串');
   assert.ok(homeAt > stylesAt, 'home.css 必须在 styles.css 之后加载');
-  assert.ok(sharedAt > homeAt, 'shared.js 带新查询串');
+  assert.ok(plansAt > homeAt, '价格区样式必须在首页样式之后加载');
+  assert.ok(sharedAt > plansAt, 'shared.js 带新查询串');
   assert.ok(dlAt > sharedAt, 'home-download.js 必须在 shared.js 之后、</body> 之前同步加载');
 });
 

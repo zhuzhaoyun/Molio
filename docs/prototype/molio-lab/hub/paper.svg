@@ -1,0 +1,32 @@
+<svg viewBox="0 0 360 205" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <pattern id="lines" width="20" height="14" patternUnits="userSpaceOnUse"><path d="M0 13h20" stroke="#bdcfc9" stroke-width="1"/></pattern>
+ </defs>
+ <circle cx="177" cy="106" r="98" fill="#c5dbcf"/>
+ <g stroke="#699180" stroke-width="1.4" opacity=".75" fill="none"><path d="M64 66l-8-13m18 6-2-14M57 75l-11-6M299 123l12-9m-11 20 16-2"/></g>
+ <g transform="rotate(8 188 102)">
+  <rect x="88" y="37" width="192" height="134" rx="6" fill="#577968" opacity=".28"/>
+  <rect x="84" y="33" width="192" height="134" rx="6" fill="#275949"/>
+  <path d="M99 33v134" stroke="#528371" stroke-width="3"/>
+  <path d="M243 145v40l7-5 8 5v-40" fill="#cb6244"/>
+ </g>
+ <g transform="rotate(-8 165 102)">
+  <rect x="73" y="43" width="185" height="115" rx="2" fill="#a67848"/>
+  <rect x="74" y="40" width="185" height="115" rx="2" fill="#e9cb94"/>
+  <rect x="71" y="33" width="185" height="116" rx="2" fill="#fffcf0"/>
+  <rect x="71" y="33" width="185" height="116" fill="url(#lines)"/>
+  <path d="M89 33v116" stroke="#df9b86"/>
+  <path fill="#e1d0a9" opacity=".87" d="M137 21l54 6-3 14-54-7z"/>
+  <path d="M99 82l113-1" stroke="#f9ce62" stroke-width="8"/>
+  <g fill="#22463d" font-size="14" font-family="Songti SC,serif" font-weight="bold"><text x="100" y="64">读书笔记</text><text x="100" y="84">当时为什么收藏？</text></g>
+  <path fill="none" stroke="#6c8981" stroke-width="2" d="M101 104h94m-94 14h66"/>
+  <path d="M198 110q38-2 33-21l-6 8m6-8 6 9" fill="none" stroke="#b55433" stroke-width="1.5"/>
+ </g>
+ <g transform="rotate(-21 237 148)">
+  <path d="M148 148l21-6h135v13H169z" fill="#284a39" opacity=".23"/>
+  <rect x="166" y="137" width="135" height="13" rx="1" fill="#d58022"/>
+  <path d="M166 138h123v5H166z" fill="#ffce65"/><path d="M166 146h123v4H166z" fill="#95521d"/>
+  <path d="M166 137l-24 7 24 6" fill="#e1b779"/><path d="M142 144l8-2v4" fill="#303e32"/>
+  <path d="M288 137h13v13h-13z" fill="#c95f43"/><path d="M281 137h8v13h-8z" fill="#bbbfb2"/>
+ </g>
+</svg>

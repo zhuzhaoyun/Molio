@@ -1,0 +1,122 @@
+.featureStudy,.studyHero{display:grid;grid-template-columns:56% 44%;align-items:center;background:#f4ecde;border:1px solid #e5dbc8;border-radius:18px;overflow:hidden;margin:26px 0}
+.featureStudy>div,.studyHero>div{padding:28px 10px 28px 36px}
+.featureStudy>svg,.studyHero>svg{width:100%;align-self:end}
+.featureStudy h2{margin:10px 0;font-family:"Songti SC",serif;font-size:clamp(22px,2vw,30px)}
+.featureStudy p,.studyHero p,.readingFoot p,.graphKey,.timeline p{font-size:14px;color:#625b51}
+.featureStudy .text{margin-top:15px}
+.studyHero{margin:20px 0}
+.studyHero h1{font:600 clamp(30px,3vw,42px)/1.37 "Songti SC",serif;margin:12px 0;letter-spacing:.015em}
+.studyTools,.readingTabs,.readingFoot{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.studyTools{padding:6px 0 16px;border-bottom:1px solid var(--line)}
+.readingTabs{gap:26px}
+.readingTabs button{padding:8px 0;border-bottom:2px solid transparent;color:var(--mut)}
+.readingTabs button[aria-pressed=true]{border-color:var(--rust);color:var(--rust);font-weight:600}
+.readingGrid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:start;gap:5%;margin:32px 0}
+.essay p,.passage p,.audit p,.readingFoot p{line-height:1.92;margin:12px 0;color:#4c463f}
+.essay p{font-size:16px}
+.essay h2{font-size:21px;margin:0 0 12px}
+.essay em{font:italic 21px Georgia;color:var(--rust);margin-right:14px}
+.essay .leadStory{font:600 19px/1.9 "Songti SC",serif;margin:0 0 18px;color:#302b26}
+.essay section{padding:24px 0;border-top:1px solid var(--line)}
+.readingGrid .sources button[aria-pressed=true],.timeline button[aria-pressed=true]{background:var(--peach);color:var(--rust)}
+.passage,.audit{padding:clamp(18px,2vw,30px)}
+.readingGrid .passage{position:sticky;top:24px}
+.passage h3{margin:12px 0}
+.passage blockquote{margin:18px 0;padding:14px 18px;background:#f7f1e8;border-left:2px solid var(--rust);font:600 19px/1.85 "Songti SC",serif}
+.passage small{display:block;margin-top:10px;font-size:12px}
+.limit{border-top:1px solid var(--line);padding-top:16px;font-size:14px}
+.limit p,.essay .limit p{font-size:14px;color:var(--mut);margin-top:4px}
+.readingFoot{border-top:1px solid var(--line);padding:28px 0}
+.readingFoot>div{max-width:730px}
+.timeline p{margin-bottom:18px}
+.timeline button{width:100%;display:grid;grid-template-columns:60px 24px 1fr 62px;text-align:left;align-items:center;border-radius:10px;padding:14px}
+.timeline button:hover,.hit:hover{background:#f4eee5}
+.timeline button span{font:20px Georgia;color:var(--rust)}
+.timeline i{border:2px solid var(--rust);width:9px;height:9px;border-radius:100%}
+.timeline b{font-weight:500}
+.network{position:relative;aspect-ratio:1.46;min-height:320px;background:radial-gradient(#d9cfc0 0.7px,transparent 1px) 0 0/15px 15px,#fffcf5}
+.network svg{position:absolute;width:100%;height:100%}
+.network button{position:absolute;transform:translate(-50%,-50%);padding:10px 15px;background:#fffdf9;border:1px solid #d8ccc0;border-radius:40px;white-space:nowrap;box-shadow:var(--shadow)}
+.network button:first-of-type{padding:18px 20px;font-size:19px;font-family:"Songti SC",serif}
+.network button:hover,.network button[aria-pressed=true]{background:var(--rust);color:white;border-color:var(--rust)}
+.graphKey{margin:10px 0 22px}
+.person .sources{margin-top:12px}
+.hit{border-bottom:1px solid var(--line);padding:12px}
+.hit summary{cursor:pointer}
+.hit b{float:right;font-weight:500;color:var(--rust)}
+.audit h3:not(:first-child){margin-top:22px}
+.demo:has(svg:first-child){cursor:pointer}
+@media(max-width:800px){
+ .readingGrid,.studyHero,.featureStudy{grid-template-columns:1fr;gap:16px}
+ .studyHero>div,.featureStudy>div{padding:22px 20px 0}
+ .studyHero h1{font-size:clamp(20px,5.9vw,30px)}
+ .studyHero>svg,.featureStudy>svg{width:min(100%,355px);justify-self:end}
+ .readingTabs{width:100%;gap:0;font-size:14px}
+ .readingGrid{margin-top:22px}
+ .network button{padding:9px 6px;font-size:13px}
+ .network button:first-of-type{font-size:15px;padding:14px}
+ .timeline button{grid-template-columns:42px 16px 1fr 51px;padding:13px 4px;font-size:14px}
+ .timeline button span{font-size:17px}.timeline small{font-size:12px}
+ .readingGrid .passage{position:static}
+ .essay .leadStory{font-size:17px}
+ .essay h2{font-size:19px}
+ .essay p{font-size:15px}
+}
+.review{margin:28px 0}
+.review p,.probe p{color:var(--mut);line-height:1.8;margin:12px 0 18px}
+.review .between{gap:12px;flex-wrap:wrap}
+.review h2{font-size:clamp(20px,2.2vw,25px)}
+.review .text{display:inline-flex;margin:4px 0}
+.scoresheet{overflow:hidden}
+.scoreLine{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 1fr;align-items:center;text-align:right;padding:12px 18px;gap:6px}
+.scoreLine:first-child{background:#f3eee5}
+.scoreLine>:first-child{text-align:left}
+.scoreLine+.scoreLine,.probe,.caseVerdict{border-top:1px solid var(--line)}
+.review .found,.review .ok{color:var(--sage)}
+.review .near,.review .miss{color:var(--rust)}
+.probe{padding:15px 0}
+.probe summary,.answerCard summary{cursor:pointer;color:#554b41}
+.probe summary{display:flex;align-items:baseline;gap:12px}
+.probe summary:before{content:'+';color:var(--rust);font-size:19px}
+.probe[open] summary:before{content:'−'}
+.probe summary small{margin-left:auto;white-space:nowrap}
+.trace,.paperCase{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:20px 0}
+.trace>div{background:#f3eee5;padding:16px;border-radius:12px}
+.trace>div>div{display:flex;gap:12px;align-items:baseline;margin-top:9px;font-size:14px;flex-wrap:wrap}
+.trace em{font:14px Menlo,monospace;display:inline-block}
+.trace em.found,.trace em.near{font-weight:bold;text-decoration:underline}
+.round{margin:22px 0}
+.answerGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;align-items:start;margin-top:14px}
+.answerCard{padding:20px;min-width:0}
+.answerCard .total{font:600 31px/1.4 Georgia,"Songti SC",serif;margin-top:9px}
+.skillLine,.answerKeys{display:flex;justify-content:space-between;gap:3px;flex-wrap:wrap;margin-top:16px}
+.skillLine{font-size:13px;color:var(--mut)}
+.answerKeys button{flex:1;min-width:20px;font-size:13px;font-weight:600;padding:5px 0;border-radius:5px;background:#f1eee9;color:var(--mut)}
+.answerKeys .ok{background:#e0efe8}
+.answerKeys .miss{background:var(--peach)}
+.answerKeys button:hover{box-shadow:0 0 0 1px currentColor}
+.answerCard p,.answerCard summary{font-size:14px;margin:10px 0 0}
+.answerCard pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:8px 12px}
+.caseIntro{background:#f4ecde;padding:15px 20px;border-radius:12px;line-height:1.9}
+.caseIntro .text{margin:0 6px}
+#studyPanel .paperCase{position:static;padding:clamp(18px,3vw,36px);gap:5%}
+.paperCase blockquote a{display:flex!important;font:14px/1.5 -apple-system,sans-serif;margin:8px 0 0!important}
+.caseVerdict{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;font-size:14px;gap:8px;padding:12px 0}
+.caseVerdict small{font-size:12px}
+.caseVerdict code{font-size:12px;white-space:nowrap}
+.paperCase .actions{justify-content:space-between;margin-top:12px}
+#answerInput{height:145px}
+#myGrade button{margin-right:14px}
+@media(max-width:800px){
+ .trace,#studyPanel .paperCase{grid-template-columns:minmax(0,1fr);gap:14px}
+ .scoreLine{font-size:13px;padding:12px 10px}
+ .scoreLine small{font-size:13px}
+ .answerCard{padding:16px}
+ .readingTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 14px}
+ .caseVerdict{font-size:13px;grid-template-columns:1.2fr 1fr auto}
+ .caseVerdict small,.caseVerdict code{display:block}
+ .trace>div>div{gap:6px}
+}
+.traceModal .trace{grid-template-columns:minmax(0,1fr)}
+.paperCase blockquote button{font:14px/1.55 -apple-system,sans-serif}
+.entryReview{margin:-10px 0 32px}

@@ -1,0 +1,256 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-hrYknTzAZR4Gcta4gRPUBTaHDBYd+dRjI1n6il+sI3k='; script-src 'sha256-Sfzvqx68V6iwc+h//eaUB8OUVMou5HjAX1spst6dQIU='; base-uri 'none'; form-action 'none'">
+<title>当初为什么收藏这篇文章？ · Molio Lab 02</title><style>*{box-sizing:border-box}
+:root{--ink:#222e29;--green:#1c5949;--line:#d8dcd1;--muted:#626b62;--paper:#f9f8f2;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif}
+html{scroll-padding:22px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.8 system-ui,sans-serif;overflow-wrap:anywhere}
+.wrap{width:min(1120px,90%);margin:auto}
+header,nav,footer,.actions,.bar,.tools,.ticket{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header,footer,.bar,.ticket{justify-content:space-between}
+header{padding:20px 0;border-bottom:1px solid var(--line)}
+a,button,summary,.primary{font:600 15px/1.55 system-ui,sans-serif;cursor:pointer;color:var(--green);text-decoration:none}
+a:hover,button:not(.primary):hover{text-decoration:underline;text-underline-offset:5px}
+button{border:none;background:none;padding:0}
+.primary{display:inline-block;position:relative;border-radius:7px;background:var(--green);color:white;padding:13px 22px}
+.primary:hover{background:#103e36;text-decoration:none}
+.primary:disabled{opacity:.55;cursor:default}
+:focus-visible,.tools label:focus-within{outline:3px solid #b15b26;outline-offset:5px}
+.logo{font:bold 29px Georgia;color:var(--ink);letter-spacing:-1.5px}
+.logo i{font-weight:400;color:var(--green)}
+small,.hint{display:block;color:var(--muted);font:14px/1.8 system-ui,sans-serif}
+.hero{padding:65px 0 74px;display:grid;grid-template-columns:1.08fr 1fr;align-items:center;gap:6%}
+.hero small,#desk>small:first-child,.bar small,#record .wrap>small,aside>small{color:var(--green);font-weight:650;letter-spacing:.08em}
+h1,h2,h3{font-family:var(--serif);line-height:1.35}
+h1{font-size:clamp(42px,4.85vw,68px);letter-spacing:-.03em;margin:17px 0}
+h2{font-size:clamp(28px,3vw,40px);margin:12px 0 24px}
+h3{font-size:23px;margin:10px 0}
+.hero p,#desk>p{font-size:17px;color:#47564e;max-width:740px}
+.actions{margin-top:30px}
+.board{position:relative;isolation:isolate;background-color:#204b40;background-image:linear-gradient(#f3edcf12 1px,transparent 1px),linear-gradient(90deg,#f3edcf12 1px,transparent 1px);background-size:24px 24px;border-radius:14px;display:grid;place-items:center;aspect-ratio:1.24;container-type:inline-size;box-shadow:inset 0 0 55px #172e2533}
+.sheet,.board:before{width:78%;height:66%;box-shadow:0 14px 26px #14291f55;border-radius:2px}
+.board:before{content:"";position:absolute;background:#d3bb8c;transform:rotate(5deg)}
+.sheet{transform:rotate(-5deg);background:repeating-linear-gradient(#fff9ea 0 calc(9cqw - 1px),#c3ceca 9cqw);padding:3cqw 6cqw}
+.sheet:before{content:"";position:absolute;background:#dfcea7c9;width:28%;height:11%;top:-6%;left:36%;transform:rotate(9deg)}
+.sheet small{font-size:2.7cqw;color:#6b6154}
+.sheet p{font:600 5.2cqw/9cqw var(--serif);margin:8cqw 0 4cqw;color:#292c26}
+mark,blockquote{background:linear-gradient(transparent 51%,#f4d578 51% 91%,transparent 91%);color:inherit}
+.ink{font:4cqw/1.6 KaiTi,"Kaiti SC",var(--serif);color:#a2482d;text-align:right;transform:rotate(-3deg)}
+.pencil{position:absolute;bottom:10%;right:3%;height:4cqw;width:55%;transform:rotate(-14deg);background:linear-gradient(#d08c37 24%,#f3bd56 25% 60%,#a56129 61%);border-right:4cqw solid #bc6244;box-shadow:0 6px 9px #132f2469;border-radius:0 3px 3px 0}
+.pencil:before{content:"";position:absolute;width:8cqw;height:100%;right:100%;background:linear-gradient(90deg,#242927 27%,#edd1a2 27%);clip-path:polygon(0 50%,100% 0,100% 100%)}
+.bar{border-block:1px solid var(--line);padding:19px 0;margin-bottom:32px}
+.pair{display:grid;grid-template-columns:1.95fr 1fr;gap:7%;align-items:start;padding-bottom:36px}
+.copy{font:20px/2.03 var(--serif)}
+.copy p{margin:0 0 16px}
+.copy p:last-child{margin-bottom:0}
+.intro .copy p:first-letter{font-size:2.6em;float:left;line-height:1.1;margin:9px 10px 0 0;color:var(--green)}
+.hint,aside{border-left:2px solid #cdd5c6;padding:0 0 0 22px}
+aside{color:#505a53;font-size:15px}
+aside p{margin:10px 0}
+aside q{display:block;font:600 17px/1.75 var(--serif);margin-top:12px;color:#2a3930;quotes:"“" "”"}
+blockquote{margin:22px 0;display:inline;font-weight:700;box-decoration-break:clone}
+blockquote+p{margin-top:18px!important}
+summary{padding:6px 0}
+details[open] summary{margin-bottom:10px}
+aside details small{margin-top:12px}
+#record{background:#e9eee6;margin-top:26px}
+#record,#desk{padding:64px 0}
+.process,.workspace{display:grid;grid-template-columns:repeat(3,1fr);gap:5%}
+.process details p{font-size:14px}
+.ticket{background:#fffdf5;border-radius:10px;padding:26px 32px;margin-top:40px}
+.ticket>div:first-child{flex:1 1 400px}
+.ticket p{margin:0;max-width:700px}
+.ticket small,.workspace small{margin-top:7px;font-size:13px}
+.tools{margin:26px 0 10px}
+#files{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+#notice{font-size:14px;color:var(--green)}
+.workspace{margin-top:28px;grid-template-columns:1fr 1fr;gap:28px}
+.workspace>div{min-width:0;background:white;padding:26px;border:1px solid var(--line);border-radius:12px}
+.workspace>div>label{font-weight:650;display:block}
+input:not([type=checkbox],[type=file]),textarea{width:100%;padding:12px;font:16px/1.55 system-ui;background:#fafbf8;border:1px solid #bccabf;border-radius:6px;margin:10px 0;color:var(--ink)}
+textarea{resize:vertical}
+#matches{max-height:520px;overflow:auto;margin-top:12px}
+#matches label{display:flex;gap:10px;padding:14px 10px;align-items:flex-start;border-top:1px solid var(--line);cursor:pointer;font:16px/1.8 var(--serif)}
+#matches small{margin:0 0 6px}
+#matches label:has(:checked){background:#edf3e8}
+input[type=checkbox]{accent-color:var(--green);flex:none;width:17px;height:17px}
+pre{white-space:pre-wrap;max-height:205px;overflow:auto;font:14px/1.8 system-ui;background:var(--paper);padding:16px}
+#export{margin-top:12px}
+footer{border-top:1px solid var(--line);padding:28px 0 44px}
+@media(max-width:820px){
+ .hero,.pair,.process,.workspace{grid-template-columns:1fr;gap:22px}
+ .hero{padding:36px 0}
+ .board{width:min(100%,500px);justify-self:center}
+ .pair{padding-bottom:32px}
+ aside{background:#f2f2ea;padding:15px}
+ .copy{font-size:18px}
+ .workspace>div,.ticket{padding:16px}
+ #record,#desk{padding:40px 0}
+ nav,header,footer,.actions,.tools,.bar{gap:14px}
+ nav a,footer a,.bar a,.actions a,button,.primary{font-size:14px}
+ .logo{font-size:24px}
+ #matches{max-height:300px}
+}
+@media(max-width:380px){nav{gap:9px}.logo{font-size:21px}h1{font-size:36px}.primary{padding:12px 14px}}
+</style></head>
+<body><header class="wrap"><a class="logo" href="index.html">Molio <i>Lab</i></a><nav><a href="#essay">读新稿</a><a href="#record">查记录</a><a href="#desk">试写</a></nav></header>
+<main><section class="hero wrap"><div>
+<small>个人写作实录　 /　 第 02 期　 ·　 2026.12.16</small>
+<h1>当初为什么<br>收藏这篇文章？</h1>
+<p>一篇讲剪藏的旧稿，一条读史时写下的疑问，怎么接成一篇新文章？跟着这次写作，看 Molio 从旧资料里找到了什么，Codex 又加了哪一层意思。</p>
+<div class="actions"><a class="primary" href="#essay">对照着读 ↓</a><a href="#desk">用我的笔记试写 ↗</a></div></div>
+<div class="board" aria-label="上期笔记的追问"><div class="sheet">
+<small>摘自《两次后悔》　 /　 03</small>
+<p>太宗说“魏徵若在”，<br><mark>当时还在的人说了什么？</mark></p>
+<div class="ink">这句，留给下次写。</div></div>
+<div class="pencil"></div></div></section>
+<article id="essay" class="wrap"><div class="bar"><small>新稿　 /　 给未来的自己留一句话</small><a href="#record">查看检索与写回记录 ↓</a></div>
+<div class="pair intro"><div class="copy"><p>想象一下，你在收藏夹里翻到一篇讲剪藏的文章。标题很眼熟，往下拉，第三段还有一小块黄色的高亮。你读完那句话，依旧想不起，当时为什么觉得它值得留下。</p></div><div class="hint">沿正文读完短文，或展开旁注查出处。开头是设想的场景。实验用 19 篇官网存档和上期 9 份笔记代替私人资料。</div></div>
+<section id="clip" class="pair">
+ <div class="copy"><p>比方说，你画了这样一句话，“剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。”</p><p>也许你正准备给新同事讲怎么做读书笔记，缺一句开场白。也许恰好相反，你当时想的是，难道我读完一篇文章，非得分享点什么，它才算有用吗？</p><p>两个人画下的线可以一模一样。轮到写文章的时候，一个人会拿这句话开头，另一个人会用整篇文章反驳它。</p></div>
+ <aside><small>01　/　网页剪藏指南</small>
+ <q>剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。</q><p>旧稿把“剪藏”写成一个起点。新稿停在按下收藏键的那几秒，设想两种截然不同的动机。开头的高亮也是虚构场景。</p>
+ <details><summary>核对旧笔记</summary>
+ <b>2026 年最佳网页剪藏工具推荐：从碎片化信息到结构化知识</b>
+ <small>实验库 · 第 13 行</small><p>剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。Molio 设计了完整的“收集（Collect）→ 沉淀（Deposit）→ 创作（Create）→ 发布（Publish）”四步循环：</p>
+ <a href="https://molio.cn/blog/web-clipper-guide.html" rel="noreferrer">官网原文 ↗</a></details></aside></section><section id="gap" class="pair">
+ <div class="copy"><p>把那篇文章交给 AI，它能列出几种收藏的理由，甚至替每一种都写个漂亮的开头。可要判断哪一种是你当时的意思，它跟你面前摆着的是同一条黄线。</p></div>
+ <aside><small>02　/　知识工程绿皮书</small>
+ <q>AI Agent 没有组织记忆，只能读你明确给它的东西。</q><p>旧稿谈的是组织里没写下来的约定。这里借用它来谈个人动机。模型可以提出猜测，收藏记录本身无法证实其中哪一个。</p>
+ <details><summary>核对旧笔记</summary>
+ <b>知识工程绿皮书：RAG、本体与 Agent 全景指南</b>
+ <small>实验库 · 第 23 行</small><p>AI Agent 没有组织记忆，只能读你明确给它的东西。大量关键知识不在代码里，而散落在仓库、配置、历史 PR、口头约定中——“模型再强，也无法推断不存在的信息”（来源：高复用高风险高隐性、后端系统AI知识库体系建设实践）。把这些知识显式化，成了 Agent 落地的前置工程。</p>
+ <a href="https://molio.cn/blog/knowledge-engineering-green-paper.html" rel="noreferrer">官网原文 ↗</a></details></aside></section><section id="turn" class="pair">
+ <div class="copy"><p>有一条读书笔记倒是给了个好办法。读到唐太宗事后感叹魏徵若在，笔记里多写了一句。</p><blockquote>“太宗说‘魏徵若在’，当时还在的人说了什么？”</blockquote><p>顺着这句去翻，才看见褚遂良已经劝过他，太宗没听。再往前读，还有一件颇别扭的事。太宗谈起另一次决定，后悔的恰恰是当年听了魏徵的话。</p><p>只摘那声叹息，文章很容易写成怀念一位敢说话的臣子。多留这一问，文章就有了另一种写法。一个人后悔的时候，会怎样重新讲述当初听到的劝告？</p></div>
+ <aside><small>03　/　两次后悔</small>
+ <q>太宗说“魏徵若在”，当时还在的人说了什么？</q><p>这句追问沿用上期笔记。褚遂良劝谏和两次后悔也来自同一份记录。把它当作一种记笔记的办法，是这次写作的新想法。</p>
+ <details><summary>核对旧笔记</summary>
+ <b>两次后悔</b>
+ <small>实验库 · 第 3 行</small><p>接着读 [[推碑与复碑]] 时，有一句值得再问。太宗说“魏徵若在”，当时还在的人说了什么？</p><small>实验库 · 第 5 行</small><p>有。褚遂良上疏劝他别亲自远行，太宗没有听。郑元也当面说过路途和粮运的困难。把这两段放回去，问题就变了。太宗怀念的，或许是一个能让他改变决定的人。</p><small>实验库 · 第 43 行</small><p>同样是劝阻，方向却反了。644 年，太宗追悔先前听了魏徵的话，放弃追击薛延陀。645 年，他又遗憾魏徵没能劝住辽东之行。两次说的是不同的事。把它们放在一起，才能看出他对同一个人、同一种直言的评价，怎样随着决定的结果而改变。</p><small>实验库 · 第 45 行</small><p>对读 [[645年-悔恨与复碑]]。“若在”只是一句事后设想。我们知道有人劝过，也知道太宗没听，却无法证明魏徵在世一定能改变决定。</p>
+ <a href="research.html#again" rel="noreferrer">回看上期研究 →</a></details></aside></section><section id="pair" class="pair">
+ <div class="copy"><p>另一篇讲《红楼梦》的旧稿提醒读者，把黛玉和宝钗并排放在一起看。这个读法用在两次后悔上也很合适。下次只来得及写几个字，就写“这段该和哪一段一起读？”</p><p>当然，存张周末要用的菜谱，记得在哪儿找就够了。值得多花十秒的，是你读到一半，心里冒出一句“可我记得……”的时刻。</p><p>先把那半句写完。原文还会在，过几个月，你想找的可能偏偏就是这半句。</p></div>
+ <aside><small>04　/　重读《红楼梦》</small>
+ <q>你得把两个人并排放在一起看，才看得出作者在写什么。</q><p>旧稿主张把黛玉和宝钗放在一起读。新稿把这条读法移到两次后悔上，再改成读者可以带走的一个问题。</p>
+ <details><summary>核对旧笔记</summary>
+ <b>红楼梦知识图谱：60 个人物、6 组对照，怎么把人物读明白</b>
+ <small>实验库 · 第 13 行</small><p>《红楼梦》第五回的判词，是把林黛玉和薛宝钗合写在一首里的：</p><small>实验库 · 第 21 行</small><p>这不是记不记得住的问题。你得把两个人并排放在一起看，才看得出作者在写什么。</p>
+ <a href="https://molio.cn/blog/hongloumeng-knowledge-graph.html" rel="noreferrer">官网原文 ↗</a></details></aside></section></article>
+<section id="record"><div class="wrap">
+<small>幕后　/　独立实验库</small>
+<h2>旧笔记怎么变成了下一篇选题？</h2>
+<div class="process"><div><h3>先找材料</h3><p>Molio CLI 在 28 份 Markdown 里按字面检索。整句没找到，Codex 换成几个短词，从命中文件里选出 4 份。</p>
+<details><summary>看 6 次搜索分别找到了什么</summary><p><b>当初为什么收藏　·　0 份</b><br></p><p><b>剪藏　·　3 份</b><br>旧稿/knowledge-engineering-green-paper.md<br>旧稿/molio-vs-obsidian.md<br>旧稿/web-clipper-guide.md</p><p><b>不存在的信息　·　1 份</b><br>旧稿/knowledge-engineering-green-paper.md</p><p><b>并排放　·　1 份</b><br>旧稿/hongloumeng-knowledge-graph.md</p><p><b>魏徵若在　·　3 份</b><br>魏徵碑/645年-悔恨与复碑.md<br>魏徵碑/两次后悔.md<br>魏徵碑/推碑与复碑.md</p><p><b>两次后悔　·　4 份</b><br>魏徵碑/644年-听劝之后也后悔.md<br>魏徵碑/644年-被问及时的另一种提醒.md<br>魏徵碑/644年-褚遂良明确劝过.md<br>魏徵碑/两次后悔.md</p></details></div>
+<div><h3>再决定怎么写</h3><p>剪藏指南建议把收藏转成可分享的见解。读史笔记恰好留下了一个问题。Codex 把两者放在一起，写出另一种用法，连同当时的疑问一起存。</p><a href="#turn">回看新稿的转折 ↑</a></div>
+<div><h3>写回后，重新查找</h3><p>Molio 存下新稿和选题，另起进程重新检索。搜“找得到就够了”，从零条变成两条，两个文件都能读回。</p>
+<details><summary>核对文件和命中数</summary><p><b>同一条黄线　·　0 → 1</b><br>新稿/当初为什么收藏这篇文章？.md</p><p><b>找得到就够了　·　0 → 2</b><br>新稿/当初为什么收藏这篇文章？.md<br>选题/哪些收藏，找得到就够了？.md</p></details></div></div>
+<div class="ticket"><div><small>存入选题文件夹</small><h3>哪些收藏，找得到就够了？</h3><p>从菜谱和读书摘录各挑一条。回想你最近一次打开它时，接下来做了什么？有哪条批注确实帮上了忙？先找亲历的例子，再决定要不要写。</p><a href="#desk">从这条选题接着写 ↓</a></div>
+<div><button id="pack" class="primary">下载写作笔记库 ↓</button><small>新稿、选题和 4 份来源摘录<br>解压后用 Molio 打开文件夹</small></div></div></div></section>
+<section id="desk" class="wrap"><small>动手试试　/　本地写作台</small><h2>从刚写完的文章，开始下一篇</h2>
+<p>新稿里写菜谱的那段已经选好了。再挑一条旧笔记，或换成自己的文件，带走一份可在 Molio 里接着写的底稿。这里用浏览器筛选文字，不会调用模型或自动写入知识库。</p>
+<div class="tools"><label class="primary" for="files">选择本机笔记<input id="files" type="file" multiple accept=".txt,.md" autocomplete="off"></label>
+<button id="reset">清空并恢复示例</button><span id="notice" role="status"></span></div>
+<small>只读取你选的 .md 或 .txt，最多 20 份，共 2 MB。文件留在本页内存里。换文件或恢复示例会替换当前底稿，请先下载保存。</small>
+<div class="workspace"><div><label for="filter">01　从原文找一句</label><input type="search" id="filter" placeholder="搜文件名或原句，如「魏徵」" autocomplete="off"><small id="total" aria-live="polite"></small><div id="matches"></div></div>
+<div><label for="topic">02　我想写什么？</label><input id="topic" maxlength="120" autocomplete="off" placeholder="给这篇文章拟个标题">
+<label for="thought">03　当时为什么留下它？</label><textarea id="thought" rows="4" maxlength="4000" autocomplete="off" placeholder="我同意哪一点？还想追问什么？"></textarea>
+<details open><summary>预览底稿与下一步提示词</summary><pre id="draft"></pre></details>
+<button class="primary" id="export">下载 Markdown 底稿 ↓</button><small id="ready" role="status"></small></div></div></section>
+</main><footer class="wrap"><a href="research.html">← 第 01 期　魏徵碑研究</a><a href="decision.html">第 03 期　企业决策复盘 →</a><a href="models.html#q09">附录 · 史料模型对照 ↗</a><a href="index.html">回到 Molio Lab</a></footer>
+<script>const starter={"topic":"哪些收藏，找得到就够了？","thought":"我想分清两种情况。什么时候只需要找回原文，什么时候还需要记住当时的想法？","source":{"name":"新稿/当初为什么收藏这篇文章？.md","line":23,"text":"当然，存张周末要用的菜谱，记得在哪儿找就够了。值得多花十秒的，是你读到一半，心里冒出一句“可我记得……”的时刻。"}}
+const cards=[{"id":"clip","key":"剪藏","file":"旧稿/web-clipper-guide.md","title":"2026 年最佳网页剪藏工具推荐：从碎片化信息到结构化知识","date":"2026-06-22","url":"https://molio.cn/blog/web-clipper-guide.html","label":"网页剪藏指南","quote":"剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。","change":"旧稿把“剪藏”写成一个起点。新稿停在按下收藏键的那几秒，设想两种截然不同的动机。开头的高亮也是虚构场景。","lines":[13],"excerpts":["剪藏只是知识管理的起点，真正产生价值的是将收集到的信息转化为可分享的见解。Molio 设计了完整的“收集（Collect）→ 沉淀（Deposit）→ 创作（Create）→ 发布（Publish）”四步循环："]},{"id":"gap","key":"不存在的信息","file":"旧稿/knowledge-engineering-green-paper.md","title":"知识工程绿皮书：RAG、本体与 Agent 全景指南","date":"2026-09-08","url":"https://molio.cn/blog/knowledge-engineering-green-paper.html","label":"知识工程绿皮书","quote":"AI Agent 没有组织记忆，只能读你明确给它的东西。","change":"旧稿谈的是组织里没写下来的约定。这里借用它来谈个人动机。模型可以提出猜测，收藏记录本身无法证实其中哪一个。","lines":[23],"excerpts":["AI Agent 没有组织记忆，只能读你明确给它的东西。大量关键知识不在代码里，而散落在仓库、配置、历史 PR、口头约定中——“模型再强，也无法推断不存在的信息”（来源：高复用高风险高隐性、后端系统AI知识库体系建设实践）。把这些知识显式化，成了 Agent 落地的前置工程。"]},{"id":"turn","key":"两次后悔","file":"魏徵碑/两次后悔.md","title":"两次后悔","date":"2026-12-16","label":"两次后悔","quote":"太宗说“魏徵若在”，当时还在的人说了什么？","change":"这句追问沿用上期笔记。褚遂良劝谏和两次后悔也来自同一份记录。把它当作一种记笔记的办法，是这次写作的新想法。","lines":[3,5,43,45],"excerpts":["接着读 [[推碑与复碑]] 时，有一句值得再问。太宗说“魏徵若在”，当时还在的人说了什么？","有。褚遂良上疏劝他别亲自远行，太宗没有听。郑元也当面说过路途和粮运的困难。把这两段放回去，问题就变了。太宗怀念的，或许是一个能让他改变决定的人。","同样是劝阻，方向却反了。644 年，太宗追悔先前听了魏徵的话，放弃追击薛延陀。645 年，他又遗憾魏徵没能劝住辽东之行。两次说的是不同的事。把它们放在一起，才能看出他对同一个人、同一种直言的评价，怎样随着决定的结果而改变。","对读 [[645年-悔恨与复碑]]。“若在”只是一句事后设想。我们知道有人劝过，也知道太宗没听，却无法证明魏徵在世一定能改变决定。"]},{"id":"pair","key":"并排放","file":"旧稿/hongloumeng-knowledge-graph.md","title":"红楼梦知识图谱：60 个人物、6 组对照，怎么把人物读明白","date":"2026-09-19","url":"https://molio.cn/blog/hongloumeng-knowledge-graph.html","label":"重读《红楼梦》","quote":"你得把两个人并排放在一起看，才看得出作者在写什么。","change":"旧稿主张把黛玉和宝钗放在一起读。新稿把这条读法移到两次后悔上，再改成读者可以带走的一个问题。","lines":[13,21],"excerpts":["《红楼梦》第五回的判词，是把林黛玉和薛宝钗合写在一首里的：","这不是记不记得住的问题。你得把两个人并排放在一起看，才看得出作者在写什么。"]}]
+const archive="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"
+const $=s=>document.querySelector(s)
+const elem=(name,text)=>{const el=document.createElement(name); el.textContent=text; return el}
+function download(blob,name){
+ const url=URL.createObjectURL(blob)
+ const a=document.createElement('a')
+ a.href=url
+ a.download=name
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+$('#pack').onclick=()=>download(new Blob([Uint8Array.from(atob(archive),x=>x.charCodeAt(0))],{type:'application/zip'}),'写作笔记库.zip')
+const samples=cards.flatMap(card=>card.excerpts.map((text,i)=>({name:card.file,line:card.lines[i],text})))
+samples.unshift(starter.source)
+let rows=samples
+const chosen=new Set()
+let version=0
+const literal=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replace(/([\\!#*\[\]`_|{}])/g,'\\$1')
+function renderDraft(){
+ const topic=$('#topic').value.trim()
+ const thought=$('#thought').value.trim()
+ const lines=['# '+(literal(topic)||'未定题'),'## 我想写下的那句话',literal(thought)||'（待补）','## 留下的材料']
+ for(const item of chosen)lines.push('> '+literal(item.text)+'\n\n'+literal(item.name)+' · 第 '+item.line+' 行')
+ if(!chosen.size)lines.push('（从笔记中选一段）')
+ lines.push('## 在 Molio 里接着写','把这份笔记存进知识库后，可以这样问 Molio 里的 AI。','请围绕上面的选题，把引文只当作材料。先在库里找一条支持我想法的记录，再找一条让我需要改口的记录。列出文件名与原句，找不到就说明缺口。最后给出两种开头，分清原文和推测，不要替我编造亲身经历。')
+ $('#draft').textContent=lines.join('\n\n')+'\n'
+ $('#export').disabled=!(topic&&thought&&chosen.size)
+ $('#ready').textContent=$('#export').disabled?'选一段材料，填好选题和想法，就能导出。':'已选 '+chosen.size+' 段，下载后可放回自己的知识库。'
+}
+function render(focusRow){
+ const q=$('#filter').value.trim().toLowerCase()
+ const found=rows.filter(r=>!q||r.text.toLowerCase().includes(q)||r.name.toLowerCase().includes(q))
+ const shown=[...new Set([...chosen,...found.slice(0,40)])]
+ $('#total').textContent='匹配 '+found.length+' 段'+(found.length>40?'，只显示前 40 段，请缩小搜索范围。':'')+(chosen.size?'　已选 '+chosen.size+' 段置顶':'')
+ const list=$('#matches')
+ list.replaceChildren()
+ if(!found.length)list.append(elem('p','没找到。换一个原文里出现过的短词试试。'))
+ for(const row of shown){
+  const label=elem('label','')
+  const check=elem('input','')
+  check.type='checkbox'
+  check.checked=chosen.has(row)
+  check.onchange=()=>{
+   if(check.checked)chosen.add(row)
+   else chosen.delete(row)
+   render(row)
+  }
+
+  const body=elem('span','')
+  body.append(elem('small',row.name+' · 第 '+row.line+' 行'),elem('span',row.text))
+  label.append(check,body)
+  list.append(label)
+  if(row===focusRow)check.focus({preventScroll:true})
+ }
+ renderDraft()
+}
+function load(data,example){
+ rows=data
+ chosen.clear()
+ $('#filter').value=''
+ $('#topic').value=example?starter.topic:''
+ $('#thought').value=example?starter.thought:''
+ if(example)chosen.add(starter.source)
+ $('#notice').textContent=example?'示例库 · 本期新稿和 4 份旧材料的 9 段摘录':'本地笔记 · '+rows.length+' 行非空文字'
+ $('#matches').scrollTop=0
+ render()
+}
+$('#files').onchange=async e=>{
+ const files=Array.from(e.target.files)
+ e.target.value=''
+ if(!files.length)return
+ const request=++version
+ const fail=msg=>{$('#notice').textContent=msg+'，原内容保留。'}
+ if(files.length>20||files.reduce((sum,f)=>sum+f.size,0)>2*1024*1024||files.some(f=>!/\.(md|txt)$/i.test(f.name)))return fail('请选 20 个以内的 .md 或 .txt 文件，总计不超过 2 MB')
+ if(new Set(files.map(f=>f.name)).size!==files.length)return fail('有同名文件，请先区分文件名')
+ try{
+  const data=[]
+  for(const file of files){
+   const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
+   if(request!==version)return
+   if(text.includes('\x00'))return fail('请使用 UTF-8 纯文本')
+   for(const [i,s] of text.split(/\r\n?|\n/).entries()){
+    if(s.trim())data.push({name:file.name.replace(/[\r\n]/g,' '),line:i+1,text:s})
+    if(data.length>20000)return fail('请减少到两万行以内')
+   }
+  }
+  if(!data.length)return fail('文件里没有文字')
+  load(data,false)
+ }catch{if(request===version)fail('无法读取，请使用 UTF-8 文本')}
+}
+$('#reset').onclick=()=>{version++; load(samples,true)}
+$('#filter').oninput=()=>{$('#matches').scrollTop=0;render()}
+$('#thought').oninput=$('#topic').oninput=renderDraft
+$('#export').onclick=()=>download(new Blob([$('#draft').textContent],{type:'text/markdown;charset=utf-8'}),'我的写作底稿.md')
+load(samples,true)
+</script></body></html>

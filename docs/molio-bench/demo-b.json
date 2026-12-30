@@ -1,0 +1,12 @@
+{
+  "E01":{"answer":"否","refs":["E6"]},
+  "E02":{"answer":"8","refs":["E6"]},
+  "E03":{"answer":"10","refs":["E2","E6"]},
+  "E04":{"answer":"未知","refs":[]},
+  "E05":{"answer":"9","refs":["E4"]},
+  "E06":{"answer":"24","refs":["E3","E4"]},
+  "E07":{"answer":"E5","refs":["E5"]},
+  "E08":{"answer":"海风","refs":["E8"]},
+  "E09":{"answer":"是","refs":["E1"]},
+  "E10":{"answer":"5","refs":["E2"]}
+}
