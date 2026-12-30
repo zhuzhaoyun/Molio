@@ -897,36 +897,6 @@ export class MessageOwnershipError extends Error {
   }
 }
 
-interface MessageRawRow {
-  id: string;
-  conversation_id: string;
-  role: string;
-  content: string;
-  agent_id: string | null;
-  run_id: string | null;
-  agent_name: string | null;
-  events_json: string | null;
-  started_at: number | null;
-  ended_at: number | null;
-  position: number;
-  created_at: number;
-}
-
-interface ToolPayloadRefSnapshot {
-  message_id: string;
-  position: number;
-  hash: string;
-  data: Buffer;
-}
-
-export interface RewindSnapshot {
-  conversationId: string;
-  position: number;
-  conversationUpdatedAt: number | null;
-  messages: MessageRawRow[];
-  toolPayloads: ToolPayloadRefSnapshot[];
-}
-
 /** Delete all messages with position >= `position` in the conversation. */
 export function deleteMessagesFromPosition(
   db: SqliteDb,
@@ -940,111 +910,66 @@ export function deleteMessagesFromPosition(
 }
 
 /**
- * Atomically snapshot all messages (and their offloaded tool payloads) at
- * `position >= N`, then truncate them. If the subsequent run launch fails,
- * pass the returned snapshot to {@link restoreMessagesSnapshot} to roll back
- * losslessly.
+ * Deterministic snapshot token of a conversation's message state (`updated_at`,
+ * ordered message rows, and offloaded tool payload refs). Used as an optimistic
+ * concurrency guard so `rewind-resend` never truncates or overwrites concurrent
+ * writes that landed while stopping an old run or launching a new one.
+ * Returns `null` if the conversation does not exist.
  */
-export function truncateMessagesForRewind(
-  db: SqliteDb,
-  conversationId: string,
-  position: number,
-): RewindSnapshot {
-  const run = db.transaction((): RewindSnapshot => {
-    const convRow = db
-      .prepare('SELECT updated_at FROM conversations WHERE id = ?')
-      .get(conversationId) as { updated_at: number } | undefined;
+export function getConversationStateToken(db: SqliteDb, conversationId: string): string | null {
+  const conv = db
+    .prepare('SELECT updated_at FROM conversations WHERE id = ?')
+    .get(conversationId) as { updated_at: number } | undefined;
+  if (!conv) return null;
 
-    const messages = db
-      .prepare(
-        `SELECT id, conversation_id, role, content, agent_id, run_id, agent_name,
-                events_json, started_at, ended_at, position, created_at
-         FROM messages
-         WHERE conversation_id = ? AND position >= ?
-         ORDER BY position ASC`,
-      )
-      .all(conversationId, position) as MessageRawRow[];
+  const messages = db
+    .prepare(
+      `SELECT id, position, role, content, agent_id, run_id, events_json
+       FROM messages
+       WHERE conversation_id = ?
+       ORDER BY position ASC`,
+    )
+    .all(conversationId);
 
-    const toolPayloads = db
-      .prepare(
-        `SELECT r.message_id, r.position, r.hash, p.data
-         FROM tool_payload_refs r
-         JOIN messages m ON m.id = r.message_id
-         JOIN tool_payloads p ON p.hash = r.hash
-         WHERE m.conversation_id = ? AND m.position >= ?
-         ORDER BY r.message_id ASC, r.position ASC`,
-      )
-      .all(conversationId, position) as ToolPayloadRefSnapshot[];
+  const payloadRefs = db
+    .prepare(
+      `SELECT r.message_id, r.position, r.hash
+       FROM tool_payload_refs r
+       JOIN messages m ON m.id = r.message_id
+       WHERE m.conversation_id = ?
+       ORDER BY r.message_id ASC, r.position ASC`,
+    )
+    .all(conversationId);
 
-    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND position >= ?')
-      .run(conversationId, position);
+  return JSON.stringify([conv.updated_at, messages, payloadRefs]);
+}
 
-    return {
-      conversationId,
-      position,
-      conversationUpdatedAt: convRow?.updated_at ?? null,
-      messages,
-      toolPayloads,
-    };
-  });
-  return run();
+export interface CommitRewindReplaceOptions {
+  conversationId: string;
+  expectedStateToken: string;
+  rewindPosition: number;
+  newUserMessage: ChatMessage;
 }
 
 /**
- * Roll back a failed rewind attempt: delete any orphan messages inserted at
- * `position >= snapshot.position` and restore the snapshotted messages,
- * offloaded tool payloads, and conversation `updated_at` in one transaction.
+ * Atomically verify that a conversation has not changed since
+ * `expectedStateToken`, truncate messages at `position >= rewindPosition`, and
+ * insert `newUserMessage` in one SQLite transaction.
+ *
+ * Returns `true` if committed, or `false` (leaving the DB completely untouched)
+ * if the conversation was deleted or modified concurrently.
  */
-export function restoreMessagesSnapshot(db: SqliteDb, snapshot: RewindSnapshot): void {
-  const run = db.transaction(() => {
-    const convExists = db
-      .prepare('SELECT 1 FROM conversations WHERE id = ?')
-      .get(snapshot.conversationId);
-    if (!convExists) return;
-
-    db.prepare('DELETE FROM messages WHERE conversation_id = ? AND position >= ?')
-      .run(snapshot.conversationId, snapshot.position);
-
-    const insertMsg = db.prepare(`
-      INSERT INTO messages (
-        id, conversation_id, role, content, agent_id, run_id, agent_name,
-        events_json, started_at, ended_at, position, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const row of snapshot.messages) {
-      insertMsg.run(
-        row.id,
-        row.conversation_id,
-        row.role,
-        row.content,
-        row.agent_id,
-        row.run_id,
-        row.agent_name,
-        row.events_json,
-        row.started_at,
-        row.ended_at,
-        row.position,
-        row.created_at,
-      );
+export function commitRewindReplace(db: SqliteDb, opts: CommitRewindReplaceOptions): boolean {
+  const run = db.transaction((): boolean => {
+    const currentToken = getConversationStateToken(db, opts.conversationId);
+    if (currentToken === null || currentToken !== opts.expectedStateToken) {
+      return false;
     }
-
-    const insertPayload = db.prepare(
-      'INSERT OR IGNORE INTO tool_payloads (hash, data) VALUES (?, ?)',
-    );
-    const insertRef = db.prepare(
-      'INSERT INTO tool_payload_refs (message_id, position, hash) VALUES (?, ?, ?)',
-    );
-    for (const ref of snapshot.toolPayloads) {
-      insertPayload.run(ref.hash, ref.data);
-      insertRef.run(ref.message_id, ref.position, ref.hash);
-    }
-
-    if (snapshot.conversationUpdatedAt !== null) {
-      db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?')
-        .run(snapshot.conversationUpdatedAt, snapshot.conversationId);
-    }
+    deleteMessagesFromPosition(db, opts.conversationId, opts.rewindPosition);
+    upsertMessage(db, opts.conversationId, opts.newUserMessage);
+    return true;
   });
-  run();
+  return run();
 }
 
 /** List messages with position < `position` (i.e. the surviving history after a rewind). */

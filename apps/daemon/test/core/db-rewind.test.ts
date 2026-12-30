@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDatabase, openDatabase, upsertMessage, deleteConversation, createDesktopConversation, getRewindPoint, deleteMessagesFromPosition, listMessagesBefore, listMessages, truncateMessagesForRewind, restoreMessagesSnapshot } from '../../src/core/db.js';
+import { closeDatabase, openDatabase, upsertMessage, deleteConversation, createDesktopConversation, getRewindPoint, deleteMessagesFromPosition, listMessagesBefore, listMessages, getConversationStateToken, commitRewindReplace } from '../../src/core/db.js';
 import type { ChatMessage } from '@molio/contracts';
 
 function mkMsg(role: 'user' | 'assistant', content: string, runId?: string): ChatMessage {
@@ -78,7 +78,7 @@ describe('DB rewind helpers', () => {
     assert.equal(before[1]!.content, 'a1');
   });
 
-  it('truncateMessagesForRewind and restoreMessagesSnapshot preserve rows and offloaded tool payloads', () => {
+  it('commitRewindReplace atomically replaces on matching token and rejects stale token without mutating DB', () => {
     const conv = createDesktopConversation(db, 't');
     const big = 'P'.repeat(9_000);
     upsertMessage(db, conv.id, mkMsg('user', 'q1'));
@@ -88,20 +88,48 @@ describe('DB rewind helpers', () => {
       tools: [{ id: 'tool-big', name: 'Read', input: {}, status: 'done', result: big }],
     });
 
-    const snapshot = truncateMessagesForRewind(db, conv.id, 0);
-    assert.deepEqual(listMessages(db, conv.id), []);
-    // Simulate failed launch leaving an orphan user message before rollback.
-    upsertMessage(db, conv.id, mkMsg('user', 'orphan'));
+    const tokenBefore = getConversationStateToken(db, conv.id);
+    assert.ok(tokenBefore);
 
-    restoreMessagesSnapshot(db, snapshot);
+    // Concurrent write invalidates the token.
+    upsertMessage(db, conv.id, mkMsg('user', 'concurrent-q2'));
+    const staleCommitted = commitRewindReplace(db, {
+      conversationId: conv.id,
+      expectedStateToken: tokenBefore,
+      rewindPosition: 0,
+      newUserMessage: mkMsg('user', 'should-not-commit'),
+    });
+    assert.equal(staleCommitted, false);
+    const afterStale = listMessages(db, conv.id);
+    assert.deepEqual(afterStale.map((m) => m.id), ['user-q1', 'assistant-a1', 'user-concurrent-q2']);
+    assert.equal(afterStale[1]!.tools?.[0]?.result, big);
 
-    const restored = listMessages(db, conv.id);
-    assert.deepEqual(restored.map((m) => m.id), ['user-q1', 'assistant-a1']);
-    assert.equal(restored[1]!.tools?.[0]?.result, big);
+    // Fresh token commits truncate + insert atomically.
+    const freshToken = getConversationStateToken(db, conv.id)!;
+    const committed = commitRewindReplace(db, {
+      conversationId: conv.id,
+      expectedStateToken: freshToken,
+      rewindPosition: 2,
+      newUserMessage: mkMsg('user', 'replaced-q2'),
+    });
+    assert.equal(committed, true);
+    assert.deepEqual(
+      listMessages(db, conv.id).map((m) => m.id),
+      ['user-q1', 'assistant-a1', 'user-replaced-q2'],
+    );
 
-    // Safe no-op if conversation was deleted before rollback.
-    const snap2 = truncateMessagesForRewind(db, conv.id, 0);
+    // Deleted conversation returns false without throwing.
+    const tokenBeforeDelete = getConversationStateToken(db, conv.id)!;
     deleteConversation(db, conv.id);
-    assert.doesNotThrow(() => restoreMessagesSnapshot(db, snap2));
+    assert.equal(getConversationStateToken(db, conv.id), null);
+    assert.equal(
+      commitRewindReplace(db, {
+        conversationId: conv.id,
+        expectedStateToken: tokenBeforeDelete,
+        rewindPosition: 0,
+        newUserMessage: mkMsg('user', 'after-delete'),
+      }),
+      false,
+    );
   });
 });

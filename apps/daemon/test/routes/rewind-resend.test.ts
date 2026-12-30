@@ -7,36 +7,74 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import { conversationRoutes } from '../../src/routes/conversations.js';
+import { projectRoutes } from '../../src/routes/projects.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
-import { closeDatabase, openDatabase, upsertMessage, createDesktopConversation, listMessages, searchConversationIds } from '../../src/core/db.js';
+import {
+  closeDatabase,
+  openDatabase,
+  upsertMessage,
+  createProject,
+  createConversation,
+  createDesktopConversation,
+  listMessages,
+  searchConversationIds,
+} from '../../src/core/db.js';
 import type { ChatMessage, RewindResendResponse } from '@molio/contracts';
+
+type CreateRunOpts = {
+  agentId: string;
+  message: string;
+  conversationId?: string;
+  history?: ChatMessage[];
+  cwd?: string;
+  openUIVersion?: number;
+  model?: string;
+  onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void;
+};
 
 class MockRunManager {
   readonly calls: Array<{ op: string; agentId?: string; message?: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string }> = [];
   readonly cancelled: string[] = [];
+  readonly cancelReasons: Array<{ runId: string; reason?: string }> = [];
   createRunError: Error | null = null;
+  createRunImpl: ((opts: CreateRunOpts, defaultImpl: (opts: CreateRunOpts) => Promise<string>) => Promise<string>) | null = null;
+  waitForStopImpl: ((runId: string) => Promise<boolean>) | null = null;
   private terminal = new Set<string>();
   private contexts = new Map<string, { agentId: string; conversationId: string | null }>();
   /** Stored onTurnComplete callbacks for runs registered via registerDeferredRun. */
   private deferredCallbacks = new Map<string, (text: string, rid: string) => void>();
 
-  createRun(opts: { agentId: string; message: string; history?: ChatMessage[]; cwd?: string; openUIVersion?: number; model?: string; onTurnComplete?: (t: string, tools: NonNullable<ChatMessage['tools']>, r: string) => void }): Promise<string> {
+  private defaultCreateRun = (opts: CreateRunOpts): Promise<string> => {
     this.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message, history: opts.history, cwd: opts.cwd, model: opts.model, openUIVersion: opts.openUIVersion });
     if (this.createRunError) {
       return Promise.reject(this.createRunError);
     }
     const runId = `run-${this.calls.length}`;
-    this.contexts.set(runId, { agentId: opts.agentId, conversationId: null });
+    this.contexts.set(runId, { agentId: opts.agentId, conversationId: opts.conversationId ?? null });
     // simulate immediate turn completion → persist assistant reply
     opts.onTurnComplete?.(`reply-${this.calls.length}`, [], runId);
     return Promise.resolve(runId);
+  };
+
+  createRun(opts: CreateRunOpts): Promise<string> {
+    if (this.createRunImpl) {
+      return this.createRunImpl(opts, this.defaultCreateRun);
+    }
+    return this.defaultCreateRun(opts);
   }
   getRunContext(runId: string) { return this.contexts.get(runId) ?? null; }
-  async waitForStop() { return true; }
+  async waitForStop(runId: string) {
+    if (this.waitForStopImpl) return this.waitForStopImpl(runId);
+    return true;
+  }
   isTerminal(runId: string) { return this.terminal.has(runId); }
   // Mirrors the real RunManager.cancelRun after the Option A fix: cancelRun
   // synchronously marks the run terminal so isTerminal returns true immediately.
-  cancelRun(runId: string) { this.cancelled.push(runId); this.terminal.add(runId); }
+  cancelRun(runId: string, reason?: string) {
+    this.cancelled.push(runId);
+    this.cancelReasons.push({ runId, reason });
+    this.terminal.add(runId);
+  }
 
   /** Register a run whose onTurnComplete is NOT called immediately — mirrors a
    * real run that is still streaming when it gets cancelled. */
@@ -74,6 +112,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     runManager = new MockRunManager();
     app = new Hono();
     app.route('/api/conversations', conversationRoutes(db, runManager as unknown as Parameters<typeof conversationRoutes>[1], conversations));
+    app.route('/api/projects', projectRoutes(db));
   });
 
   afterEach(() => {
@@ -382,5 +421,365 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     // FTS stays in sync: original text searchable, failed orphan text absent.
     assert.deepEqual(searchConversationIds(db, 'q2-original-token'), [conv.id]);
     assert.deepEqual(searchConversationIds(db, 'orphan-replacement-token'), []);
+  });
+
+  it('[F1-a] preserves concurrent PUT message (with large tools) when suspended createRun fails', async () => {
+    const project = createProject(db, 'P-F1a');
+    const conv = createConversation(db, project.id, 'F1-a');
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1-orig'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1-orig', 'run-old'), agentId: 'claude' });
+
+    let releaseCreateRun!: (err: Error) => void;
+    let createRunEntered!: () => void;
+    const enteredPromise = new Promise<void>((r) => { createRunEntered = r; });
+
+    runManager.createRunImpl = (opts) => {
+      runManager.calls.push({ op: 'createRun', agentId: opts.agentId, message: opts.message });
+      createRunEntered();
+      return new Promise<string>((_resolve, reject) => {
+        releaseCreateRun = reject;
+      });
+    };
+
+    const rewindPromise = postRewind(conv.id, { newContent: 'failed-rewind-token', agentId: 'claude' });
+    await enteredPromise;
+
+    // Concurrent PUT succeeds while request A is suspended inside createRun.
+    const bigConcurrentOutput = 'C'.repeat(10_000);
+    const putRes = await app.request(
+      `/api/projects/${project.id}/conversations/${conv.id}/messages/concurrent-msg`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'concurrent-msg',
+          role: 'assistant',
+          content: 'concurrent-put-token',
+          timestamp: Date.now(),
+          agentId: 'claude',
+          tools: [{ id: 'tc-1', name: 'Bash', input: {}, status: 'done', result: bigConcurrentOutput }],
+        }),
+      },
+    );
+    assert.equal(putRes.status, 200);
+
+    // Now request A's createRun fails.
+    releaseCreateRun(new Error('spawn failed'));
+    const rewindRes = await rewindPromise;
+    assert.equal(rewindRes.status, 500);
+    assert.equal(rewindRes.body.error?.code, 'REWIND_FAILED');
+
+    // Both original Q&A AND concurrent PUT message (with offloaded tools & FTS) survive intact.
+    const msgs = listMessages(db, conv.id);
+    assert.deepEqual(
+      msgs.map((m) => ({ id: m.id, content: m.content })),
+      [
+        { id: 'user-q1-orig', content: 'q1-orig' },
+        { id: 'assistant-a1-orig', content: 'a1-orig' },
+        { id: 'concurrent-msg', content: 'concurrent-put-token' },
+      ],
+    );
+    assert.equal(msgs[2]?.tools?.[0]?.result, bigConcurrentOutput);
+    assert.deepEqual(searchConversationIds(db, 'concurrent-put-token'), [conv.id]);
+    assert.deepEqual(searchConversationIds(db, 'failed-rewind-token'), []);
+  });
+
+  it('[F1-b] preserves concurrent rewind-resend B when suspended A fails OR resolves late', async () => {
+    // Subcase 1: A suspended in createRun -> B completes rewind -> A fails with 500.
+    {
+      const conv = createDesktopConversation(db, 'F1-b-fail');
+      upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude' });
+      upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'claude' });
+
+      let rejectA!: (err: Error) => void;
+      let aEntered!: () => void;
+      const aEnteredPromise = new Promise<void>((r) => { aEntered = r; });
+
+      let firstCall = true;
+      runManager.createRunImpl = (opts, defaultImpl) => {
+        if (firstCall) {
+          firstCall = false;
+          aEntered();
+          return new Promise<string>((_res, rej) => { rejectA = rej; });
+        }
+        return defaultImpl(opts);
+      };
+
+      const reqA = postRewind(conv.id, { newContent: 'from-A-fail', agentId: 'claude' });
+      await aEnteredPromise;
+
+      const resB = await postRewind(conv.id, { newContent: 'from-B-winner', agentId: 'claude' });
+      assert.equal(resB.status, 200);
+
+      rejectA(new Error('A launch failed'));
+      const resA = await reqA;
+      assert.equal(resA.status, 500);
+      assert.equal(resA.body.error?.code, 'REWIND_FAILED');
+
+      assert.deepEqual(
+        listMessages(db, conv.id).map((m) => m.content),
+        ['from-B-winner', 'reply-1'],
+      );
+    }
+
+    // Subcase 2: A suspended in createRun -> B completes rewind -> A resolves late with 409 & cancels its run.
+    {
+      runManager = new MockRunManager();
+      app = new Hono();
+      app.route('/api/conversations', conversationRoutes(db, runManager as unknown as Parameters<typeof conversationRoutes>[1], conversations));
+      app.route('/api/projects', projectRoutes(db));
+
+      const conv = createDesktopConversation(db, 'F1-b-late');
+      upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude' });
+      upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'claude' });
+
+      let resolveA!: (runId: string) => void;
+      let aOnTurnComplete: CreateRunOpts['onTurnComplete'];
+      let aEntered!: () => void;
+      const aEnteredPromise = new Promise<void>((r) => { aEntered = r; });
+
+      let firstCall = true;
+      runManager.createRunImpl = (opts, defaultImpl) => {
+        if (firstCall) {
+          firstCall = false;
+          aOnTurnComplete = opts.onTurnComplete;
+          aEntered();
+          return new Promise<string>((res) => { resolveA = res; });
+        }
+        return defaultImpl(opts);
+      };
+
+      const reqA = postRewind(conv.id, { newContent: 'from-A-late', agentId: 'claude' });
+      await aEnteredPromise;
+
+      const resB = await postRewind(conv.id, { newContent: 'from-B-winner', agentId: 'claude' });
+      assert.equal(resB.status, 200);
+
+      // Even if A emits an early turn completion before resolving, conflict aborts & cancels run-A-late.
+      aOnTurnComplete?.('stale-A-reply', [], 'run-A-late');
+      resolveA('run-A-late');
+
+      const resA = await reqA;
+      assert.equal(resA.status, 409);
+      assert.equal(resA.body.error?.code, 'CONFLICT');
+      assert.ok(runManager.cancelled.includes('run-A-late'), 'conflicting late run must be cancelled');
+
+      // Late async onTurnComplete after abort must also be ignored.
+      aOnTurnComplete?.('very-late-A-reply', [], 'run-A-late');
+
+      assert.deepEqual(
+        listMessages(db, conv.id).map((m) => m.content),
+        ['from-B-winner', 'reply-1'],
+      );
+    }
+  });
+
+  it('[F2] does not release message IDs while createRun is pending (blocks cross-conversation hijacking with 409)', async () => {
+    const project = createProject(db, 'P-F2');
+    const convA = createConversation(db, project.id, 'Conv A');
+    const convB = createConversation(db, project.id, 'Conv B');
+
+    upsertMessage(db, convA.id, { ...mkMsg('user', 'qA'), agentId: 'claude' });
+    upsertMessage(db, convA.id, { id: 'msg-a-reply', role: 'assistant', content: 'original-A-reply', timestamp: Date.now(), agentId: 'claude', runId: 'run-a-old' });
+
+    let rejectA!: (err: Error) => void;
+    let aEntered!: () => void;
+    const aEnteredPromise = new Promise<void>((r) => { aEntered = r; });
+
+    runManager.createRunImpl = () => {
+      aEntered();
+      return new Promise<string>((_res, rej) => { rejectA = rej; });
+    };
+
+    const reqA = postRewind(convA.id, { newContent: 'qA-retry', agentId: 'claude' });
+    await aEnteredPromise;
+
+    // While A is suspended in createRun, Conv B tries to hijack A's assistant message ID.
+    const hijackRes = await app.request(
+      `/api/projects/${project.id}/conversations/${convB.id}/messages/msg-a-reply`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'msg-a-reply',
+          role: 'assistant',
+          content: 'hijacked-by-B',
+          timestamp: Date.now(),
+        }),
+      },
+    );
+    assert.equal(hijackRes.status, 409);
+    const hijackBody = await hijackRes.json() as { error?: { code: string } };
+    assert.equal(hijackBody.error?.code, 'CONFLICT');
+
+    // A fails cleanly with structured 500 REWIND_FAILED (no PK collision).
+    rejectA(new Error('backend unavailable'));
+    const resA = await reqA;
+    assert.equal(resA.status, 500);
+    assert.equal(resA.body.error?.code, 'REWIND_FAILED');
+
+    assert.deepEqual(
+      listMessages(db, convA.id).map((m) => ({ id: m.id, content: m.content })),
+      [
+        { id: 'user-qA', content: 'qA' },
+        { id: 'msg-a-reply', content: 'original-A-reply' },
+      ],
+    );
+    assert.deepEqual(listMessages(db, convB.id), []);
+  });
+
+  it('[F3] leaves zero orphan message when positions are non-contiguous [0, 2, 3] and createRun fails', async () => {
+    const conv = createDesktopConversation(db, 'F3');
+    upsertMessage(db, conv.id, { id: 'm-q1', role: 'user', content: 'Q1-token', timestamp: 1, agentId: 'claude' });
+    upsertMessage(db, conv.id, { id: 'm-a1', role: 'assistant', content: 'A1-token', timestamp: 2, agentId: 'claude', runId: 'run-1' });
+    upsertMessage(db, conv.id, { id: 'm-q2', role: 'user', content: 'Q2-token', timestamp: 3, agentId: 'claude' });
+    upsertMessage(db, conv.id, { id: 'm-a2', role: 'assistant', content: 'A2-token', timestamp: 4, agentId: 'claude', runId: 'run-2' });
+
+    // Delete A1 via route so positions become non-contiguous: [0, 2, 3].
+    const delRes = await app.request(`/api/conversations/${conv.id}/delete-messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: ['m-a1'] }),
+    });
+    assert.equal(delRes.status, 200);
+
+    const posBefore = db
+      .prepare('SELECT id, position FROM messages WHERE conversation_id = ? ORDER BY position ASC')
+      .all(conv.id);
+    assert.deepEqual(posBefore, [
+      { id: 'm-q1', position: 0 },
+      { id: 'm-q2', position: 2 },
+      { id: 'm-a2', position: 3 },
+    ]);
+
+    runManager.createRunError = new Error('boom on gap');
+    const { status, body } = await postRewind(conv.id, {
+      newContent: 'orphan-gap-token',
+      agentId: 'claude',
+    });
+    assert.equal(status, 500);
+    assert.equal(body.error?.code, 'REWIND_FAILED');
+
+    const posAfter = db
+      .prepare('SELECT id, position, content FROM messages WHERE conversation_id = ? ORDER BY position ASC')
+      .all(conv.id);
+    assert.deepEqual(posAfter, [
+      { id: 'm-q1', position: 0, content: 'Q1-token' },
+      { id: 'm-q2', position: 2, content: 'Q2-token' },
+      { id: 'm-a2', position: 3, content: 'A2-token' },
+    ]);
+    assert.deepEqual(searchConversationIds(db, 'Q2-token'), [conv.id]);
+    assert.deepEqual(searchConversationIds(db, 'orphan-gap-token'), []);
+  });
+
+  it('[F4] returns 409 CONFLICT without truncating when a concurrent PUT lands during waitForStop', async () => {
+    const project = createProject(db, 'P-F4');
+    const conv = createConversation(db, project.id, 'F4');
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-stopping'), agentId: 'claude' });
+    (runManager as unknown as { contexts: Map<string, unknown> }).contexts.set('run-stopping', {
+      agentId: 'claude',
+      conversationId: conv.id,
+    });
+
+    let releaseWait!: (stopped: boolean) => void;
+    let waitEntered!: () => void;
+    const waitEnteredPromise = new Promise<void>((r) => { waitEntered = r; });
+
+    runManager.waitForStopImpl = () => {
+      waitEntered();
+      return new Promise<boolean>((res) => { releaseWait = res; });
+    };
+
+    const rewindPromise = postRewind(conv.id, { newContent: 'q1-retry', agentId: 'claude' });
+    await waitEnteredPromise;
+
+    // Concurrent PUT arrives while rewind is suspended in waitForStop.
+    const putRes = await app.request(
+      `/api/projects/${project.id}/conversations/${conv.id}/messages/new-during-stop`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'new-during-stop',
+          role: 'user',
+          content: 'fresh-question-during-stop',
+          timestamp: Date.now(),
+        }),
+      },
+    );
+    assert.equal(putRes.status, 200);
+
+    releaseWait(true);
+    const rewindRes = await rewindPromise;
+    assert.equal(rewindRes.status, 409);
+    assert.equal(rewindRes.body.error?.code, 'CONFLICT');
+    assert.equal(runManager.calls.length, 0, 'createRun must not be called after conflict');
+
+    assert.deepEqual(
+      listMessages(db, conv.id).map((m) => ({ id: m.id, content: m.content })),
+      [
+        { id: 'user-q1', content: 'q1' },
+        { id: 'assistant-a1', content: 'a1' },
+        { id: 'new-during-stop', content: 'fresh-question-during-stop' },
+      ],
+    );
+  });
+
+  it('[F5] does not cancel a run belonging to another conversation', async () => {
+    const convA = createDesktopConversation(db, 'Conv A');
+    const convB = createDesktopConversation(db, 'Conv B');
+
+    upsertMessage(db, convA.id, { ...mkMsg('user', 'qA'), agentId: 'claude' });
+    // Assistant message in Conv A carries a runId owned by Conv B.
+    upsertMessage(db, convA.id, { ...mkMsg('assistant', 'aA', 'run-owned-by-B'), agentId: 'claude' });
+    (runManager as unknown as { contexts: Map<string, unknown> }).contexts.set('run-owned-by-B', {
+      agentId: 'claude',
+      conversationId: convB.id,
+    });
+
+    const { status } = await postRewind(convA.id, { newContent: 'qA-new', agentId: 'claude' });
+    assert.equal(status, 200);
+    assert.deepEqual(runManager.cancelled, [], 'must never cancel a run owned by Conv B');
+    assert.equal(runManager.isTerminal('run-owned-by-B'), false);
+  });
+
+  it('buffers synchronous/early onTurnComplete inside createRun so committed order is strictly user then assistant', async () => {
+    const conv = createDesktopConversation(db, 'Early-onTurnComplete');
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q1'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a1', 'run-old'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('user', 'q2-old'), agentId: 'claude' });
+    upsertMessage(db, conv.id, { ...mkMsg('assistant', 'a2-old', 'run-old'), agentId: 'claude' });
+
+    let dbSnapshotInsideCreateRun: string[] = [];
+    runManager.createRunImpl = (opts) => {
+      // Prove DB has NOT been mutated before createRun resolves.
+      dbSnapshotInsideCreateRun = listMessages(db, conv.id).map((m) => m.content);
+      // Fire onTurnComplete synchronously BEFORE returning runId.
+      opts.onTurnComplete?.('early-sync-reply', [
+        { id: 't1', name: 'Read', input: {}, status: 'done', result: 'ok' },
+      ], 'run-early');
+      return Promise.resolve('run-early');
+    };
+
+    const { status, body } = await postRewind(conv.id, { newContent: 'q2-new', agentId: 'claude' });
+    assert.equal(status, 200);
+    assert.equal(body.runId, 'run-early');
+    assert.deepEqual(dbSnapshotInsideCreateRun, ['q1', 'a1', 'q2-old', 'a2-old']);
+
+    const rows = db
+      .prepare('SELECT role, content, position, run_id FROM messages WHERE conversation_id = ? ORDER BY position ASC')
+      .all(conv.id) as Array<{ role: string; content: string; position: number; run_id: string | null }>;
+    assert.deepEqual(
+      rows.map((r) => ({ role: r.role, content: r.content, run_id: r.run_id })),
+      [
+        { role: 'user', content: 'q1', run_id: null },
+        { role: 'assistant', content: 'a1', run_id: 'run-old' },
+        { role: 'user', content: 'q2-new', run_id: null },
+        { role: 'assistant', content: 'early-sync-reply', run_id: 'run-early' },
+      ],
+    );
+    assert.ok(rows[2]!.position < rows[3]!.position, 'new user message must strictly precede early assistant reply');
+    assert.equal(listMessages(db, conv.id)[3]?.tools?.[0]?.result, 'ok');
   });
 });
