@@ -1,3 +1,7 @@
+/**
+ * @area navigation
+ * @priority P1
+ */
 import { test, expect } from '@playwright/test';
 import { gotoHome } from './helpers/navigation';
 import { mockAgent } from './helpers/mock-sse';
