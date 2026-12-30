@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ChatMessage, Conversation } from '@molio/contracts';
 import {
+  bindUserMessageRun,
   closeConversation,
   createDesktopConversation,
   createExternalConversation,
   getConversation,
   getConversationByExternalSession,
+  getLatestUserTurn,
   listMessages,
   upsertMessage,
 } from '../db.js';
@@ -57,6 +59,23 @@ export class ConversationService {
   appendMessage(conversationId: string, message: ChatMessage): ChatMessage {
     upsertMessage(this.db, conversationId, message);
     return message;
+  }
+
+  bindUserMessageRun(conversationId: string, questionId: string, runId: string): boolean {
+    return bindUserMessageRun(this.db, conversationId, questionId, runId);
+  }
+
+  /** The first prompt can be saved before createRun assigns an id. Later
+   * prompts on a multi-turn process carry that same run id. Test ownership
+   * and append atomically so a rewind cannot interleave with a late reply. */
+  appendReplyIfCurrent(conversationId: string, questionId: string, reply: ChatMessage): void {
+    this.db.transaction(() => {
+      const question = getLatestUserTurn(this.db, conversationId);
+      if (!question) return;
+      const current = question.runId ? question.runId === reply.runId : question.id === questionId;
+      if (!current) return;
+      this.appendMessage(conversationId, reply);
+    })();
   }
 
   appendAssistantMessage(

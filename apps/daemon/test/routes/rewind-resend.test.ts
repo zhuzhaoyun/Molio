@@ -4,11 +4,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Hono } from 'hono';
 import Database from 'better-sqlite3';
 import { conversationRoutes } from '../../src/routes/conversations.js';
+import { runsRoutes } from '../../src/routes/runs.js';
 import { projectRoutes } from '../../src/routes/projects.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
+import { RunManager } from '../../src/core/RunManager.js';
+import { startConversationRun } from '../../src/core/conversations/run-starter.js';
 import {
   closeDatabase,
   openDatabase,
@@ -130,6 +134,127 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
     });
     return { status: res.status, body: await res.json() as RewindResendResponse & { error?: { code: string; message: string } } };
   }
+
+  async function withFakeRuntime(agentId: 'claude' | 'dsh', test: (manager: RunManager) => Promise<void>) {
+    const oldEnv = { ...process.env };
+    const fixture = agentId === 'claude' ? 'fake-claude' : 'fake-dsh-acp';
+    const binary = join(process.cwd(), 'test/fixtures/fake-agents', fixture + (process.platform === 'win32' ? '.cmd' : '.mjs'));
+    process.env.MOLIO_DATA_DIR = dir;
+    process.env[agentId.toUpperCase() + '_BIN'] = binary;
+    process.env.MOLIO_ACP_IDLE_TIMEOUT_MS = '5000';
+    const manager = new RunManager();
+    try {
+      app = new Hono();
+      app.route('/api/conversations', conversationRoutes(db, manager, conversations));
+      app.route('/api/runs', runsRoutes(db, manager, conversations));
+      await test(manager);
+    } finally {
+      manager.cancelAll();
+      process.env = oldEnv;
+    }
+  }
+
+  for (const agentId of ['claude', 'dsh'] as const) {
+    it(`preserves history when ${agentId} fails asynchronously during startup`, async () => {
+      const conv = createDesktopConversation(db, 'original');
+      upsertMessage(db, conv.id, mkMsg('user', 'question'));
+      upsertMessage(db, conv.id, mkMsg('assistant', 'answer', 'previous'));
+      const before = listMessages(db, conv.id);
+      await withFakeRuntime(agentId, async manager => {
+        process.env.FAKE_DSH_MODEL_MISSING = '1';
+        const { status, body } = await postRewind(conv.id, {
+          newContent: 'replacement', agentId,
+          // Invalid cwd produces an async spawn error. ACP fails later, at model selection.
+          ...(agentId === 'claude' ? { cwd: join(dir, 'missing') } : { cwd: dir, model: 'deepseek-v4-pro' }),
+        });
+        assert.equal(status, 500);
+        assert.equal(body.error?.code, 'REWIND_FAILED');
+        assert.match(body.error!.message, agentId === 'claude' ? /ENOENT|spawn/i : /not available/);
+        assert.deepEqual(listMessages(db, conv.id), before);
+        assert.equal(manager.getActiveRunCount(), 0);
+      });
+    });
+  }
+
+  it('accepts later turns on the same process after a successful rewind', async () => {
+    const conv = createDesktopConversation(db, 't');
+    upsertMessage(db, conv.id, mkMsg('user', 'original'));
+    await withFakeRuntime('claude', async manager => {
+      process.env.FAKE_CLAUDE_MULTI_TURN = '1';
+      const { status, body } = await postRewind(conv.id, { newContent: 'edit', agentId: 'claude', cwd: dir });
+      assert.equal(status, 200);
+      const waitForMessages = async (count: number) => {
+        const deadline = Date.now() + 6000;
+        while (listMessages(db, conv.id).length < count && Date.now() < deadline) await delay(20);
+        assert.equal(listMessages(db, conv.id).length, count);
+      };
+      await waitForMessages(2);
+      assert.equal(manager.canAcceptMessage(body.runId), true);
+      const response = await app.request('/api/runs/' + body.runId + '/messages', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'follow up' }),
+      });
+      assert.equal(response.status, 200);
+      await waitForMessages(4);
+      assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['edit', 'Reply #1', 'follow up', 'Reply #2']);
+    });
+  });
+
+  for (const lateFirst of [true, false]) {
+    it(`keeps only the current reply when a second edit precedes the first reply (lateFirst=${lateFirst})`, async () => {
+      const conv = createDesktopConversation(db, 't');
+      upsertMessage(db, conv.id, mkMsg('user', 'original'));
+      runManager.createRunImpl = async opts => {
+        const rid = 'pending-' + opts.message;
+        runManager.registerDeferredRun(rid, { agentId: opts.agentId, conversationId: conv.id },
+          (text, id) => opts.onTurnComplete?.(text, [], id));
+        return rid;
+      };
+      const first = await postRewind(conv.id, { newContent: 'first', agentId: 'claude' });
+      const second = await postRewind(conv.id, { newContent: 'second', agentId: 'claude' });
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      // Even if a transport delivers an old callback before acknowledging cancellation,
+      // the replaced question must no longer authorize a database write.
+      runManager.isTerminal = () => false;
+      const order = lateFirst ? [second, first] : [first, second];
+      for (const { body } of order) runManager.triggerDeferredTurnEnd(body.runId, 'reply to ' + body.runId);
+      assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['second', 'reply to pending-second']);
+      assert.deepEqual(runManager.cancelled, [first.body.runId]);
+      assert.deepEqual(runManager.waitedForStop, [first.body.runId]);
+    });
+  }
+
+  it('drops an in-flight ordinary reply when the first edit replaces its question', async () => {
+    const conv = createDesktopConversation(db, 't');
+    runManager.createRunImpl = async opts => {
+      runManager.registerDeferredRun('original', { agentId: opts.agentId, conversationId: conv.id },
+        (text, rid) => opts.onTurnComplete?.(text, [], rid));
+      return 'original';
+    };
+    await startConversationRun(conversations, runManager as unknown as RunManager,
+      { agentId: 'claude', message: 'original', conversationId: conv.id });
+    runManager.createRunImpl = null;
+    const edit = await postRewind(conv.id, { newContent: 'edited', agentId: 'claude' });
+    assert.equal(edit.status, 200);
+    runManager.triggerDeferredTurnEnd('original', 'stale');
+    assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['edited', 'reply-1']);
+    assert.deepEqual(runManager.cancelled, ['original']);
+  });
+
+  it('cancels a fresh run if its question was replaced during creation', async () => {
+    const conv = createDesktopConversation(db, 't');
+    let resolveRun!: (id: string) => void;
+    runManager.createRunImpl = () => new Promise(resolve => { resolveRun = resolve; });
+    const pending = startConversationRun(conversations, runManager as unknown as RunManager,
+      { agentId: 'claude', message: 'original', conversationId: conv.id });
+    runManager.createRunImpl = null;
+    const edit = await postRewind(conv.id, { newContent: 'edited', agentId: 'claude' });
+    assert.equal(edit.status, 200);
+    resolveRun('superseded');
+    await assert.rejects(pending, /replaced/);
+    assert.deepEqual(runManager.cancelled, ['superseded']);
+    assert.deepEqual(listMessages(db, conv.id).map(m => m.content), ['edited', 'reply-1']);
+  });
 
   it('truncates from last user message and starts a new run with surviving history', async () => {
     const conv = createDesktopConversation(db, 't');
@@ -849,7 +974,7 @@ describe('POST /api/conversations/:id/rewind-resend', () => {
       [
         { role: 'user', content: 'q1', run_id: null },
         { role: 'assistant', content: 'a1', run_id: 'run-old' },
-        { role: 'user', content: 'q2-new', run_id: null },
+        { role: 'user', content: 'q2-new', run_id: 'run-early' },
         { role: 'assistant', content: 'early-sync-reply', run_id: 'run-early' },
       ],
     );

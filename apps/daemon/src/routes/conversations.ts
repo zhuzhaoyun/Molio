@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import { getAgentDef } from '../core/runtimes/registry.js';
 import { assertPermissionSupported } from '../core/runtimes/permission.js';
 import type { PermissionUnsupported } from '../core/runtimes/permission.js';
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import type { ChatMessage, RewindResendRequest, DeleteMessagesRequest, UpdateConversationRequest, BatchDeleteConversationsRequest } from '@molio/contracts';
@@ -101,8 +101,8 @@ export function conversationRoutes(
 
   // POST /api/conversations/:id/rewind-resend — regenerate or edit-and-resend
   // the last user message. Server-side locates the rewind point (last user msg
-  // position), cancels any live run, truncates, and starts a fresh run with the
-  // surviving history.
+  // position), stops its run, then starts a new one with the surviving history.
+  // Only replace the tail once the replacement process or ACP session is ready.
   app.post('/:id/rewind-resend', async (c) => {
     const convId = c.req.param('id');
     const parsed = await parseJsonRecord(c);
@@ -205,6 +205,7 @@ export function conversationRoutes(
     // optimistic-concurrency replace commits.
     const history = listMessagesBefore(db, convId, point.position);
     const trimmedContent = body.newContent.trim();
+    const questionId = randomUUID();
 
     type DeferredReply = {
       text: string;
@@ -221,7 +222,7 @@ export function conversationRoutes(
     ): void => {
       if (runManager.isTerminal(rid)) return;
       if (!text && tools.length === 0) return;
-      conversations.appendMessage(convId, {
+      conversations.appendReplyIfCurrent(convId, questionId, {
         id: randomUUID(),
         role: 'assistant',
         content: text,
@@ -236,6 +237,7 @@ export function conversationRoutes(
     try {
       runId = await runManager.createRun({
         agentId,
+        waitForStart: true,
         message: trimmedContent,
         conversationId: convId,
         history,
@@ -261,11 +263,12 @@ export function conversationRoutes(
     }
 
     const newUserMessage: ChatMessage = {
-      id: randomUUID(),
+      id: questionId,
       role: 'user',
       content: trimmedContent,
       timestamp: Date.now(),
       agentId,
+      runId,
     };
 
     let committed: boolean;

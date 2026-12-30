@@ -150,6 +150,7 @@ export function runsRoutes(
           content: body.message,
           timestamp: Date.now(),
           agentId: runContext.agentId,
+          runId,
         });
       }
       // onTurnComplete callback was registered during createRun() and

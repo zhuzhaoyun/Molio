@@ -14,10 +14,8 @@ export interface StartRunOptions {
 }
 
 /**
- * Shared "start a run inside an existing conversation" logic used by both
- * `POST /api/runs` (fresh turn) and `POST /api/conversations/:id/rewind-resend`
- * (regenerate/edit). Appends the user message and creates the run with an
- * onTurnComplete that persists the assistant reply.
+ * Start a fresh turn for POST /api/runs. Rewinds defer their replacement
+ * until startup succeeds. Both paths guard against stale replies.
  *
  * Wiki retrieval is NOT injected here: it lives in the on-demand `wiki-query`
  * skill (triggered by the vault's .claude/CLAUDE.md rule + the KB qa panel),
@@ -29,8 +27,9 @@ export async function startConversationRun(
   runManager: RunManager,
   opts: StartRunOptions,
 ): Promise<string> {
+  const questionId = randomUUID();
   conversations.appendMessage(opts.conversationId, {
-    id: randomUUID(),
+    id: questionId,
     role: 'user',
     content: opts.message,
     timestamp: Date.now(),
@@ -40,7 +39,7 @@ export async function startConversationRun(
   const conversationId = opts.conversationId;
   const agentId = opts.agentId;
 
-  return runManager.createRun({
+  const runId = await runManager.createRun({
     agentId,
     message: opts.message,
     model: opts.model,
@@ -58,7 +57,7 @@ export async function startConversationRun(
       // Tool-only turns persist too — a turn that wrote files but produced no
       // prose still deserves its process record in history reload.
       if (!text && tools.length === 0) return;
-      conversations.appendMessage(conversationId, {
+      conversations.appendReplyIfCurrent(conversationId, questionId, {
         id: randomUUID(),
         role: 'assistant',
         content: text,
@@ -69,4 +68,16 @@ export async function startConversationRun(
       });
     },
   });
+
+  // Rewind can win the race while createRun is resolving the CLI. Never
+  // resurrect its deleted question or leave an unowned process running.
+  try {
+    if (!conversations.bindUserMessageRun(conversationId, questionId, runId)) {
+      throw new Error('Question was replaced during startup');
+    }
+  } catch (err) {
+    runManager.cancelRun(runId, 'conversation:question-unavailable');
+    throw err;
+  }
+  return runId;
 }

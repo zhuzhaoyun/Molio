@@ -863,23 +863,34 @@ export function listMessages(db: SqliteDb, conversationId: string): ChatMessage[
   return rows.map(row => rowToMessage(db, row));
 }
 
+/** Associate the run after async creation without re-inserting a deleted question. */
+export function bindUserMessageRun(db: SqliteDb, conversationId: string, messageId: string, runId: string): boolean {
+  return db.prepare(
+    "UPDATE messages SET run_id = ? WHERE conversation_id = ? AND id = ? AND role = 'user' AND run_id IS NULL",
+  ).run(runId, conversationId, messageId).changes === 1;
+}
+
+export function getLatestUserTurn(db: SqliteDb, conversationId: string) {
+  return db.prepare(
+    "SELECT id, position, run_id AS runId FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY position DESC LIMIT 1",
+  ).get(conversationId) as { id: string; position: number; runId: string | null } | undefined;
+}
+
 /**
  * Find the rewind point for regenerate/edit: the position of the last user
- * message, plus the run_id of the most recent assistant message after it
- * (the conversation's currently-active run, if any).
+ * message and its active run. A replacement or follow-up can still be
+ * awaiting its first reply when another edit arrives.
  */
 export function getRewindPoint(
   db: SqliteDb,
   conversationId: string,
 ): { position: number; activeRunId: string | null } | null {
-  const userRow = db.prepare(
-    "SELECT position FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY position DESC LIMIT 1",
-  ).get(conversationId) as { position: number } | undefined;
+  const userRow = getLatestUserTurn(db, conversationId);
   if (!userRow) return null;
   const assistantRow = db.prepare(
     "SELECT run_id FROM messages WHERE conversation_id = ? AND position > ? AND role = 'assistant' ORDER BY position DESC LIMIT 1",
   ).get(conversationId, userRow.position) as { run_id: string | null } | undefined;
-  return { position: userRow.position, activeRunId: assistantRow?.run_id ?? null };
+  return { position: userRow.position, activeRunId: assistantRow?.run_id ?? userRow.runId };
 }
 
 export class MessageOwnershipError extends Error {
