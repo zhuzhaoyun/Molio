@@ -9,7 +9,12 @@ import {
   DARK_THEME,
   resolveTheme,
   getThemeColors,
+  NODE_TYPE_COLORS,
+  NODE_TYPE_GROUP_COLORS,
+  NODE_TYPE_GROUP_LABEL,
+  NODE_TYPE_GROUP_ORDER,
   NODE_TYPE_LABELS,
+  nodeTypeGroup,
   type ForceParams,
   type GraphSettings,
   type ThemeColors,
@@ -45,6 +50,7 @@ describe('DEFAULT_SETTINGS', () => {
     assert.strictEqual(DEFAULT_SETTINGS.showDeadLinks, true);
     assert.deepStrictEqual(DEFAULT_SETTINGS.visibleTypes, []);
     assert.strictEqual(DEFAULT_SETTINGS.globalView, 'trunk', '默认枝干（设计 §4.2）');
+    assert.strictEqual(DEFAULT_SETTINGS.colorBy, 'type', '默认按类型着色');
   });
 
   it('should have a deep copy of DEFAULT_FORCE_PARAMS', () => {
@@ -176,6 +182,17 @@ describe('migrateSettings', () => {
     const s = migrateSettings({ version: 7, globalView: 'full' } as Partial<GraphSettings>);
     assert.strictEqual(s.globalView, 'full');
   });
+
+  it('新安装、旧配置及非法值默认按类型着色，保留显式选择', () => {
+    assert.strictEqual(defaultSettings().colorBy, 'type');
+    assert.strictEqual(migrateSettings({ version: 7 } as Partial<GraphSettings>).colorBy, 'type');
+    assert.strictEqual(
+      migrateSettings({ version: 7, colorBy: 'invalid' as unknown as GraphSettings['colorBy'] }).colorBy,
+      'type',
+    );
+    assert.strictEqual(migrateSettings({ version: 7, colorBy: 'type' }).colorBy, 'type');
+    assert.strictEqual(migrateSettings({ version: 7, colorBy: 'community' }).colorBy, 'community');
+  });
 });
 
 // ── Themes ──
@@ -279,5 +296,40 @@ describe('NODE_TYPE_LABELS', () => {
     assert.strictEqual(NODE_TYPE_LABELS['document'], NODE_TYPE_LABELS['wiki']);
     assert.strictEqual(NODE_TYPE_LABELS['concept'], NODE_TYPE_LABELS['entity']);
     assert.strictEqual(NODE_TYPE_LABELS['comparison'], NODE_TYPE_LABELS['question']);
+  });
+});
+
+describe('NODE_TYPE_COLORS single source of truth', () => {
+  it('derives every subtype color and label from its semantic group', () => {
+    for (const [type, color] of Object.entries(NODE_TYPE_COLORS)) {
+      const group = nodeTypeGroup(type);
+      assert.strictEqual(
+        color,
+        NODE_TYPE_GROUP_COLORS[group],
+        `NODE_TYPE_COLORS.${type} (${color}) should match NODE_TYPE_GROUP_COLORS.${group} (${NODE_TYPE_GROUP_COLORS[group]})`,
+      );
+      assert.strictEqual(
+        NODE_TYPE_LABELS[type],
+        NODE_TYPE_GROUP_LABEL[group],
+        `NODE_TYPE_LABELS.${type} should match NODE_TYPE_GROUP_LABEL.${group}`,
+      );
+    }
+    assert.strictEqual(NODE_TYPE_COLORS['wiki'], NODE_TYPE_GROUP_COLORS.document);
+  });
+
+  it('matches Wiki overview/session pages to documents and handles arbitrary frontmatter types', () => {
+    for (const type of ['overview', 'session']) {
+      assert.equal(nodeTypeGroup(type), 'document');
+      assert.equal(NODE_TYPE_COLORS[type], NODE_TYPE_COLORS.document);
+    }
+    for (const type of ['custom', 'constructor', '__proto__']) {
+      assert.equal(nodeTypeGroup(type), 'other');
+    }
+  });
+
+  it('includes other group in NODE_TYPE_GROUP_ORDER with matching color and label', () => {
+    assert.ok(NODE_TYPE_GROUP_ORDER.includes('other'));
+    assert.ok(NODE_TYPE_GROUP_COLORS.other.length > 0);
+    assert.ok(NODE_TYPE_GROUP_LABEL.other.length > 0);
   });
 });

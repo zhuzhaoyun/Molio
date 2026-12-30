@@ -1,22 +1,24 @@
 # Molio — 让你的积累，在 AI 时代持续产生价值
 
-本地优先应用：把 AI runtime（Codex / Codex 等）接到你的本地知识库上，AI 读你的积累做研究、写作、问答，产出回写入库、沉淀为资产；排版与多平台发布只是产出出口之一。
+本地优先应用：把 AI runtime（Claude Code / Codex 等）接到你的本地知识库上，AI 读你的积累做研究、写作、问答，产出回写入库、沉淀为资产；排版与多平台发布只是产出出口之一。
 1. 管理本地知识库（类 Obsidian + LLM Wiki），支持 weknora 知识库
-2. 调用 Codex / Codex 等 AI runtime 基于知识库做研究、写作、咨询等
+2. 调用 Claude Code / Codex 等 AI runtime 基于知识库做研究、写作、咨询等
 3. 产出可经 doocs/md 排版、doocs/cose 多平台发布（出口之一）
 
 ## Project Structure (pnpm Monorepo)
 
-> 各子包详细说明见各自 `AGENTS.md` 文件。
+> 各子包详细说明见各自 `AGENTS.md`（与同目录 `CLAUDE.md` 同源）。
 
 ```
 packages/
   contracts/    @molio/contracts  — shared types (AgentEvent, RunInfo, API types, SSE, auth)
+  dsh-plugin-molio/  dsh-plugin-molio — DeepSeek Harness (dsh) 插件：知识库、图谱、资源市场和对话引用，独立发布 npm
 apps/
   daemon/       @molio/daemon    — Hono HTTP server, RunManager, SSE transport (→ apps/daemon/AGENTS.md)
   web/          @molio/web       — Vite + React web UI, consuming daemon SSE (→ apps/web/AGENTS.md)
   desktop/      @molio/desktop   — Electron shell (→ apps/desktop/AGENTS.md)
   cloud/        @molio/cloud     — 云端认证服务（用户模块；邮箱验证码登录，独立部署，不进应用镜像）(→ apps/cloud/AGENTS.md)
+  cli/          @molio/cli       — 知识库能力 CLI（支持读写与离线本地回退）+ MCP server（只读 + 问答），供 WorkBuddy/千问等外部桌面 agent 调用 (→ apps/cli/AGENTS.md)
 ```
 
 ## Build & Dev Commands
@@ -28,8 +30,8 @@ pnpm dev:web      # web only
 pnpm dev:desktop  # daemon + web + electron (需确保 5173/3100 端口未被占用)
 pnpm dev:cloud    # cloud auth service only (tsx :3200, 无 DATABASE_URL 自动内存模式)
 pnpm build        # build all packages
-pnpm test         # run cloud + daemon + desktop tests (node:test)
-pnpm test:e2e     # run web E2E tests (Playwright, 需先 pnpm dev)
+pnpm test         # run cloud + daemon + desktop + web tests (node:test)
+pnpm test:e2e     # run web E2E tests (Playwright, 服务自动拉起+端口自动平移)
 pnpm typecheck    # typecheck all packages
 ```
 
@@ -45,7 +47,7 @@ pnpm package        # 完整打包
 
 ### Docker / NAS 一键部署
 
-自建 Web 服务（单容器：daemon + web + Codex CLI，amd64/arm64）相关文件：
+自建 Web 服务（单容器：daemon + web + Claude Code CLI，amd64/arm64）相关文件：
 
 - `install.sh` — 一键安装脚本（`curl ... | bash`），自包含 docker-compose.yml 与 .env 模板，运行时仅拉镜像
 - `docker-compose.yml` — ACR 镜像 + volume + env_file 配置
@@ -70,6 +72,14 @@ pnpm package        # 完整打包
 >
 > 同理，`script/install.sh` 也是手动上传的——**改了 `install.sh` 必须同步上传 OSS**，否则客户一键命令装的还是旧版。
 
+> **OSS 向量模型兜底腿**（`oss://molio-releases/models/`，手动上传，CI 不管；切片③ 镜像链 ModelScope → hf-mirror → OSS 的第三腿）：
+>
+> | 目录（revision 钉死） | 内容 | 字节数校验 |
+> |---|---|---|
+> | `models/Xenova/bge-small-zh-v1.5/75c43b069aac4d136ba6bc1122f995fedcfd2781/` | `config.json`(716B) / `tokenizer_config.json`(367B) / `tokenizer.json`(439,125B) / `onnx/model_quantized.onnx`(24,010,842B) | 上传后 `curl -sI` 逐一核对 Content-Length；读权限与 `deps/` 一致（匿名 GET 可读） |
+>
+> 本地文件源：`~/.molio/models/Xenova/bge-small-zh-v1.5/`（下载器字节级校验过的同一份）。`onnx/` 是嵌套 key，不是目录结构缺失。
+
 ## Chrome 扩展同步打开协议
 
 Molio Chrome 扩展保存剪藏时通过 `molio://` 唤起桌面端。协议约定：
@@ -80,9 +90,18 @@ Molio Chrome 扩展保存剪藏时通过 `molio://` 唤起桌面端。协议约�
 
 桌面端只负责解析协议并导航到 `/knowledge?...`；Web 端负责等待目标 vault 的文件树加载完成，再选中文件。扩展可能先发出文件打开意图再完成写入，因此 Web 端文件读取允许一次短重试。改这条链路时要同时检查 `molio-connect/background.js`、`apps/desktop/src/main.js`、`apps/web/src/components/kb/KnowledgeBasePage.tsx` 和 `apps/web/src/hooks/useKnowledge.ts`。
 
+主进程按「渲染进程就绪标志」在两条投递路径间二选一：**就绪 → 页内 IPC**（React Router 跳转，不重载、不丢状态）；**未就绪 → 整页 `loadURL` 兜底**（冷启动 / daemon 错误页 / 渲染进程已死）。因此**该标志的清除条件是这条链路的命门**：只允许被「主框架 + 非同文档」的真实文档替换（`did-start-navigation` 的 `isMainFrame && !isSameDocument`）、窗口关闭、渲染进程崩溃清除。
+
+**不要用 `did-start-loading` 清标志**。2026-09-28 实测（Electron 40，真实 app 端到端）：该事件只被**导航**触发——主框架同文档（pushState / replaceState / hash）与**子框架（iframe / 任何 subframe 导航）**都会触发，而图片、`fetch`、XHR 不会。恢复侧只有一条路：Web 端 `App.tsx` 的上报 effect 依赖 `navigate`，**每次路由变化**才重发一次就绪。于是这两类误清后果完全不同：
+
+- 同文档路由跳转：误清后约 25ms 就被下一次路由变化恢复（实测 `CLEARED → RESTORED` 成对出现），窗口极窄；
+- **子框架导航：不产生 location 变化，没有任何东西会恢复它** —— 标志从此永久为 false，直到用户下一次路由跳转。此后**每一次**剪藏都退化成整页重载：React 树被销毁、正在流式输出的回复从界面消失、run 变孤儿继续跑（用户 2026-09 的真实报障即此，日志里 10 次 `molio://open` 有 8 次 `renderer not ready`）。
+
+规则与回归测试见 `apps/desktop/src/renderer-readiness.js` 与 `apps/desktop/test/clip-open-navigation.test.js`（含「子框架加载不得清标志」的用例）。
+
 ## Runtime Context Loading
 
-Agent CLI（Codex、Codex 等）通过 `cwd` 参数加载项目上下文。spawn 进程时设置 `cwd` 为项目的 `localPath`，agent CLI 会自动读取该目录下的 `AGENTS.md`、`.Codex/` 配置、以及所有 markdown 文件。
+Agent CLI（Claude Code、Codex 等）通过 `cwd` 参数加载项目上下文。spawn 进程时设置 `cwd` 为项目的 `localPath`，所用运行时会自动读取该目录下的对应引导与配置文件（如 Claude Code 读取 `CLAUDE.md` 与 `.claude/`，Codex 等跨工具运行时读取 `AGENTS.md`）以及所有 markdown 文件。
 
 **实现方式**（`apps/daemon/src/core/RunManager.ts`）：
 ```typescript
@@ -93,7 +112,7 @@ const child = spawn(binary, args, {
 
 **Web UI 传参**：创建 run 时，从当前 project 取出 `localPath` 作为 `cwd` 传给 daemon API（`POST /api/runs`）。
 
-**不要做的事**：不要动态生成上下文文件到隔离目录。用户的项目目录已经有完整的 `AGENTS.md` 和文档结构，直接 `cd` 到那里就行。
+**不要做的事**：不要动态生成上下文文件到隔离目录。用户的项目目录已经有完整的 `CLAUDE.md` / `AGENTS.md` 和文档结构，直接 `cd` 到那里就行。
 
 ## 错误驱动测试 (Error-Driven Testing)
 
@@ -124,11 +143,11 @@ const child = spawn(binary, args, {
 
 **核心原则**：WebUI first，Electron 只是壳。E2E 直接测 web 层。
 
-- 使用 Playwright 对 `http://localhost:5173` 进行测试
-- 前置条件：`pnpm dev`（daemon + web 同时运行）
+- 使用 Playwright 测试（默认 `http://localhost:5173`；端口被其他无关服务占用时自动平移，见 apps/web/e2e/helpers/ports.ts）
+- 前置条件：无（webServer 自动拉起 daemon/web/cloud/mock-oss，无需先 pnpm dev）
 - 常用命令：`npx playwright test` / `--ui` / `--debug` / `--headed` / `-g "test name"`
 - 定位策略：优先 `data-testid`，其次 CSS class，不依赖文本内容
-- 编写规范见 `apps/web/AGENTS.md`
+- 编写规范见 `apps/web/CLAUDE.md`
 
 ### UI 改动与 E2E 同步（强制规则）
 
@@ -144,12 +163,12 @@ const child = spawn(binary, args, {
 触及以下文件的 PR 必须运行全量 E2E 并确认全绿：
 
 ```
-apps/web/src/components/HomePage.tsx, ChatComposer.tsx, UserMessage.tsx,
-  AssistantMessage.tsx, ThinkingBlock.tsx, ToolCard.tsx, NavRail.tsx,
+apps/web/src/components/HomePage.tsx, ChatSessionView.tsx, ChatComposer.tsx,
+  UserMessage.tsx, AssistantMessage.tsx, ThinkingBlock.tsx, ToolCard.tsx, NavRail.tsx,
   MessageToolbar.tsx, CodeBlock.tsx, SaveToKbButton.tsx, OverflowMenu.tsx,
   SelectionConfirmBar.tsx, MessageCheckbox.tsx, icons.tsx
 apps/web/src/stores/messageSelectionStore.ts
-apps/web/src/hooks/useChat.ts, useChatCore.ts
+apps/web/src/hooks/useChatCore.ts
 apps/web/src/api/client.ts, sse.ts
 apps/web/src/App.tsx
 apps/daemon/src/routes/runs.ts, events.ts, conversations.ts
@@ -166,9 +185,10 @@ apps/daemon/src/core/RunManager.ts, conversations/run-starter.ts, db.ts
 
 | 层 | 工具 | 位置 | 触发时机 |
 |---|---|---|---|
-| Unit | `node:test` | `apps/daemon/test/**`, `apps/desktop/test/**` | 每次 PR (win + mac) |
+| Unit | `node:test` | `apps/daemon/test/**`, `apps/desktop/test/**`, `apps/web/test/**` + `apps/web/src/**/*.test.ts` | 每次 PR (win + mac) |
 | E2E | Playwright | `apps/web/e2e/*.spec.ts` | 每次 PR (ubuntu) — affected + P0 |
 | E2E Full | Playwright | 同上 | nightly 03:00 UTC + manual |
+| Desktop E2E | Playwright (Electron) | `apps/desktop/e2e/specs/**` | nightly 03:00 UTC + manual（e2e.yml `desktop-e2e` job, windows-2022；每 spec 独占 app 生命周期 + 3100 端口，不进 PR 快检） |
 | Release Smoke | inline (release.yml) | `apps/desktop/dist/win-unpacked` 等 | tag 触发 |
 | Impact Analysis | grep + area-map | `scripts/codegraph-impact.mjs` | PR opened/synchronize/reopened |
 
@@ -195,7 +215,7 @@ area 映射在 `apps/web/e2e/area-map.json`，包含 path globs → specs。
 |---|---|---|
 | `pr-check.yml` | PR | 保留 `windows-latest`、`macos-latest` 检查名，实际在 Windows 和 `macos-15` ARM64 上构建和测试，Ubuntu 并行跑 affected E2E。同一 PR 新提交取消旧检查 |
 | `retry-pr-macos.yml` | PR Check 完成 | 仅对同仓库最新 PR 提交、GitHub 确认未分配到 macOS 执行机且未执行任何步骤的任务，最多自动重试两次。启用[隔离 Mac 备用检查](docs/macos-ci-backup.md)后，指定账号连续两次未分配到执行机时，最后一次自动重试核验本地 macOS 15 虚拟机结果。手动重跑和发版始终使用云端 |
-| `e2e.yml` | nightly + manual | 全量 E2E (P0+P1+P2) |
+| `e2e.yml` | nightly + manual | 全量 web E2E (P0+P1+P2) + desktop GUI E2E（win-unpacked, windows-2022）|
 | `impact-analysis.yml` | PR opened/synchronize/reopened | 分析 diff + 命中 area + 会跑的 E2E 清单 → PR 评论 |
 | `release.yml` | tag `v*` | win + mac 打包 + smoke (启动 exe → 验证 daemon 健康 → 验证 web UI) |
 | `coverage-reminder.yml` | daily 18:00 Asia/Shanghai | 扫描前 24h 合并的 PR，检查 area 覆盖 |
@@ -245,14 +265,14 @@ CI 在 `macos-15` (Apple Silicon) 上验证打包后可启动。Intel Mac 路径
 git checkout main && git pull origin main
 git checkout -b feat/功能名称   # 或 fix/、refactor/、chore/、docs/
 git add . && git commit -m "feat(scope): 描述"
-# ↓ push 前强制过 OCR 自检（见下节）：审 diff、修掉真问题再推
+# ↓ push 前强制过 OCR 自检（见下节）：Claude 用 ocr delegate 审 diff、修掉真问题再推
 git push -u origin feat/功能名称
 gh pr create --title "feat: 功能描述" --base main
 ```
 
 ### Push 前 OCR 自检（强制）
 
-**核心原则**：每次 `git push` **之前**，先对**将要推送的改动**跑一遍 [OpenCodeReview](https://github.com/alibaba/open-code-review)（OCR），把明显问题在本地改掉，而不是等 PR review 阶段才暴露、再回头扰动已评审过的代码。本地自检与 CI 的 `.github/workflows/ocr-review.yml` 用**同一套规则**，等于提前消化 review 意见。
+**核心原则**：每次 `git push` 之前，必须先跑一遍 [OpenCodeReview](https://github.com/alibaba/open-code-review)（OCR）对**将要推送的改动**做自检，把明显问题在本地改掉，而不是等 PR review 阶段才暴露、再回头扰动已评审过的代码。本地自检与 CI 的 `.github/workflows/ocr-review.yml` 用**同一套规则**，等于提前消化 review 意见。
 
 **前置**：安装 CLI（一次即可）
 
@@ -272,9 +292,9 @@ ocr config set llm.model      "<OCR_LLM_MODEL>"
 ocr review --from origin/main --to HEAD --audience agent
 ```
 
-**方式 B — 宿主 agent 自审（`ocr delegate`，无需 LLM 凭据）**
+**方式 B — 宿主 agent 自审（`ocr delegate`，无需本地 LLM 凭据）**
 
-适用于本身就是 LLM agent 的工具（Claude Code、Codex 等）：由 OCR 导出改动清单与命中的审查规则，agent 自己比对 diff 审查。**Claude Code 默认走这条路**（见 `CLAUDE.md`「Push 前 OCR 自检」）。
+适用于本身就是 LLM agent 的工具（Claude Code、Codex、Cursor、Gemini 等）：由 OCR 导出改动清单与命中的审查规则，agent 亲自比对 diff 逐条审查。**Claude Code 默认走这条路**（见 `CLAUDE.md`「Push 前 OCR 自检」）。
 
 ```bash
 ocr delegate preview --from origin/main --to HEAD   # 列出将推送的可审查文件（增量 push 可改 --from @{upstream}）
@@ -282,9 +302,9 @@ ocr delegate rule <上一步列出的文件...>               # 导出这些文�
 # → agent 依据规则审查 git diff，修复真问题后再 git push
 ```
 
-**行为约定**：默认**只报告不硬拦**——OCR 偶有误报，是否修复由提交人判断。这是**文档规范**，本身不会技术上阻止 push；真正的强制拦截需要 git pre-push 钩子（本项目暂未启用）。若将来启用钩子，确需跳过时用 `git push --no-verify`。
+**行为约定**：默认**只报告不硬拦**——OCR 偶有误报，是否修复由提交人判断。这是文档规范，本身不会技术上阻止 push（真要强制拦截需 git pre-push 钩子，本项目暂未启用）。
 
-> ⚠️ 本文件是**工具无关**的跨工具标准，供 Codex / Cursor / Jules / Zed 等读取 `AGENTS.md` 的工具使用；Claude Code 读取的是 `CLAUDE.md`。两份的「代码提交标准」需保持一致，改一处须同步另一处。
+> ⚠️ 本文件（`AGENTS.md`）是跨工具版标准，供 Codex / Cursor / Jules / Zed / Gemini 等工具读取；Claude Code 读取 `CLAUDE.md`。两份文档的共享架构与提交规范由 `apps/desktop/test/repo-sync.test.js` 在 CI 与 `pnpm test` 中自动校验同源一致性。
 
 ### 分支命名
 
@@ -313,6 +333,16 @@ Scope: `daemon` | `web` | `desktop` | `kb` | `ci`
 
 **管理员权限**仅在紧急 hotfix、修复 CI 配置、协作者不可用等情况下使用，正常开发仍走 PR + Review 流程。
 
+### 可发布性要求（硬性）
+
+**PR 的每一条 commit 都必须独立可发布**：测试绿、无已知回归、UI 处于可用状态——合并进 main 后，从任何一点都能出新版本。TDD 的 RED 态不单独成 commit（测试与实现同 commit）；未 push 的 commit 收到修复反馈时，优先 amend/fixup 并入原 commit，让推送出去的历史只剩可发布点。
+
+**PR 本身不得阻塞发版**（#326 教训：叠在未合并的前置 PR 上且自身不完整，导致发版被推迟）：
+
+- PR base 直接是 main，不依赖未合并的前置 PR；确需分步实现，前置 PR 合并后，后继 PR 才进入「待合并」状态（未就绪保持 Draft）
+- 发版只看 main：main 永远可发布，未合并的 PR 不阻塞发版——功能没赶上本次发版就等下一次，不发「等功能」的版
+- 功能不完整不请求合并，也不为赶版把半成品合进 main
+
 ### 版本发布规范（Semver）
 
 Git tag 决定构建版本号和自动更新行为。**不要用 `-release`/`-test` 后缀**，遵循标准 semver：
@@ -338,4 +368,37 @@ git tag v0.3.22 && git push origin v0.3.22
 ```
 
 CI 中通过 `grep -qiE '(test|beta|alpha|rc|dirty)'` 判断是否为预发布版，匹配则跳过 OSS latest 文件更新。
+
+**@molio/cli 独立发布**：tag `cli-v*`（如 `cli-v0.1.0`）触发 `cli-publish.yml` 发布 npm 包，与桌面端 `v*` tag 互不干扰。详见 `apps/cli/CLAUDE.md` 的「npm 发布」节。
+
+**dsh-plugin-molio 独立发布**：tag `dsh-plugin-v*`（如 `dsh-plugin-v0.1.0`）触发 `dsh-plugin-publish.yml` 发布 npm 包（非 scoped 包名 `dsh-plugin-molio`，供 `dsh plugin add` 安装）。插件是 DeepSeek Harness (dsh) 生态的独立知识库插件，改动后发版前建议用本机 dsh 真机回归一次（装 tgz 进测试 profile 实调工具）。
+
+> ⚠️ **npm 发布有延迟：工作流会等，不要重发**：npm 自 2026-07 起在发布时先扫描新版本，上传被接受后通常约 5 分钟、高峰 15 分钟以上才可安装（本包 v0.2.5、v0.2.6 实测都是 6~7 分钟），所以 `✅ Published` 不等于可安装。工作流只上传一次，然后最多等 25 分钟，版本真的可安装才算成功（`scripts/npm-publish/publish.mjs`，测试 `pnpm test:npm-publish`）。等待超时时**不要重新发布这个版本**——npm 会以 `409 Cannot publish over previously staged version` 拒绝（v0.2.6 那次「重跑后成功」其实什么也没发出去，包是自己出现的）。重新运行工作流即可，脚本认得这种拒绝，只继续等待。
+
+**dsh 插件发版后还要做两件事**：
+
+1. **npmmirror 是否同步**：国内用户默认走 npmmirror，它靠变更流自动同步，个别发布会被漏掉（v0.2.6 落库后 1.5 小时仍停在 0.2.5，同期其他包秒级同步）。工作流末尾会自动触发并等 10 分钟；这一步失败不阻塞发布，但步骤会标红。标红时手动触发：
+
+   ```bash
+   curl -X PUT 'https://registry.npmmirror.com/dsh-plugin-molio/sync?sync_upstream=true&nodeps=true'
+   # → 201 {"ok":true,"logId":"…"}，约 1 分钟后复查
+   ```
+
+   包名在 `/sync` 之前、方法必须是 PUT——写反或用 GET 都是 404，容易误判成「没有这个接口」。镜像迟迟不同步时，可让用户临时加 `--registry https://mirrors.cloud.tencent.com/npm/`。
+2. **公告里的升级命令带版本号**：写 `dsh plugin add dsh-plugin-molio@<版本>`。pnpm 12 默认启用 24 小时「最短发布时长」策略，发布后 24 小时内不带版本号的命令会**静默**装到旧版——老用户不升级、新用户装到上一版，都不报错。
+
 DSH 独立插件位于 `packages/dsh-plugin-molio`，构建、安装和测试见 [插件说明](packages/dsh-plugin-molio/README.md)。原生桌面端位于 `apps/desktop`。
+
+## 结构化门禁映射 (Rule <-> Enforcement)
+
+仓库中的高频复发隐患统一抬升为机械门禁，改对应模块时由下列测试或构建步骤自动把关：
+
+| Rule / Mistake Class | Highest Level | Enforcement Artifact |
+| :--- | :--- | :--- |
+| 子进程运行期 `stderr` 分类与流式生命周期管理 | Architecture | `apps/daemon/src/core/runtimes/stderr.ts`, `apps/daemon/src/core/RunManager.ts` |
+| 深色模式双路径 Token 同步（`light` / `dark` 与系统偏好一致） | Validator Test | `apps/web/test/themeTokens.test.ts` |
+| Web E2E 影响域选片与 spec 注册表结构契约 | Validator Test | `apps/web/test/area-map.test.ts` |
+| Electron 剪藏唤起就绪标志仅在主框架跨文档导航清除 | Regression Test | `apps/desktop/test/renderer-readiness.test.js`, `apps/desktop/test/clip-open-navigation.test.js` |
+| 内建 Wiki 技能集 frontmatter 版本与元数据契约 | Validator Test | `apps/daemon/test/core/skills/builtin.test.ts` |
+| OpenCodeReview 领域审查规则配置 | Config Gate | `.opencodereview/rule.json` |
+| `install.sh` 内嵌编排、`DEFAULT_AUTH_URL` 与跨工具指令同源 | Validator Test | `apps/desktop/test/repo-sync.test.js` |

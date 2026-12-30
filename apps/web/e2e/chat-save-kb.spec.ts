@@ -4,7 +4,7 @@ import { mockChatRun, unmockAll, SCRIPTS } from './helpers/mock-sse';
 
 /**
  * @area chat
- * @priority P0
+ * @priority P1
  *
  * "Save to knowledge base" on an assistant message writes the raw markdown
  * to the active vault as a new .md file, one-click (no picker).

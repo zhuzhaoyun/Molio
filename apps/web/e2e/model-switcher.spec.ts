@@ -4,7 +4,7 @@ import { mockChatRun, mockRewindResend, unmockAll } from './helpers/mock-sse';
 
 /**
  * @area chat
- * @priority P0
+ * @priority P1
  *
  * E2E for the composer runtime/model pill — 承接原顶栏 agent chip 的职责：
  *
