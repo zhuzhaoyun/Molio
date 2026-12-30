@@ -1,5 +1,5 @@
 /**
- * @area skills
+ * @area settings
  * @priority P2
  *
  * 商店技能「更新防丢」的真实全链路（daemon → 真实 HTTP → mock 源 → zip 下载 →
