@@ -1,6 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
-import type { GraphSettings, ForceParams, ThemeMode } from './types';
-import { NODE_TYPE_LABELS, NODE_TYPE_COLORS } from './types';
+import type { GraphSettings, ForceParams, ThemeMode, ColorByMode } from './types';
+import type { LegendItem } from './engine/exportCard';
+import {
+  NODE_TYPE_GROUP_COLORS,
+  NODE_TYPE_GROUP_LABEL,
+  NODE_TYPE_GROUP_ORDER,
+  nodeTypeGroup,
+  type NodeTypeGroup,
+} from './types';
 
 type Tab = 'filter' | 'appearance' | 'forces' | 'legend';
 
@@ -11,6 +18,9 @@ interface Props {
   /** 恢复默认设置（一键回出厂：筛选 / 外观 / 力度） */
   onReset: () => void;
   onClose: () => void;
+  /** 当前是否处于 trunk 枝干视图（影响图例语义与着色切换提示） */
+  trunkActive?: boolean;
+  legend: LegendItem[];
   // Node types present in the current graph data (for checkboxes)
   availableTypes: string[];
 }
@@ -22,14 +32,32 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'legend', label: '图例' },
 ];
 
-// Deduplicate and map type keys to labels
-function getTypeOptions(availableTypes: string[]): { key: string; label: string }[] {
-  const seen = new Set<string>();
-  const result: { key: string; label: string }[] = [];
+interface TypeGroupOption {
+  group: NodeTypeGroup;
+  label: string;
+  color: string;
+  keys: string[];
+}
+
+// 按语义大类聚合 availableTypes，勾选一个大类联动该类下所有原始 type key。
+function getTypeGroupOptions(availableTypes: string[]): TypeGroupOption[] {
+  const buckets = new Map<NodeTypeGroup, Set<string>>();
   for (const t of availableTypes) {
-    if (seen.has(t)) continue;
-    seen.add(t);
-    result.push({ key: t, label: NODE_TYPE_LABELS[t] ?? t });
+    const g = nodeTypeGroup(t);
+    const set = buckets.get(g) ?? new Set<string>();
+    set.add(t);
+    buckets.set(g, set);
+  }
+  const result: TypeGroupOption[] = [];
+  for (const g of NODE_TYPE_GROUP_ORDER) {
+    const set = buckets.get(g);
+    if (!set || set.size === 0) continue;
+    result.push({
+      group: g,
+      label: NODE_TYPE_GROUP_LABEL[g],
+      color: NODE_TYPE_GROUP_COLORS[g],
+      keys: [...set],
+    });
   }
   return result;
 }
@@ -40,6 +68,8 @@ export function GraphSettingsPanel({
   onUpdateForce,
   onReset,
   onClose,
+  trunkActive = false,
+  legend,
   availableTypes,
 }: Props) {
   const [tab, setTab] = useState<Tab>('filter');
@@ -65,27 +95,26 @@ export function GraphSettingsPanel({
     };
   }, [onClose]);
 
-  const typeOptions = getTypeOptions(availableTypes);
+  const typeGroups = getTypeGroupOptions(availableTypes);
+  const byCommunity = !trunkActive && settings.colorBy === 'community';
+  const allTypeKeys = typeGroups.flatMap((g) => g.keys);
 
-  const isTypeVisible = (type: string) =>
-    settings.visibleTypes.length === 0 || settings.visibleTypes.includes(type);
+  const getGroupSelectionState = (opt: TypeGroupOption): 'all' | 'some' | 'none' => {
+    if (settings.visibleTypes.length === 0) return 'all';
+    const matched = opt.keys.filter((k) => settings.visibleTypes.includes(k)).length;
+    if (matched === 0) return 'none';
+    return matched === opt.keys.length ? 'all' : 'some';
+  };
 
-  const toggleType = (type: string) => {
-    if (isTypeVisible(type)) {
-      // Hide this type
-      if (settings.visibleTypes.length === 0) {
-        // Currently showing all — build explicit list excluding this one
-        onUpdateSettings({ visibleTypes: typeOptions.map(t => t.key).filter(k => k !== type) });
-      } else {
-        const next = settings.visibleTypes.filter(t => t !== type);
-        onUpdateSettings({ visibleTypes: next });
-      }
+  const toggleGroup = (opt: TypeGroupOption) => {
+    const keySet = new Set(opt.keys);
+    const state = getGroupSelectionState(opt);
+    if (state === 'all') {
+      const base = settings.visibleTypes.length === 0 ? allTypeKeys : settings.visibleTypes;
+      onUpdateSettings({ visibleTypes: base.filter((k) => !keySet.has(k)) });
     } else {
-      // Show this type
-      const next = [...settings.visibleTypes, type];
-      // If we now have all types, reset to empty (empty = show all)
-      const allTypes = typeOptions.map(t => t.key);
-      const hasAll = allTypes.every(t => next.includes(t));
+      const next = [...new Set([...settings.visibleTypes, ...opt.keys])];
+      const hasAll = allTypeKeys.every((k) => next.includes(k));
       onUpdateSettings({ visibleTypes: hasAll ? [] : next });
     }
   };
@@ -97,6 +126,7 @@ export function GraphSettingsPanel({
         {TABS.map(({ key, label }) => (
           <button
             key={key}
+            data-testid={`graph-tab-${key}`}
             className={`graph-settings__tab ${tab === key ? 'is-active' : ''}`}
             onClick={() => setTab(key)}
           >
@@ -110,20 +140,44 @@ export function GraphSettingsPanel({
         {/* ── Filter Tab ── */}
         {tab === 'filter' && (
           <div className="graph-settings__section">
-            {typeOptions.length > 0 && (
+            {typeGroups.length > 0 && (
               <div className="graph-settings__group">
                 <div className="graph-settings__group-title">按类型筛选</div>
-                {typeOptions.map(({ key, label }) => (
-                  <label key={key} className="graph-settings__checkbox">
-                    <input
-                      type="checkbox"
-                      checked={isTypeVisible(key)}
-                      onChange={() => toggleType(key)}
-                    />
-                    <span className="graph-settings__checkbox-dot" style={{ background: NODE_TYPE_COLORS[key] ?? '#8899AA' }} />
-                    <span>{label}</span>
-                  </label>
-                ))}
+                {typeGroups.map((opt) => {
+                  const state = getGroupSelectionState(opt);
+                  // 空列表表示显示全部，不能让取消最后一项静默恢复全部勾选。
+                  const lastVisible = state === 'all' && !typeGroups.some(
+                    (other) => other !== opt && getGroupSelectionState(other) !== 'none',
+                  );
+                  return (
+                    <label
+                      key={opt.group}
+                      className="graph-settings__checkbox"
+                      title={lastVisible ? '至少保留一种笔记类型' : state === 'some' ? '当前仅显示该大类中的部分类型，点击可全选' : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid={`graph-type-${opt.group}`}
+                        disabled={lastVisible}
+                        checked={state === 'all'}
+                        aria-checked={state === 'some' ? 'mixed' : state === 'all'}
+                        ref={(el) => {
+                          if (el) el.indeterminate = state === 'some';
+                        }}
+                        onChange={() => toggleGroup(opt)}
+                      />
+                      {!byCommunity && (
+                        <span
+                          className="graph-settings__checkbox-dot"
+                          style={{ background: opt.color, opacity: state === 'some' ? 0.55 : 1 }}
+                        />
+                      )}
+                      <span style={state === 'some' ? { opacity: 0.75 } : undefined}>
+                        {opt.label}{state === 'some' ? '（部分）' : ''}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             )}
 
@@ -156,6 +210,7 @@ export function GraphSettingsPanel({
               <label className="graph-settings__label">主题</label>
               <select
                 className="graph-settings__select"
+                data-testid="graph-theme-select"
                 value={settings.theme}
                 onChange={(e) => onUpdateSettings({ theme: e.target.value as ThemeMode })}
               >
@@ -166,9 +221,33 @@ export function GraphSettingsPanel({
             </div>
 
             <div className="graph-settings__group">
+              {trunkActive ? (
+                <div className="graph-hint">
+                  带环的圆代表主题簇，实心点按笔记类型着色。进入簇内查看笔记或切到全量图后，可调整笔记颜色。
+                </div>
+              ) : (
+                <>
+                  <label className="graph-settings__label" htmlFor="graph-color-by">笔记着色</label>
+                  <select
+                    id="graph-color-by"
+                    className="graph-settings__select"
+                    data-testid="graph-color-by-select"
+                    value={settings.colorBy}
+                    onChange={(e) => onUpdateSettings({ colorBy: e.target.value as ColorByMode })}
+                  >
+                    <option value="type">按类型</option>
+                    <option value="community">按社区</option>
+                  </select>
+                  {byCommunity && <div className="graph-hint">按链接关系分组，颜色仅区分当前图中的社区。</div>}
+                </>
+              )}
+            </div>
+
+            <div className="graph-settings__group">
               <label className="graph-settings__label">节点大小 ({settings.nodeScale.toFixed(1)}x)</label>
               <input
                 className="graph-settings__range"
+                data-testid="graph-node-scale"
                 type="range"
                 min="0.5"
                 max="3.0"
@@ -236,28 +315,41 @@ export function GraphSettingsPanel({
         {tab === 'legend' && (
           <div className="graph-settings__section">
             <div className="graph-settings__group">
-              <div className="graph-settings__group-title">节点颜色</div>
+              <div className="graph-settings__group-title">{trunkActive ? '主题簇与笔记' : '笔记颜色'}</div>
               <div className="graph-legend">
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.document }} />
-                  <span className="graph-legend__label">文档 / 源文件</span>
-                </div>
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.concept }} />
-                  <span className="graph-legend__label">概念 / 实体</span>
-                </div>
-                <div className="graph-legend__item">
-                  <span className="graph-legend__dot" style={{ background: NODE_TYPE_COLORS.comparison }} />
-                  <span className="graph-legend__label">对比 / 问答</span>
-                </div>
+                {legend.map((item) => item.kind === 'hint' ? (
+                  <div key={item.kind} className="graph-hint" data-testid="graph-community-hint">
+                    链接紧密的笔记组成社区。{item.label}。
+                  </div>
+                ) : (
+                  <div
+                    key={item.label}
+                    className="graph-legend__item"
+                    data-testid={item.kind === 'ring' ? 'graph-cluster-legend' : undefined}
+                  >
+                    {item.kind === 'ring' ? (
+                      <span className="graph-legend__dot graph-legend__dot--cluster" style={{ borderColor: item.color }} />
+                    ) : (
+                      <span className="graph-legend__dot" style={{ background: item.color }} />
+                    )}
+                    <span className="graph-legend__label">{item.label}</span>
+                  </div>
+                ))}
               </div>
+              {trunkActive && (
+                <div className="graph-hint">
+                  环越大，簇内笔记越多。分段环表示有子簇。<br />
+                  实心点按类型着色，点越大，链接越多。
+                </div>
+              )}
             </div>
             <div className="graph-settings__group">
               <div className="graph-settings__group-title">操作</div>
               <div className="graph-info__hints">
                 <div className="graph-hint">拖拽节点 · 邻居联动</div>
                 <div className="graph-hint">悬停节点 · 高亮关联</div>
-                <div className="graph-hint">单击节点 · 打开文章</div>
+                {trunkActive && <div className="graph-hint">单击带环圆 · 进入主题簇</div>}
+                <div className="graph-hint">单击实心点 · 打开文章</div>
               </div>
             </div>
           </div>
