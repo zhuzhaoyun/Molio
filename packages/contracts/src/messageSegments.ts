@@ -36,7 +36,7 @@ interface Fence {
  * 词字符开头，故「```- 内容」这种首行以 - 开头的裸围栏不算语言名），闭围栏取正文
  * 之后**第一个** ``` ——不要求独占一行。扫到未闭合围栏即停（后面不再有围栏）。
  */
-function scanFences(content: string): Fence[] {
+export function scanFences(content: string): Fence[] {
   const fences: Fence[] = [];
   // 语言名允许连字符（`rule-sandbox`、`objective-c`）—— \w* 会把 `rule-sandbox`
   // 截成 `rule`，那样交互块永远识别不出来。但必须以 \w 开头：否则「```- 内容」

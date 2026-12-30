@@ -177,7 +177,7 @@ function validId(value: unknown): value is string {
   return nonEmptyString(value) && value.trim().length <= MAX_SANDBOX_ID_CHARS;
 }
 
-function parseSources(value: unknown): SandboxSource[] | null {
+export function parseSources(value: unknown): SandboxSource[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   if (value.length > MAX_SANDBOX_SOURCES) return null;
   const out: SandboxSource[] = [];

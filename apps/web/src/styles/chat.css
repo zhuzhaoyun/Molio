@@ -2491,8 +2491,66 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.sandbox-source-status { color: var(--text-muted); font-size: 11px; }
+.sandbox-source-status[data-status="unconfirmed"] { color: var(--amber); }
+.sandbox-card.openui-card, .sandbox-card.sandbox-views { max-inline-size: 840px; }
+.sandbox-views .sandbox-plot {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.sandbox-plot > strong { display: block; font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+.sandbox-plot .sandbox-trend { border: 0; padding: 0; font-size: 13px; }
+.sandbox-plot .sandbox-trend > .sandbox-trend-scale { justify-content: center; margin-top: 10px; }
+.sandbox-views .openui-intelligent-col.openui-intelligent-flow > * + * { margin-top: 12px; }
+.sandbox-views .openui-intelligent-card.openui-intelligent-flow { padding: 14px 16px; }
+.sandbox-views .openui-intelligent-card.openui-intelligent-flow > * + * { margin-top: 8px; }
+.sandbox-views .sandbox-controls { margin-top: 8px; }
+.sandbox-views .sandbox-view-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.sandbox-view-readings > div { flex: 1 1 112px; min-width: 0; }
+.sandbox-view-readings dt { color: var(--text-muted); font-size: 12px; }
+.sandbox-view-readings dd { margin: 2px 0 0; }
+.sandbox-view-readings [aria-current] dd { color: var(--accent); font-weight: 600; }
+.sandbox-view-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 10px;
+}
+.sandbox-view-actions > span { flex: 1; }
+.sandbox-views .sandbox-footer { padding-top: 8px; border-top: 1px solid var(--border); }
+.sandbox-views .sandbox-footer .sandbox-ask { margin-top: 3px; }
+.sandbox-views .sandbox-trend-axis svg svg { overflow: hidden; }
+.sandbox-source-detail summary { color: var(--text-muted); cursor: pointer; }
+.sandbox-source-detail[open] { flex: 1 0 100%; min-width: 0; }
+.sandbox-source-detail .quiz-source-quote { white-space: pre-wrap; padding: 4px 10px; border-left: 2px solid var(--border); }
+@container (max-width: 385px) {
+  .sandbox-views .sandbox-plot { padding: 9px; }
+  .sandbox-views .sandbox-trend-chart { gap: 6px; }
+}
+.openui-card > [data-testid="openui-live"] { min-width: 0; }
+/* Keep the library’s checkbox dimensions. The host button reset adds 12px per side. */
+.openui-card .openui-check-box-item { padding: 0; }
 .sandbox-footer { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
 .sandbox-footer .sandbox-sources { flex: 1 1 150px; min-width: 0; }
+@media (max-width: 680px) {
+  .kb-content-area:has(> .sandbox-replay) { padding: 8px 8px 48px; }
+}
 .sandbox-ask:disabled { opacity: .55; cursor: default; }
 @container (max-width: 350px) {
   .sandbox-heading .sandbox-card-title { flex-basis: 100%; }

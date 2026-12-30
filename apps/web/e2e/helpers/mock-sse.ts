@@ -106,6 +106,8 @@ export interface MockRunOptions {
   frameDelay?: number;
   /** Hold terminal frames until the test has exercised the running state. */
   terminalGate?: Promise<void>;
+  /** Hold a live frame until the test has interacted with the preceding UI. */
+  beforeFrame?: (sequence: number) => Promise<void> | undefined;
   /** 已持久化的会话历史消息（DB 加载 / 重挂载恢复用）。默认 [] —— 避免真实 daemon
    *  对未知 conv 404 → onLoadError 关标签。响应结构对齐 daemon：`{ messages: [...] }`。 */
   persistedMessages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; timestamp: number }>;
@@ -216,6 +218,7 @@ export async function mockChatRun(page: Page, opts: MockRunOptions = {}) {
         let seq = 0;
         const streamScript = async (turn: readonly object[]) => {
           for (const evt of turn) {
+            if (opts.beforeFrame) await opts.beforeFrame(seq + 1);
             // 逐帧延迟（帧前暂停）：测「事件晚到落在用户操作窗口内」的竞态——
             // 如 turn_end 带 delayMs = 消息终结晚于草稿编辑（quiz storageKey 翻转复活）。
             const lead = (evt as { delayMs?: number }).delayMs;

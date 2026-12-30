@@ -21,6 +21,7 @@ export interface Snapshot extends Inputs {
 }
 
 const prefix = '<!-- molio-sandbox-v1 ';
+export const sharedPrefix = '<!-- molio-openui-calculation-v1 ';
 const maxLine = 256 * 1024;
 
 // Input identity is independent of the graph's expanded/collapsed presentation.
@@ -83,13 +84,28 @@ export function canRestore(snapshot: Snapshot) {
 // Byte encoding keeps paths, quotes and arbitrary Markdown out of the HTML
 // comment syntax. It is portable data, not encryption. No chat history is stored.
 export function snapshotMarker(snapshot: Snapshot) {
-  if (!canRestore(snapshot)) return null;
+  return canRestore(snapshot) ? encodeTrialMarker(prefix, snapshot) : null;
+}
+
+export function encodeTrialMarker(prefix: string, snapshot: unknown) {
   const bytes = new TextEncoder().encode(JSON.stringify(snapshot));
   if (bytes.length > maxLine * .75) return null;
   let binary = '';
   for (let i = 0; i < bytes.length; i += 4096) binary += String.fromCharCode(...bytes.subarray(i, i + 4096));
   const line = prefix + btoa(binary) + ' -->';
   return line.length <= maxLine ? line : null;
+}
+
+export function decodeTrialMarker(prefix: string, content: string): unknown {
+  if (!content.startsWith(prefix)) return null;
+  const line = content.slice(0, maxLine + 1).split(/\r?\n/, 1)[0];
+  if (line.length > maxLine || !line.endsWith(' -->')) return null;
+  try {
+    const bytes = Uint8Array.from(atob(line.slice(prefix.length, -4)), c => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
 }
 
 export function readSnapshot(content: string): Snapshot | null {
@@ -100,18 +116,31 @@ export function readSnapshot(content: string): Snapshot | null {
       shape: 'right-triangle', title: '', points: old.initial, sources: [] },
       points: old.points, values: {}, expanded: false, compare: false };
   }
-  const line = content.slice(0, maxLine + 1).split(/\r?\n/, 1)[0];
-  if (line.length > maxLine || !line.endsWith(' -->')) return null;
+  return parseSnapshot(decodeTrialMarker(prefix, content));
+}
+
+// Reuse the same rule and value validators for standalone and composed notes.
+function parseSnapshot(raw: unknown): Snapshot | null {
   try {
-    const bytes = Uint8Array.from(atob(line.slice(prefix.length, -4)), c => c.charCodeAt(0));
-    const raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!raw || typeof raw !== 'object' || !('sandbox' in raw)) return null;
     const parsed = parseRuleSandbox(JSON.stringify(raw.sandbox));
     if (!parsed.ok || parsed.invalidVerdicts.length) return null;
-    const { values, points, expanded, compare } = raw;
+    if (Object.hasOwn(raw, 'order')) return null;
+    const { values, points, expanded, compare, scenarios } = raw as Snapshot;
     const snapshot = { sandbox: parsed.sandbox, values, points, expanded, compare,
-      ...(raw.scenarios === undefined ? {} : { scenarios: raw.scenarios }) };
+      ...(scenarios === undefined ? {} : { scenarios }) };
     return canRestore(snapshot) ? snapshot : null;
   } catch {
     return null;
   }
+}
+
+export function readSharedSnapshot(content: string) {
+  const data = decodeTrialMarker(sharedPrefix, content);
+  if (!data || typeof data !== 'object' || !('calculation' in data) || !('code' in data) ||
+      typeof data.code !== 'string' || !('values' in data) || Object.keys(data).length !== 3 ||
+      !data.values || typeof data.values !== 'object' || Array.isArray(data.values)) return null;
+  const snapshot = parseSnapshot(data.calculation);
+  if (!snapshot || snapshot.sandbox.template !== 'calculation') return null;
+  return { snapshot, code: data.code, values: data.values, sources: snapshot.sandbox.sources };
 }

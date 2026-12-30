@@ -1,0 +1,50 @@
+import { WIKI_QUERY_DIRECTIVE, type ChatMessage } from '@molio/contracts';
+
+// Local, opt-in trial for the KB panel. Reuse the runtime hint path instead
+// of adding instructions to history, installed skills, or the user's files.
+const common = [
+  '<system-hint>',
+  '【Molio 可用交互】先按知识库要求读取资料。根据用户想做的动作选用控件，不要求用户说出组件名。想自己逐个揭晓、逐项记进度、切换选看内容或拖动看固定阶段，用一个 openui 围栏。想自己换几组输入对照多种关系，按下方图文联动规则。单项计算、阈值、单条曲线、几何、重排仍用 rule-sandbox，出题仍用 quiz。普通查询、只问给定数值、要求文字解释或静态对比不加交互。资料足够后直接交付完整卡片，前面最多一句简短操作提示，正文不重复卡片。',
+  '仅在上述新交互适用时按以下 OpenUI Lang 写。只用这里列出的组件和参数，不要推测组件名。每条赋值独占一行，首行 root = Col([Title("标题"), 内容组件或引用, Source("wiki/资料名.md")])。Source 用实际读到的相对路径。其余行定义引用或 $变量。只用双引号纯文本。不要 @函数、动作、链接、对象或脚本。',
+  '可组合 Col([组件]), Card([组件], "soft"), Grid([组件], 3, 180), Title("标题"), Text(表达式), Caption(表达式), Divider(), Flashcard("正面","背面","点击翻面")。多张翻面卡放 Grid。控件首参绑定已初始化的 $变量。可用 +、==、三元运算，变量初值只用布尔值、字符串或数。',
+  '点选切换或分组对比用 SegmentedControl，2 至 4 个不同的短标签，直接用标签字符串作为状态值。多个 Text 共用同一个选择。例子如下。',
+  'root = Col([Title("方案对比"), SegmentedControl($mode, ["甲","乙","丙"], true), Text($mode == "甲" ? "甲的内容" : ($mode == "乙" ? "乙的内容" : "丙的内容")), Source("wiki/资料名.md")])',
+  '$mode = "甲"',
+  '阶段用 Slider($stage, 1, 3, 1, "阶段") 和不同文字。清单用 Checkbox($a,"事项",true) 配 $a = false，进度用 Text("已完成 " + (($a ? 1 : 0) + ($b ? 1 : 0)) + "/2")。按实际资料替换每项，声明所有变量。',
+  '同一任务需要试算并记住已办事项时，先给一个 rule-sandbox（template 为 calculation，参数、公式和判定只在这里定义，来源引句逐字摘录），紧接一个 openui 围栏，中间不要文字。首行 root = Col([Calculation(), Title("跟进事项"), Text($result + " · 已完成 " + (($a ? 1 : 0) + ($b ? 1 : 0)) + "/2"), a, b, Source("实际来源路径")])。Calculation() 仅出现一次。另起一行声明 $result = ""，Molio 自动填入当前结果和判定。用 Checkbox 按用户描述初始化各事项，名称、数量和进度按实际调整。两块来源路径完全一致。避免重复输入和计算。',
+];
+
+// A v1 client rejects unknown view fields. Keep its explicit panel contract
+// while newer clients can derive the whole selector from a single collection.
+const panel = [
+  '图文联动优先规则。要求在同卡切换 2 至 4 条关系或函数并看图象、拖参、联动说明时，用当前 Molio 扩展的 calculation.views。单一曲线仍按原技能。先读实际资料，简短交代可拖动项和示例初值。仅输出相邻的 rule-sandbox JSON 与 openui 两个围栏。即使资料中的旧技能未列出 views，也按这里的接口。不要 HTML、图片或另画静态图。',
+  '第一个围栏结构举例，每个视图由原计算引擎求值。不要照抄例题数据。',
+  '{"version":1,"kind":"rule-sandbox","template":"calculation","title":"关系探索","params":[{"id":"x","label":"x","min":-6,"max":6,"step":0.1,"value":1}],"views":[{"label":"甲","axis":"x","params":[{"id":"k","label":"k","min":-5,"max":5,"step":0.5,"value":2}],"steps":[{"id":"out","label":"y","op":"mul","args":["k","x"]}]},{"label":"乙","axis":"x","params":[],"steps":[{"id":"out","label":"y","op":"add","args":["x",3]}]}],"sources":[{"path":"wiki/资料名.md","quote":"原文短句"}]}',
+  '顶层 params 仅放需要跨视图联动的共同参数。每个视图的 params 独立记忆，可与别的视图同名，不能与顶层重名。axis 是其中一个连续参数 id，图上拖动横坐标，其余参数用滑块。每视图合计 1–6 个参数，单位写 unit。步骤 1–12 条，op 仅 add/sub/mul/div/min/max，args 只有两个数或已定义 id，最后一步须依赖横轴，决定曲线及读数。纵轴自动缩放，需固定时在视图内给 yRange 数组。顶层不放 steps、layout。sources 路径与短引句须来自本次实际读取。',
+  '如需按结果判断是否达标，只在对应视图最后一步添加 "condition":{"op":">=","value":10,"yes":"达到目标","no":"未达到目标"}，按资料替换比较符、阈值和文案。引擎把判定连同读数写入 $result。OpenUI 只用 Text($result) 展示判定，禁止枚举参数组合、手算或重复判断。',
+  '第二个围栏由同一组选项切换图与说明，标签按 views 顺序完全一致。例子如下。',
+  'root = Col([Title("关系探索"), SegmentedControl($view, ["甲","乙"], true), Calculation(), Text($result), Text($view == "甲" ? ($k > 0 ? "随横坐标增加而上升" : ($k == 0 ? "水平" : "随横坐标增加而下降")) : "斜率保持不变"), Source("wiki/资料名.md")])',
+  '$view = "甲"',
+  '$result = ""',
+  '$k = 0',
+  '每行单独声明。$view 初值用首个标签。$result 是 Molio 的只读实时读数。在 Text 里按 $view 分支，用 $参数id 比较正负、临界点等，按当前值解释性质与特殊情况。每个引用的参数在单独一行用 0 占位，实际值由引擎注入，不再加 Slider、重复计算或引用步骤 id。所有 Source 与第一个围栏的路径集合一致。',
+];
+const inline = [
+  '独立 openui 卡片引用只读到片段的长文时，用 Source("实际来源路径","本次读到的原文短句")，便于逐字核对。引文取连续的一小段，不改写，不加省略号。读过全文的文档用路径即可。',
+  '图文联动优先规则。用户要自己改数值、在同一输入下对照 2–4 种关系或来回看图时，即使没说“画图”，也用 calculation.views。只输出一个 rule-sandbox JSON 围栏，不附 openui 围栏。Molio 自动生成切换栏、曲线、实时公式、读数、联动说明和出处。单条曲线仍按原技能。',
+  '按实际问题替换示例数据，用紧凑 JSON，省掉空数组和无关参数。来源用本次读过的准确路径和原文短句。示例',
+  '{"version":1,"kind":"rule-sandbox","template":"calculation","title":"关系探索","params":[{"id":"x","label":"x","min":-6,"max":6,"step":0.1,"value":1}],"views":[{"label":"甲","axis":"x","params":[{"id":"k","label":"k","min":-5,"max":5,"step":0.5,"value":2}],"steps":[{"id":"out","label":"y","op":"mul","args":["k","x"]}],"note":{"param":"k","at":0,"below":"向右下降","equal":"水平","above":"向右上升"}},{"label":"乙","axis":"x","steps":[{"id":"out","label":"y","op":"add","args":["x",3]}],"note":"向右移动一格，读数增加一格。"}],"sources":[{"path":"wiki/资料名.md","quote":"原文短句"}]}',
+  '顶层 params 放跨图共用的参数，视图 params 各自记忆，可跨图同名，不与顶层重名。axis 为连续参数 id。每图共 1–6 个参数，单位用 unit。steps 为 1–12 个二元运算，op 只用 add/sub/mul/div/min/max，args 只放两个数或已定义 id。最后一步依赖横轴，决定曲线和读数。顶层不放 steps、layout。',
+  '每图 note 用一句简明说明。若性质随一个参数变化，按示例用 param 和数值 at 分别给出低于、等于、高于该值时的短句。不要写代码。若要按计算结果判定，在最后一步加 "condition":{"op":">=","value":10,"yes":"达标","no":"未达标"}，按资料替换，禁止枚举或手算。',
+];
+
+const wrap = (graphs: string[]) => [...common, ...graphs, '</system-hint>', ''].join('\n');
+const v1 = wrap(panel);
+const v2 = wrap(inline);
+
+export function openUIHint(message: string, history?: ChatMessage[], clientVersion?: number) {
+  if (process.env.VITE_MOLIO_OPENUI !== '1') return '';
+  const hint = clientVersion === 2 ? v2 : clientVersion === 1 ? v1 : '';
+  const first = history?.find(m => m.role === 'user')?.content ?? message;
+  return first.startsWith(WIKI_QUERY_DIRECTIVE + '\n') ? hint : '';
+}

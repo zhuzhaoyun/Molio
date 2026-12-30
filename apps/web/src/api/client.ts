@@ -1,5 +1,6 @@
 import { daemonFetch, getDaemonResponseSignal } from './http';
 import { consumeSseData } from './read-stream';
+import { openUIEnabled } from '../utils/openUIEnabled.ts';
 import type {
   AgentInfo, InstallEvent, RunInfo, CreateRunRequest, ToolResultRequest,
   RewindResendRequest,
@@ -109,6 +110,10 @@ export interface FeishuConfig {
 
 const BASE = '/api';
 
+function runPayload(req: CreateRunRequest | RewindResendRequest) {
+  return JSON.stringify({ ...req, openUIVersion: openUIEnabled ? 2 : undefined });
+}
+
 /**
  * /api/auth/* 统一 fetch 包装：非 2xx 一律抛 AuthApiError（UI 按 code 映射文案，
  * 见 components/account/authErrors.ts）。6 个 auth 端点共用，避免各自
@@ -191,7 +196,7 @@ export const api = {
     const res = await daemonFetch(`${BASE}/runs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
+      body: runPayload(req),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -429,7 +434,7 @@ export const api = {
     const res = await daemonFetch(`${BASE}/conversations/${conversationId}/rewind-resend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
+      body: runPayload(req),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -1283,4 +1288,3 @@ export const api = {
     return res.json();
   },
 };
-

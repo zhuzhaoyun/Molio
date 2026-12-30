@@ -12,42 +12,50 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { registerExternalLinkHandlers } from '../src/external-links.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mainSource = readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf-8');
 
+function setup(openExternal) {
+  let handler;
+  const errors = [];
+  const webContents = {
+    setWindowOpenHandler(fn) { handler = fn; },
+    on() {},
+  };
+  registerExternalLinkHandlers(webContents, {
+    shell: { openExternal },
+    appOrigins: new Set(['http://localhost:3100']),
+    onError: (err) => errors.push(err),
+  });
+  return { handler, errors };
+}
+
 describe('main.js window.open handler (regression #18)', () => {
-  it('should register setWindowOpenHandler on webContents', () => {
-    assert.ok(
-      mainSource.includes('setWindowOpenHandler'),
-      'main.js must register setWindowOpenHandler to intercept window.open() calls',
-    );
+  it('registers external link handlers on the app window', () => {
+    assert.match(mainSource, /registerExternalLinkHandlers\(win\.webContents,/);
   });
 
-  it('should call shell.openExternal for intercepted URLs', () => {
-    // The handler must forward the URL to the system browser
-    assert.ok(
-      mainSource.includes('shell.openExternal'),
-      'setWindowOpenHandler must call shell.openExternal(url) to open in system browser',
-    );
+  it('forwards even a same-origin COSE bridge once and denies the child window synchronously', () => {
+    const urls = [];
+    const { handler, errors } = setup(async (url) => urls.push(url));
+    const url = 'http://localhost:3100/cose/bridge';
+    assert.deepEqual(handler({ url }), { action: 'deny' });
+    assert.deepEqual(urls, [url]);
+    assert.deepEqual(errors, []);
   });
 
-  it('should deny the window action to prevent Electron child windows', () => {
-    // The handler must return { action: 'deny' } so Electron doesn't open a new window
-    assert.match(
-      mainSource,
-      /action:\s*['"]deny['"]/,
-      'setWindowOpenHandler must return { action: "deny" } to block Electron child windows',
-    );
-  });
-
-  it('should extract url from handler params', () => {
-    // Verify the handler destructures { url } from the params (aliased to
-    // targetUrl since the loop variable shadows the field name).
-    assert.match(
-      mainSource,
-      /setWindowOpenHandler\s*\(\s*\(\s*\{\s*url\s*:\s*targetUrl\s*\}/,
-      'setWindowOpenHandler should destructure { url } from the handler params',
-    );
-  });
+  for (const mode of ['reject', 'throw']) {
+    it(`still denies the child window and reports an OS failure once (${mode})`, async () => {
+      const failure = new Error('No browser available');
+      const { handler, errors } = setup(() => {
+        if (mode === 'throw') throw failure;
+        return Promise.reject(failure);
+      });
+      assert.deepEqual(handler({ url: 'https://example.org' }), { action: 'deny' });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(errors, [failure]);
+    });
+  }
 });

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Fake Claude Code agent for testing.
-// Accepts the same CLI flags as Claude Code but ignores stdin content and
+// Accepts the same CLI flags as Claude Code, reads stream-json on stdin and
 // emits a deterministic stream-json response on stdout for each received line.
 //
 // Supports these modes via environment variables:
 //   - default: emit one turn with turn_end/result, then exit (single-turn)
+//   - FAKE_CLAUDE_ECHO_PROMPT=1: return the received prompt to test runtime hints
 //   - FAKE_CLAUDE_NO_TURN_END=1: emit text_delta but no turn_end/result, keep alive
 //   - FAKE_CLAUDE_MULTI_TURN=1: emit turn_end/result each turn, keep stdin open
 //   - FAKE_CLAUDE_REAL_STREAM=1: mimic REAL Claude Code stream-json — the
@@ -101,9 +102,11 @@ function runApiRetryLoop() {
   // Never exits — like the real CLI mid-backoff, stdin stays open.
 }
 
-function runResponse() {
+function runResponse(input) {
   turnCount += 1;
-  const text = MULTI_TURN ? `Reply #${turnCount}` : 'Hello from fake Claude!';
+  const text = process.env.FAKE_CLAUDE_ECHO_PROMPT === '1' && input
+    ? JSON.parse(input).message.content
+    : MULTI_TURN ? `Reply #${turnCount}` : 'Hello from fake Claude!';
 
   if (turnCount === 1) {
     emit({ type: 'system', subtype: 'init', model: 'fake-claude' });
@@ -245,7 +248,7 @@ function runAskWait(isFirstLine) {
 
 const rl = createInterface({ input: process.stdin });
 
-rl.on('line', () => {
+rl.on('line', (line) => {
   if (API_RETRY_STATUS) {
     if (responded) return;
     responded = true;
@@ -271,7 +274,7 @@ rl.on('line', () => {
   }
   if (NO_TURN_END && responded) return;
   responded = true;
-  runResponse();
+  runResponse(line);
   maybeExit();
 });
 

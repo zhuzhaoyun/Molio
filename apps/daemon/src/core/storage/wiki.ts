@@ -6,10 +6,12 @@ import { DAY, UUID, regular, stat, hashFile, unchanged, type Sweep } from './fil
 
 const BASE = '.molio/wiki-build';
 const JOBS = BASE + '/jobs';
+const LINKPASS_REPORT = 'linkpass-candidates.json';
 
 // Only these disposable outputs can be released, even with a forged manifest.
 // In particular, never interpret arbitrary paths or retention times from disk.
 function retention(file: string) {
+  if (file === LINKPASS_REPORT) return DAY;
   if (/^pages\/[^/]+\/page-\d+\.png$/.test(file)) return 0;
   // Only the canonical directory is managed, even on case-insensitive volumes.
   if (file.startsWith('docling/') && /\/[^/]+\.(?:md|png|jpe?g|webp)$/i.test(file)) return 0;
@@ -221,9 +223,18 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
             if (kept) break;
           }
         }
-        if (!kept || (await hashFile(item.file)) !== entry.hash) continue;
+        // The review list is a temporary index of Wiki excerpts. In addition
+        // to the sealed digest, require the exact job-specific header emitted
+        // by linkpass. Read only the prefix here, even for a multi-MiB list.
+        if (entry.file === LINKPASS_REPORT) {
+          const header = '{\n  "job": "' + id + '",\n  "cjkGuardSkipped": ';
+          if ((await hashFile(item.file, header.length)) !== createHash('sha256').update(header).digest('hex'))
+            continue;
+        } else if (!kept) continue;
+        if ((await hashFile(item.file)) !== entry.hash) continue;
         const proof = kept;
-        const recheck = () => !locked() && valid() && unchanged(proof.info, regular(vault, proof.name)?.info);
+        const recheck = () =>
+          !locked() && valid() && (!proof || unchanged(proof.info, regular(vault, proof.name)?.info));
         ready.push(() => {
           if (!recheck()) {
             sweep.failed++;
@@ -231,9 +242,11 @@ export async function sweepWiki(vault: string, sweep: Sweep, busy: () => boolean
           }
           sweep.remove(vault, prefix + entry.file, item.info, {
             hash: entry.hash,
-            kept: proof.name,
-            keptHash: proof.hash,
-            reason: proof.hash === entry.hash ? 'duplicate-wiki-output' : 'verified-source',
+            kept: proof?.name,
+            keptHash: proof?.hash,
+            reason: !proof
+              ? 'expired-linkpass-report'
+              : proof.hash === entry.hash ? 'duplicate-wiki-output' : 'verified-source',
             recheck,
           });
         });
