@@ -34,7 +34,7 @@ export interface KbChatSessionState {
   activity: ActivityInfo | null;
   conversationId: string | null;
   /** 会话在 daemon 里记录的所属库——存档/落库的真相源（标签上的 vaultId 只是打开时的活动库）。 */
-  conversationVaultId: string | null;
+  conversationVaultId: string | null | undefined;
   send: (text: string, opts?: { queueIfRunning?: boolean }) => void;
   cancel: () => void;
   submitToolResult: (toolUseId: string, content: string) => Promise<void>;
@@ -230,21 +230,23 @@ export function KbChatSessionController({
   // 题卡按它取库（存为题库 / 解析库内图片 / 答题落库），错了会把文件存进别人库。
   // 挂在 conversationId 上而不是挂载时取一次：首轮发消息才创建 conversation，
   // 那时没有加载动作会触发取库。
-  const [conversationVaultId, setConversationVaultId] = useState<string | null>(null);
+  // null 表示已确认无绑定库。undefined 表示尚未核实，禁止按上一次会话或活动库写实验。
+  const [owner, setOwner] = useState<{ id: string; vaultId: string | null }>();
+  const conversationVaultId = !chat.conversationId ? null
+    : owner?.id === chat.conversationId ? owner.vaultId : undefined;
   useEffect(() => {
     const id = chat.conversationId;
     if (!id) {
-      setConversationVaultId(null);
+      setOwner(undefined);
       return;
     }
     let cancelled = false;
     api.getConversation(id)
       .then((conversation) => {
-        if (!cancelled) setConversationVaultId(conversation.vaultId ?? null);
+        if (!cancelled) setOwner({ id, vaultId: conversation.vaultId ?? null });
       })
       .catch(() => {
-        // 取不到（老 daemon / 会话已删）→ 回落活动库，题卡侧用 activeVaultId 兜底。
-        if (!cancelled) setConversationVaultId(null);
+        if (!cancelled) setOwner(undefined);
       });
     return () => { cancelled = true; };
   }, [chat.conversationId]);

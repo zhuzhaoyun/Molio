@@ -63,12 +63,27 @@
         "packages/contracts/src/messageSegments.*",
         "apps/web/src/hooks/useWikiLinkClick.*",
         "apps/web/src/components/SandboxCard.*",
+        "apps/web/src/components/SandboxLayout.*",
+        "apps/web/src/utils/sandboxLayout.*",
+        "apps/web/src/components/openui/*",
+        "apps/web/src/components/kb/kbChatPrompts.*",
+        "apps/web/src/components/ParameterControl.*",
+        "apps/web/src/components/trialMemory.*",
+        "apps/web/src/components/SandboxTrend.*",
+        "apps/web/src/components/SandboxSources.*",
+        "apps/web/src/utils/sandboxTrend.*",
+        "apps/web/src/utils/calculationViews.*",
+        "apps/web/src/utils/openUIEnabled.*",
+        "apps/daemon/src/core/runtimes/openui-hint.*",
+        "packages/contracts/src/kbQuery.*",
         "apps/web/src/components/SandboxGraph.*",
         "apps/web/src/components/SandboxPlane.*",
         "apps/web/src/components/RightTriangle.*",
         "apps/web/src/components/SaveSandbox.*",
         "apps/web/src/components/SandboxResults.*",
         "apps/web/src/components/SandboxPrediction.*",
+        "apps/web/src/components/SandboxScenarios.*",
+        "apps/web/src/utils/sandboxScenarios.*",
         "apps/web/src/utils/sandboxSnapshot.*",
         "apps/web/src/utils/sandboxCalculation.*",
         "apps/web/src/utils/triangleExperiment.*",
@@ -108,6 +123,7 @@
         "session-output-history",
         "quiz",
         "sandbox",
+        "openui",
         "chat-autoscroll",
         "chat-scroll-memory",
         "chat-doc-ref-chip",
@@ -128,6 +144,7 @@
         "apps/web/src/components/kb/*",
         "apps/daemon/src/core/mindmap/*",
         "apps/daemon/src/core/vault-vec.ts",
+        "apps/web/src/utils/externalLinks*",
         "apps/web/src/components/ConversationHistoryMenu*",
         "apps/web/src/utils/vaultSwitchWindow*",
         "apps/web/src/utils/vaultList*",
@@ -164,6 +181,7 @@
         "kb-open-vault-error",
         "knowledge",
         "markdown-render",
+        "external-links",
         "kb-images",
         "kb-tree-sort-locate",
         "kb-chat-entry",
@@ -625,6 +643,10 @@
       "priority": "P1",
       "file": "markdown-render.spec.ts"
     },
+    "external-links": {
+      "priority": "P0",
+      "file": "external-links.spec.ts"
+    },
     "kb-images": {
       "priority": "P1",
       "file": "kb-images.spec.ts"
@@ -756,6 +778,10 @@
     "kb-vault-list-search": {
       "priority": "P1",
       "file": "kb-vault-list-search.spec.ts"
+    },
+    "openui": {
+      "priority": "P1",
+      "file": "openui.spec.ts"
     },
     "sandbox": {
       "priority": "P0",

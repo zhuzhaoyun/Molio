@@ -30,7 +30,12 @@ export interface ToolEvent {
   status: 'running' | 'done' | 'error';
 }
 
-export interface CreateRunRequest {
+/** A renderer is advertised by the requesting client, never saved in history. */
+interface ChatRenderer {
+  openUIVersion?: number;
+}
+
+export interface CreateRunRequest extends ChatRenderer {
   agentId: string;
   message: string;
   model?: string;
@@ -40,7 +45,7 @@ export interface CreateRunRequest {
   history?: ChatMessage[];
 }
 
-export interface RewindResendRequest {
+export interface RewindResendRequest extends ChatRenderer {
   /** New user message content (edited text, or the original for regenerate). */
   newContent: string;
   agentId?: string;
