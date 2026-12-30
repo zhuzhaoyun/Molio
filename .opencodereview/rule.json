@@ -33,16 +33,16 @@
     },
     {
       "path": "apps/cli/src/**/*.ts",
-      "rule": "NEVER REPORT these:\n- Style/wording nitpicks in CLI help text\n\nREPORT these:\n- Runtime value imports from `@molio/contracts` (`@molio/cli` MUST use `import type` only so native dependencies never enter the published CLI/MCP package)\n- Direct writes to `process.stdout` or `process.stderr` in commands/services instead of `output.ts` injectable `sinks` (corrupts `node:test` stream capture)\n- Node 22+ exclusive APIs incompatible with Node 20 runtime target (e.g. assuming global `EventSource`)\n- Uncaught exceptions escaping MCP tool handlers instead of returning `{ isError: true }` or wrong CLI semantic exit codes (0..7)",
+      "rule": "NEVER REPORT these:\n- Style/wording nitpicks in CLI help text\n\nREPORT these:\n- Runtime value imports from `@molio/contracts` (`@molio/cli` MUST use `import type` only so native dependencies never enter the published CLI/MCP package)\n- Direct writes to `process.stdout` or `process.stderr` in commands/services instead of `output.ts` injectable `sinks` (corrupts `node:test` stream capture)\n- Node 22+ exclusive APIs incompatible with Node 20 runtime target (e.g. assuming global `EventSource`)\n- Uncaught exceptions escaping MCP tool handlers instead of returning `{ isError: true }` or wrong CLI semantic exit codes (0..8, see `apps/cli/src/exit-codes.ts`, including `8 = EXIT_FILE_EXISTS`)",
       "merge_system_rule": false
     },
     {
-      "path": "apps/cloud/src/**/*.ts",
+      "path": "apps/cloud/{src,scripts}/**/*.{ts,mjs,js}",
       "rule": "NEVER REPORT these:\n- Style/refactor suggestions without security or correctness impact\n\nREPORT these:\n- Authentication, verification-code rate limiting, session revocation, or admin permission bypasses\n- SQL injection, missing transaction boundaries, or race conditions in auth/market stores\n- Secret/token leakage in responses or logs\n- Deploy packaging or runtime asset extraction defects (e.g. `EISDIR`, symlink/path bugs)",
       "merge_system_rule": false
     },
     {
-      "path": "packages/dsh-plugin-molio/**/*.{ts,mjs,jsx}",
+      "path": "packages/dsh-plugin-molio/{src,client,runtime}/**/*.{ts,mjs,jsx}",
       "rule": "NEVER REPORT these:\n- Cosmetic style/formatting preferences\n\nREPORT these:\n- Path resolution or `realpath` symlink escapes when resolving containing vaults on macOS/Windows\n- Sidecar process lifecycle leaks, SQLite runtime shim incompatibilities, or host SDK service conflicts\n- Browser face CJS/React externalization bugs that break DSH `__ModuleLoader__` loading",
       "merge_system_rule": false
     },
