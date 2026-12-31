@@ -113,7 +113,7 @@ describe('collectLegend', () => {
 
   it('枝干优先解释外环，其后只列普通笔记的类型', () => {
     for (const theme of [LIGHT_THEME, DARK_THEME]) {
-      assert.deepStrictEqual(collectLegend([{ nodeType: 'wiki' }], 'trunk', theme), [
+      assert.deepStrictEqual(collectLegend([{ nodeType: 'wiki' }], 'uniform', theme), [
         { kind: 'ring', label: '主题簇', color: theme.clusterRing },
         { label: '文档 / 源文件', color: '#8899AA' },
       ]);
@@ -367,15 +367,19 @@ describe('drawCard', () => {
   });
 
   it('draws a ring on trunk cards and a written color key in community mode', () => {
-    const draw = (mode: 'type' | 'community' | 'trunk') => {
+    const draw = (mode: Parameters<typeof collectLegend>[1]) => {
       const ctx = new FakeCtx();
       const legend = collectLegend([{ nodeType: 'document' }], mode, LIGHT_THEME);
       drawCard(ctx as unknown as CanvasRenderingContext2D, {} as CanvasImageSource, layout, { ...options, legend });
       return ctx;
     };
-    const trunk = draw('trunk');
+    const trunk = draw('uniform');
     assert.equal(trunk.strokes, draw('type').strokes + 1);
     assert.ok(trunk.texts.some(t => t.text === '主题簇'));
+    const multi = draw('cluster');
+    assert.equal(multi.strokes, trunk.strokes);
+    assert.ok(multi.texts.some(t => t.text.includes('同层') && t.text.includes('重复')));
+    assert.ok(multi.texts.some(t => t.text.includes('源文件')));
     const community = draw('community');
     assert.ok(community.texts.some(t => t.text.includes('社区')));
     assert.ok(!community.texts.some(t => t.text.includes('源文件')));

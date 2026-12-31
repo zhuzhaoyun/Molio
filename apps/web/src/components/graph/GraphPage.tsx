@@ -34,7 +34,7 @@ import {
 import { GraphSettingsPanel } from './GraphSettingsPanel';
 import { GraphSearchBox } from './GraphSearchBox';
 import { Minimap } from './Minimap';
-import { getThemeColors, resolveTheme } from './types';
+import { getThemeColors, graphColorMode, resolveTheme, type GraphLayer } from './types';
 import {
   PixiGraphEngine,
   type EngineNode,
@@ -435,17 +435,13 @@ export function GraphPage({
     if (sub.nodes.length === 0) return; // Review Focus #5：空成员 → no-op
     setNavStack((stack) => [...stack, { kind: 'members', clusterId, memberIds: target.memberIds }]);
     const nodes = sub.nodes.map(toEngineNode);
+    const showMembers = () => engine.setData(nodes, sub.edges, undefined, { layer: 'members', staggerMs: 10, fitNow: true });
+    engine.cancelTransition();
     if (opts?.focus) {
-      engine.cancelTransition(); // 同上：直换前清在途过渡（对称）
-      engine.setData(nodes, sub.edges, undefined, { staggerMs: 10, fitNow: true });
+      showMembers();
       engine.focusNode(opts.focus);
     } else {
-      engine.cancelTransition(); // 同上：进入是用户手势，不吃过渡忽略守卫
-      engine.playSceneTransition(
-        'enter',
-        () => engine.setData(nodes, sub.edges, undefined, { staggerMs: 10, fitNow: true }),
-        clusterId,
-      );
+      engine.playSceneTransition('enter', showMembers, clusterId);
     }
   };
   const enterClusterRef = useRef(enterCluster);
@@ -497,10 +493,11 @@ export function GraphPage({
     [engineData],
   );
   // 大库切回全量图后仍保留 trunkScene，图例和出图统计只读取当前显示的层。
-  const legend = useMemo(() => {
-    if (activeScene) return collectLegend(activeScene.hubs, 'trunk', themeColors);
-    return collectLegend(activeMembers?.nodes ?? engineData?.nodes ?? [], settings.colorBy, themeColors);
-  }, [activeScene, activeMembers, engineData, settings.colorBy, themeColors]);
+  const layer: GraphLayer = activeScene ? 'trunk' : activeMembers ? 'members' : 'notes';
+  const colorMode = graphColorMode(layer, settings);
+  const legend = useMemo(() => collectLegend(
+    activeScene?.hubs ?? activeMembers?.nodes ?? engineData?.nodes ?? [], colorMode, themeColors,
+  ), [activeScene, activeMembers, engineData, colorMode, themeColors]);
 
   // 空态文案按 scope 细分——全量图空态只说「库里没有 md」，对局部图是误导
   // （库里有 md，只是这个文件/目录没有可显示的关系）。
@@ -732,7 +729,7 @@ export function GraphPage({
           if (cluster) {
             // 成员层：重派生成员子图，setData 继承同名坐标、不 fit（视口留住）
             const sub = memberSubgraphOf(cluster, graphData!);
-            engine.setData(sub.nodes.map(toEngineNode), sub.edges, undefined, {});
+            engine.setData(sub.nodes.map(toEngineNode), sub.edges, undefined, { layer: 'members' });
             pushed = true;
           }
         } else {
@@ -839,8 +836,11 @@ export function GraphPage({
   }, [engine, themeColors]);
 
   useEffect(() => {
-    engine?.setStyle({ nodeScale: settings.nodeScale, edgeWidth: settings.edgeWidth, colorBy: settings.colorBy });
-  }, [engine, settings.nodeScale, settings.edgeWidth, settings.colorBy]);
+    engine?.setStyle({
+      nodeScale: settings.nodeScale, edgeWidth: settings.edgeWidth,
+      colorBy: settings.colorBy, clusterColorBy: settings.clusterColorBy,
+    });
+  }, [engine, settings.nodeScale, settings.edgeWidth, settings.colorBy, settings.clusterColorBy]);
 
   useEffect(() => {
     engine?.setForces(settings.forces);
@@ -1443,7 +1443,7 @@ export function GraphPage({
             }}
             onReset={resetSettings}
             onClose={() => setShowSettings(false)}
-            trunkActive={activeScene !== null}
+            layer={layer}
             legend={legend}
             availableTypes={graphData.nodes
               .map(n => n.nodeType)

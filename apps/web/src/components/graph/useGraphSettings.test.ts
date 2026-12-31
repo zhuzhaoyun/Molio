@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   SETTINGS_VERSION,
   defaultSettings,
+  graphColorMode,
   LIGHT_THEME,
   DARK_THEME,
   resolveTheme,
@@ -192,6 +193,20 @@ describe('migrateSettings', () => {
     );
     assert.strictEqual(migrateSettings({ version: 7, colorBy: 'type' }).colorBy, 'type');
     assert.strictEqual(migrateSettings({ version: 7, colorBy: 'community' }).colorBy, 'community');
+  });
+
+  it('已有社区偏好不会自动开启多色簇，成员层也不会覆盖它', () => {
+    const old = migrateSettings({ version: 7, colorBy: 'community' });
+    assert.equal(graphColorMode('trunk', old), 'uniform');
+    assert.equal(graphColorMode('members', old), 'type');
+    assert.equal(graphColorMode('notes', old), 'community');
+    const invalid = { clusterColorBy: 'invalid' } as unknown as Partial<GraphSettings>;
+    assert.equal(migrateSettings(invalid).clusterColorBy, 'uniform');
+    const saved = migrateSettings({ clusterColorBy: 'cluster' });
+    assert.equal(graphColorMode('trunk', saved), 'cluster');
+    assert.equal(graphColorMode('members', saved), 'type');
+    assert.equal(graphColorMode('notes', saved), 'type');
+    assert.equal(defaultSettings().clusterColorBy, 'uniform');
   });
 });
 
