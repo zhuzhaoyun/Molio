@@ -138,7 +138,7 @@ test('offline, forged, stale and cancelled results cannot satisfy the check', as
   await assert.rejects(verify());
 });
 
-test('macOS job defaults to hosted, no public self-hosted runner, no release fallback', () => {
+test('macOS defaults to hosted, no public self-hosted runner or local publishing', () => {
   const workflow = name => readFileSync(new URL('../../../.github/workflows/' + name, import.meta.url), 'utf8');
   const pr = workflow('pr-check.yml');
   assert.match(pr, /MOLIO_MAC_BACKUP_USER_ID/);
@@ -146,7 +146,9 @@ test('macOS job defaults to hosted, no public self-hosted runner, no release fal
   assert.match(pr, /github.triggering_actor == 'github-actions\[bot\]'/);
   assert.match(pr, /github.event.pull_request.head.repo.full_name == github.repository/);
   assert.doesNotMatch(pr, /runs-on:.*self-hosted/);
-  assert.doesNotMatch(workflow('release.yml'), /mac-backup|self-hosted|MOLIO_MAC_BACKUP/);
+  const release = workflow('release.yml');
+  assert.doesNotMatch(release, /self-hosted/);
+  assert.doesNotMatch(release.slice(release.indexOf('  build:')), /mac-backup|MOLIO_MAC_BACKUP/);
 });
 
 test('the local watcher ignores unrelated runs and only hands the merged tree to one build', async () => {
@@ -368,6 +370,7 @@ for case in ['public', 'test failure', 'already installed', 'success']:
                 assert 'GH_TOKEN' not in plist['EnvironmentVariables']
                 assert plist['EnvironmentVariables']['MOLIO_MAC_BACKUP_USER_ID'] == '42'
                 assert Path(plist['ProgramArguments'][1]).is_file()
+                assert (service.ROOT / 'worker' / 'release.mjs').is_file()
             else:
                 assert not service.PLIST.exists()
 `, installer]);

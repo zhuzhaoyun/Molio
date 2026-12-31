@@ -1,6 +1,28 @@
 #!/bin/bash
-# Runs entirely inside a disposable guest. Keep these steps in sync with PR Check.
+# Runs entirely inside a disposable guest. Keep in sync with PR Check and Release.
 set -euo pipefail
+release_smoke() {
+  export CSC_IDENTITY_AUTO_DISCOVERY=false
+  (cd apps/desktop && pnpm exec electron-builder --mac --arm64 --dir --publish never)
+  local contents=apps/desktop/dist/mac-arm64/Molio.app/Contents
+  node apps/desktop/scripts/vec-size-report.mjs "$contents/Resources"
+  local base=http://localhost:3100
+  "$contents/MacOS/Molio" >/tmp/daemon-stdout.log 2>&1 &
+  app_pid=$!
+  trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+  for i in {1..45}; do
+    if curl -sf --max-time 2 "$base/api/health" >/dev/null; then break; fi
+    if ! kill -0 "$app_pid" || [[ "$i" == 45 ]]; then
+      tail -30 /tmp/daemon-stdout.log >&2
+      return 1
+    fi
+    sleep 1
+  done
+  curl -fsS --max-time 10 "$base/" > /tmp/molio-web.html
+  grep -qiE 'root|app|molio' /tmp/molio-web.html
+  node apps/desktop/scripts/vec-smoke.mjs --base "$base" --timeout-ms 480000
+  kill -0 "$app_pid"
+}
 test "$(uname -m)" = arm64
 test "$(sw_vers -productVersion | cut -d. -f1)" = 15
 # On macOS "route get" may return success even when no route exists.
@@ -22,6 +44,10 @@ test "$(pnpm --version)" = 11.5.0
 set -x
 pnpm install --offline --frozen-lockfile
 pnpm build
+if [[ "${1:-pr}" == release ]]; then
+  release_smoke
+  exit 0
+fi
 pnpm --filter @molio/daemon test
 pnpm --filter @molio/cli test
 pnpm --filter dsh-plugin-molio test

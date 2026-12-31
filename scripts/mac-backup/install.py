@@ -30,7 +30,7 @@ def install(commit):
                     "--commit", commit], check=True)
     target = ROOT / "worker"
     target.mkdir(mode=0o700)
-    for name in ["api.mjs", "worker.mjs", "policy.mjs", "vm.py", "check.sh"]:
+    for name in ["api.mjs", "worker.mjs", "policy.mjs", "release.mjs", "vm.py", "check.sh"]:
         shutil.copyfile(HERE / name, target / name)
     conf = {
         "Label": LABEL,
