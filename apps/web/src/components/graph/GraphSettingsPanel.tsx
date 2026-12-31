@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import type { GraphSettings, ForceParams, ThemeMode, ColorByMode } from './types';
+import type { GraphSettings, ForceParams, ThemeMode, ColorByMode, ClusterColorMode, GraphLayer } from './types';
 import type { LegendItem } from './engine/exportCard';
 import {
   NODE_TYPE_GROUP_COLORS,
   NODE_TYPE_GROUP_LABEL,
   NODE_TYPE_GROUP_ORDER,
+  graphColorMode,
   nodeTypeGroup,
   type NodeTypeGroup,
 } from './types';
@@ -18,8 +19,7 @@ interface Props {
   /** 恢复默认设置（一键回出厂：筛选 / 外观 / 力度） */
   onReset: () => void;
   onClose: () => void;
-  /** 当前是否处于 trunk 枝干视图（影响图例语义与着色切换提示） */
-  trunkActive?: boolean;
+  layer: GraphLayer;
   legend: LegendItem[];
   // Node types present in the current graph data (for checkboxes)
   availableTypes: string[];
@@ -68,7 +68,7 @@ export function GraphSettingsPanel({
   onUpdateForce,
   onReset,
   onClose,
-  trunkActive = false,
+  layer,
   legend,
   availableTypes,
 }: Props) {
@@ -96,7 +96,8 @@ export function GraphSettingsPanel({
   }, [onClose]);
 
   const typeGroups = getTypeGroupOptions(availableTypes);
-  const byCommunity = !trunkActive && settings.colorBy === 'community';
+  const trunkActive = layer === 'trunk';
+  const byCommunity = graphColorMode(layer, settings) === 'community';
   const allTypeKeys = typeGroups.flatMap((g) => g.keys);
 
   const getGroupSelectionState = (opt: TypeGroupOption): 'all' | 'some' | 'none' => {
@@ -222,8 +223,23 @@ export function GraphSettingsPanel({
 
             <div className="graph-settings__group">
               {trunkActive ? (
-                <div className="graph-hint">
-                  带环的圆代表主题簇，实心点按笔记类型着色。进入簇内查看笔记或切到全量图后，可调整笔记颜色。
+                <>
+                  <label className="graph-settings__label" htmlFor="graph-cluster-color">主题簇着色</label>
+                  <select
+                    id="graph-cluster-color"
+                    className="graph-settings__select"
+                    data-testid="graph-cluster-color-select"
+                    value={settings.clusterColorBy}
+                    onChange={(e) => onUpdateSettings({ clusterColorBy: e.target.value as ClusterColorMode })}
+                  >
+                    <option value="uniform">统一颜色</option>
+                    <option value="cluster">按簇着色</option>
+                  </select>
+                  <div className="graph-hint">仅影响带环的簇，实心点仍按类型着色。</div>
+                </>
+              ) : layer === 'members' ? (
+                <div className="graph-hint" data-testid="graph-member-color-hint">
+                  同一簇内，颜色只表示笔记类型。
                 </div>
               ) : (
                 <>
@@ -238,7 +254,7 @@ export function GraphSettingsPanel({
                     <option value="type">按类型</option>
                     <option value="community">按社区</option>
                   </select>
-                  {byCommunity && <div className="graph-hint">按链接关系分组，颜色仅区分当前图中的社区。</div>}
+                  {byCommunity && <div className="graph-hint">颜色区分由链接关系形成的社区。</div>}
                 </>
               )}
             </div>
@@ -318,8 +334,8 @@ export function GraphSettingsPanel({
               <div className="graph-settings__group-title">{trunkActive ? '主题簇与笔记' : '笔记颜色'}</div>
               <div className="graph-legend">
                 {legend.map((item) => item.kind === 'hint' ? (
-                  <div key={item.kind} className="graph-hint" data-testid="graph-community-hint">
-                    链接紧密的笔记组成社区。{item.label}。
+                  <div key={item.kind} className="graph-hint" data-testid={trunkActive ? 'graph-cluster-color-hint' : 'graph-community-hint'}>
+                    {byCommunity && '链接紧密的笔记组成社区。'}{item.label}。
                   </div>
                 ) : (
                   <div
