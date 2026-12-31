@@ -1,16 +1,16 @@
 import { scanFences } from '@molio/contracts';
-import { openUIEnabled } from '../../utils/openUIEnabled';
+import { openUIAvailable } from '../../utils/openUIEnabled';
 import { MAX_SANDBOX_RAW_CHARS, parseRuleSandbox, type ParseRuleSandboxResult } from '../../utils/ruleSandbox';
 import { parseViews, type CalculationViews } from '../../utils/calculationViews';
 
-export { openUIEnabled };
+export { openUIAvailable };
 
 export type ChatSandbox = ParseRuleSandboxResult & { group?: CalculationViews };
 
-// Linked graphs are an opt-in extension, never coerce a chart collection into
-// a single saved calculator. Each view goes through the normal rule parser.
+// Keep parsing independent of the live preference so switching off does not
+// turn a collection into a single calculator or change message slot identity.
 export function parseChatSandbox(raw: string): ChatSandbox {
-  if (openUIEnabled && raw.length <= MAX_SANDBOX_RAW_CHARS && raw.includes('"views"')) {
+  if (openUIAvailable && raw.length <= MAX_SANDBOX_RAW_CHARS && raw.includes('"views"')) {
     try {
       const data: unknown = JSON.parse(raw);
       if (data && typeof data === 'object' && 'views' in data && 'template' in data && data.template === 'calculation') {
@@ -28,7 +28,7 @@ export function parseChatSandbox(raw: string): ChatSandbox {
 /** Extract only top-level OpenUI blocks with Molio's existing fence scanner.
  * Keep one stable React slot when a block moves from live work to the answer. */
 export function detachOpenUI(text: string) {
-  const fences = openUIEnabled && text.includes('```openui') ? scanFences(text) : [];
+  const fences = openUIAvailable && text.includes('```openui') ? scanFences(text) : [];
   const blocks = fences.filter(f => f.lang === 'openui');
   if (!blocks.length) return { text, blocks };
   let rest = '', start = 0;

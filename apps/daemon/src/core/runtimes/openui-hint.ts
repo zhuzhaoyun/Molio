@@ -1,6 +1,6 @@
 import { WIKI_QUERY_DIRECTIVE, type ChatMessage } from '@molio/contracts';
 
-// Local, opt-in trial for the KB panel. Reuse the runtime hint path instead
+// Client-negotiated controls for the KB panel. Reuse the runtime hint path instead
 // of adding instructions to history, installed skills, or the user's files.
 const common = [
   '<system-hint>',
@@ -41,10 +41,29 @@ const inline = [
 const wrap = (graphs: string[]) => [...common, ...graphs, '</system-hint>', ''].join('\n');
 const v1 = wrap(panel);
 const v2 = wrap(inline);
+const disabled = [
+  '<system-hint>',
+  '动态交互已关闭，不要生成 openui 围栏或 calculation.views。原有单项 rule-sandbox 和 quiz 仍可用。需要对照多图、勾选或翻卡时，用文字、表格或普通列表直接回答，不要声称可以操作。除非用户明确要求代码，不要用 HTML、脚本或源码代替交互。',
+  '</system-hint>', '',
+].join('\n');
 
-export function openUIHint(message: string, history?: ChatMessage[], clientVersion?: number) {
-  if (process.env.VITE_MOLIO_OPENUI !== '1') return '';
-  const hint = clientVersion === 2 ? v2 : clientVersion === 1 ? v1 : '';
+function controls(clientVersion?: number) {
+  if ((process.env.VITE_MOLIO_OPENUI ?? '1') !== '1') return '';
+  if (clientVersion === 0) return disabled;
+  return clientVersion === 2 ? v2 : clientVersion === 1 ? v1 : '';
+}
+
+// A live process remembers its first instruction. Re-negotiate only on a
+// change, without resending the schema or retaining the chat transcript.
+export function createOpenUIHints(message: string, history?: ChatMessage[]) {
   const first = history?.find(m => m.role === 'user')?.content ?? message;
-  return first.startsWith(WIKI_QUERY_DIRECTIVE + '\n') ? hint : '';
+  if (!first.startsWith(WIKI_QUERY_DIRECTIVE + '\n')) return;
+  let previous = '';
+  return (clientVersion?: number) => {
+    const next = controls(clientVersion);
+    // Older clients advertised the renderer only on their initial request.
+    if (!next || next === previous) return '';
+    previous = next;
+    return next;
+  };
 }

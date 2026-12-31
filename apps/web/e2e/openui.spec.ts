@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempVault, createTempVault, type TempVault } from './helpers/cleanup';
 import { gotoHome, sendMessage } from './helpers/navigation';
-import { mockChatRun, unmockAll } from './helpers/mock-sse';
+import { mockChatRun, mockRewindResend, unmockAll } from './helpers/mock-sse';
 
 const tour = [
   'root = Col([Title("开放日"), switcher, route, check, Text($done ? "已核查" : "待核查"), src])',
@@ -29,7 +29,6 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: { id: 'test-conv-1', vaultId: vault.id, createdAt: 0, updatedAt: 0 } }));
   await page.addInitScript(id => {
     localStorage.setItem('molio.activeVaultId', id);
-    sessionStorage.setItem('molio.openui', '1');
   }, vault.id);
 });
 test.afterEach(async ({ page }) => {
@@ -185,14 +184,36 @@ test('message copy preserves the original block without silently exporting curre
   expect(await page.evaluate(() => (window as any).__copied)).toBe(original);
 });
 
-test('regular chat keeps code literally when the trial is disabled', async ({ page }) => {
-  test.skip(process.env.VITE_MOLIO_OPENUI === '1', 'This build explicitly enables the trial.');
-  await page.addInitScript(() => sessionStorage.removeItem('molio.openui'));
+test('a static comparison after opting out renders the approximation sign in prose only', async ({ page }) => {
+  await page.goto('/settings');
+  await page.getByTestId('dynamic-interaction-off').click();
+  const expression = '\\(x\\approx2.414\\)';
+  await ask(page, '两点在 ' + expression + ' 处重合。\n\n`' + expression + '`', true);
+  const answer = page.getByTestId('assistant-prose');
+  await expect(answer).toContainText('两点在 x≈2.414 处重合。');
+  await expect(answer.locator('code')).toHaveText(expression);
+});
+
+test('disabling dynamic interaction keeps the original under a disclosure and does not load the SDK', async ({ page }) => {
+  // The former development-only opt-in cannot override an explicit choice.
+  await page.addInitScript(() => sessionStorage.setItem('molio.openui', '1'));
+  const renderer: string[] = [];
+  page.on('request', request => {
+    if (/OpenUICard[.-]|openuidev/.test(request.url())) renderer.push(request.url());
+  });
+  await page.goto('/settings');
+  await page.getByTestId('dynamic-interaction-off').click();
   const first = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/runs'));
-  await ask(page, fence(cards));
-  expect((await first).postDataJSON()).not.toHaveProperty('openUIVersion');
-  await expect(page.getByTestId('assistant-prose')).toContainText('Flashcard');
+  await ask(page, '导览原文\n\n' + fence(cards));
+  expect((await first).postDataJSON().openUIVersion).toBe(0);
+  await expect(page.getByTestId('assistant-prose')).toContainText('导览原文');
+  const disabled = page.getByTestId('openui-disabled');
+  await expect(disabled).toBeVisible();
+  await expect(disabled.locator('pre')).toBeHidden();
+  await disabled.locator('summary').click();
+  await expect(disabled.locator('pre')).toContainText(cards);
   await expect(page.getByTestId('openui-card')).toHaveCount(0);
+  expect(renderer).toEqual([]);
 });
 
 // A real Codex KB answer from two fictional documents. Exercise composition,
@@ -370,15 +391,15 @@ test('one calculated result, a preserved checklist, one question and one restora
   await expect(replay).toContainText('180件 · 需要复核 · 待联系');
   await expect(replay.getByTestId('source-status')).toHaveAttribute('data-status', 'unconfirmed');
   expect(readFileSync(path, 'utf8')).toBe(note);
-  if (process.env.VITE_MOLIO_OPENUI !== '1') {
-    await page.addInitScript(() => sessionStorage.removeItem('molio.openui'));
-    await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(path.slice(vault.path.length + 1)));
-    const reader = page.locator('.kb-content-area').first();
-    await expect(reader).toContainText('180件');
-    await expect(reader).toContainText('☑ 核对库存 · ☐ 联系采购');
-    await expect(reader).not.toContainText('molio-openui-calculation-v1');
-    await expect(page.getByTestId('sandbox-replay')).toHaveCount(0);
-  }
+  await page.goto('/settings');
+  await page.getByTestId('dynamic-interaction-off').click();
+  await page.goto('/knowledge?vault=' + vault.id + '&file=' + encodeURIComponent(path.slice(vault.path.length + 1)));
+  const reader = page.locator('.kb-content-area').first();
+  await expect(reader).toContainText('180件');
+  await expect(reader).toContainText('☑ 核对库存 · ☐ 联系采购');
+  await expect(reader).not.toContainText('molio-openui-calculation-v1');
+  await expect(page.getByTestId('sandbox-replay')).toHaveCount(0);
+  expect(readFileSync(path, 'utf8')).toBe(note);
 });
 
 test('independent panels never join by coincidence and an unmatched slot preserves the calculation', async ({ page }) => {
@@ -766,6 +787,97 @@ const inlineGraph = {
   ],
 };
 const graphFence = (spec: unknown) => ['```rule-sandbox', JSON.stringify(spec), '```'].join('\n');
+
+test('a live preference change preserves shared inputs without sending a turn, and applies to regenerate', async ({ page, context }) => {
+  const requests: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && /\/api\/runs$|\/messages$|\/rewind-resend$/.test(req.url())) requests.push(req.url());
+  });
+  await ask(page, graphFence(inlineGraph));
+  const card = page.getByTestId('sandbox-views');
+  await expect(card).toBeVisible({ timeout: 12000 });
+  await card.getByRole('radio').last().click();
+  await card.getByTestId('sandbox-trend-axis').press('ArrowRight');
+  const pref = await context.newPage();
+  try {
+    await pref.goto('/settings');
+    const off = pref.getByTestId('dynamic-interaction-off');
+    await off.click();
+    await expect(page.getByTestId('openui-disabled')).toContainText(JSON.stringify(inlineGraph));
+    await expect(card).toHaveCount(0);
+    await pref.getByTestId('dynamic-interaction-on').click();
+    await expect(card.getByRole('radio').last()).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByTestId('sandbox-trend-axis')).toHaveAttribute('aria-valuenow', '1.5');
+    await off.click();
+    await expect(page.getByTestId('openui-disabled')).toBeVisible();
+    expect(requests).toHaveLength(1);
+    await mockRewindResend(page, 'pref-retry', 'test-conv-1');
+    const retry = page.waitForRequest(req => req.url().endsWith('/rewind-resend'));
+    await page.getByTestId('assistant-message').last().hover();
+    await page.getByTestId('msg-regenerate-btn').click();
+    expect((await retry).postDataJSON().openUIVersion).toBe(0);
+  } finally {
+    await pref.close();
+  }
+});
+
+test('dynamic interaction follows the live preference on a reused run and preserves the paired calculator', async ({ page, context }) => {
+  const turn = (delta: string) => [
+    { type: 'status', label: 'running' }, { type: 'text_delta', delta },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ];
+  await mockChatRun(page, {
+    frameDelay: 10, script: turn(calculation + '\n\n' + fence(tasks)),
+    secondTurnScripts: [turn('先用文字说明'), [...turn('继续对照'), { type: 'status', label: 'completed' }]],
+  });
+  await page.goto('/knowledge?vault=' + vault.id);
+  await page.getByTestId('kb-btn-ask-tab').click();
+  await sendMessage(page, '试算并记录进度');
+  const live = page.getByTestId('openui-live');
+  await expect(live.getByTestId('sandbox-input')).toHaveValue('4', { timeout: 12000 });
+  await live.getByRole('checkbox').last().check();
+  const follow = async (text: string) => {
+    const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/messages'));
+    await sendMessage(page, text);
+    return (await request).postDataJSON();
+  };
+  const settings = await context.newPage();
+  try {
+    await settings.goto('/settings');
+    await settings.getByTestId('dynamic-interaction-off').click();
+    await expect(live).toHaveCount(0);
+    await page.getByTestId('sandbox-handle').press('ArrowRight');
+    await expect(page.getByTestId('sandbox-input')).toHaveValue('5');
+    expect(await follow('解释一下')).toMatchObject({ openUIVersion: 0 });
+    await expect(page.getByTestId('assistant-prose').last()).toContainText('先用文字说明');
+    await settings.getByTestId('dynamic-interaction-on').click();
+    await expect(live.getByTestId('sandbox-input')).toHaveValue('5');
+    await expect(live.getByRole('checkbox').last()).toBeChecked();
+    expect(await follow('继续对照')).toMatchObject({ openUIVersion: 2 });
+    await expect(page.getByTestId('assistant-prose').last()).toContainText('继续对照');
+  } finally {
+    await settings.close();
+  }
+});
+
+test('with dynamic interaction off a standalone calculator and a quiz still work', async ({ page }) => {
+  await page.goto('/settings');
+  await page.getByTestId('dynamic-interaction-off').click();
+  const quiz = ['```quiz', JSON.stringify({
+    version: 1, title: '估算', questions: [{
+      id: 'q1', type: 'single', stem: '1 + 1 等于几？',
+      options: [{ key: 'A', text: '2' }, { key: 'B', text: '3' }],
+      answer: ['A'], explanation: '1 + 1 = 2', sources: [{ path: 'test.md', quote: '1 + 1' }],
+    }],
+  }), '```'].join('\n');
+  await ask(page, [calculation, quiz].join('\n\n'), true);
+  await page.getByTestId('sandbox-handle').press('ArrowRight');
+  await expect(page.getByTestId('sandbox-input')).toHaveValue('5');
+  await page.getByTestId('quiz-option').first().click();
+  await page.getByTestId('quiz-submit').click();
+  await expect(page.getByTestId('quiz-explanation')).toContainText('1 + 1 = 2');
+  await expect(page.getByTestId('openui-live')).toHaveCount(0);
+});
 
 function holdFrame(page: Page) {
   const gate = Promise.withResolvers<void>();

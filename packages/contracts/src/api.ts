@@ -30,7 +30,8 @@ export interface ToolEvent {
   status: 'running' | 'done' | 'error';
 }
 
-/** A renderer is advertised by the requesting client, never saved in history. */
+/** A renderer is advertised by the requesting client, never saved in history.
+ * 0 is an explicit opt-out. Missing versions on legacy follow-ups carry no change. */
 interface ChatRenderer {
   openUIVersion?: number;
 }

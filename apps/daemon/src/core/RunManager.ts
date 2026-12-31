@@ -34,7 +34,7 @@ import {
   StderrLineBuffer,
   type StderrBuffer,
 } from './runtimes/stderr.js';
-import { openUIHint } from './runtimes/openui-hint.js';
+import { createOpenUIHints } from './runtimes/openui-hint.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
 import { checkShimArgs, FILE_PROPOSAL_HINT } from './runtimes/file-policy.js';
 import {
@@ -896,17 +896,16 @@ export class RunManager {
     // Runtime identity hint — prepended to the first message so the agent
     // CLI knows which runtime it is running as inside Molio.
     // FILE_PROPOSAL_HINT 只在「只读 + 挂库会话」注入（设计稿 §5.3）。
-    const runtimeHint = buildRuntimeHint(def)
-      // The opted-in KB client owns the available controls. A newly selected
-      // stdin runtime needs their schema even when its transcript starts empty.
-      + (opts.cwd && opts.conversationId
-        ? openUIHint(opts.message, opts.history, opts.openUIVersion) : '')
-      + (permissionMode === 'readonly' && opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
-
     if (def.promptViaStdin && child.stdin) {
+      const nextHint = opts.cwd && opts.conversationId
+        ? createOpenUIHints(opts.message, opts.history) : undefined;
+      const runtimeHint = buildRuntimeHint(def)
+        + (nextHint?.(opts.openUIVersion) ?? '')
+        + (permissionMode === 'readonly' && opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
       const prompt = this.composePrompt(runtimeHint + opts.message, opts.history, opts.agentId);
       if (def.promptInputFormat === 'stream-json') {
         // Pattern A: Stream-JSON agent — interactive stdin, stays open for multi-turn
+        run.nextOpenUIHint = nextHint;
         const msg = JSON.stringify({
           type: 'user',
           message: { role: 'user', content: prompt },
@@ -1322,7 +1321,7 @@ export class RunManager {
    * NOTE: Caller should invoke flushPendingReply() before inserting
    * the user message into the DB to maintain correct ordering.
    */
-  sendMessage(runId: string, message: string): void {
+  sendMessage(runId: string, message: string, openUIVersion?: number): void {
     const run = this.runs.get(runId);
     if (!run) throw new Error(`Run not found: ${runId}`);
     const def = getAgentDef(run.agentId);
@@ -1424,7 +1423,7 @@ export class RunManager {
 
     const msg = JSON.stringify({
       type: 'user',
-      message: { role: 'user', content: message },
+      message: { role: 'user', content: (run.nextOpenUIHint?.(openUIVersion) ?? '') + message },
     });
     this.clearFatalStderrTimer(run);
     run.retryGraceUntilMs = undefined;

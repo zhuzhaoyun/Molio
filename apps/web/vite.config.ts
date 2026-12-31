@@ -37,7 +37,7 @@ export default defineConfig({
       apply: 'build',
       configResolved(config) {
         // Match the same resolved env as import.meta.env, including .env files.
-        openUIBuild = config.env.VITE_MOLIO_OPENUI === '1';
+        openUIBuild = (config.env.VITE_MOLIO_OPENUI ?? '1') === '1';
       },
       generateBundle() {
         if (!openUIBuild) return;

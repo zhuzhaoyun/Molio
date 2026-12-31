@@ -16,9 +16,10 @@ export function plainAlgebra(text: string): string {
       if (dollar && !/[abcxy]/.test(expr)) return raw;
       const simple = expr.replace(/\^(?:2(?!\d|\.\d)|\{2\})/g, '²')
         .replace(/\\Delta\b/g, 'Δ').replace(/\\pm\b/g, '±')
+        .replace(/\\approx(?![A-Za-z])/g, '≈')
         .replace(/\\leq?\b/g, '≤').replace(/\\geq?\b/g, '≥')
         .replace(/\\times\b/g, '×').replace(/\\ne(?:q)?\b/g, '≠');
-      return /^(?:[a-zA-Z0-9²Δ±≤≥×≠+−=><|(),、，. \-]|&[lg]t;)+$/.test(simple) ? simple : raw;
+      return /^(?:[a-zA-Z0-9²Δ±≈≤≥×≠+−=><|(),、，. \-]|&[lg]t;)+$/.test(simple) ? simple : raw;
     });
 }
 

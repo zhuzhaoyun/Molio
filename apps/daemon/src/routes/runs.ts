@@ -119,7 +119,10 @@ export function runsRoutes(
     if (!isNonBlankString(message)) {
       return badRequest(c, 'message is required');
     }
-    const body = { message };
+    const openUIVersion = parsed.data['openUIVersion'];
+    if (!isOptionalFiniteNumber(openUIVersion)) {
+      return badRequest(c, 'openUIVersion must be a finite number when provided');
+    }
     try {
       const runId = c.req.param('id');
       // Only this explicit refusal (before persistence and stdin) permits
@@ -147,14 +150,14 @@ export function runsRoutes(
         conversations.appendMessage(runContext.conversationId, {
           id: randomUUID(),
           role: 'user',
-          content: body.message,
+          content: message,
           timestamp: Date.now(),
           agentId: runContext.agentId,
         });
       }
       // onTurnComplete callback was registered during createRun() and
       // persists across turns.
-      runManager.sendMessage(runId, body.message);
+      runManager.sendMessage(runId, message, openUIVersion);
       return c.json({ ok: true });
     } catch (err) {
       return c.json({

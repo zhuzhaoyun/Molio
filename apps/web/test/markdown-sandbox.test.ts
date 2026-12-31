@@ -70,6 +70,8 @@ describe('Codex algebra in chat', () => {
     assert.equal(plainAlgebra('\\((2,0)、(4,0)\\)'), '(2,0)、(4,0)');
     assert.equal(plainAlgebra('\\[\ny=(x-3)^2+c-9\n\\]'), 'y=(x-3)²+c-9');
     assert.equal(plainAlgebra('\\(x^2.5\\)'), '\\(x^2.5\\)');
+    assert.equal(plainAlgebra('\\(x\\approx2.414\\)'), 'x≈2.414');
+    assert.equal(plainAlgebra('\\(x\\approxeq y\\)'), '\\(x\\approxeq y\\)');
     assert.equal(plainAlgebra('$a>0$，$|a|$'), 'a>0，|a|');
     assert.equal(plainAlgebra('\\(x^20\\) and $20 to $50'), '\\(x^20\\) and $20 to $50');
     assert.equal(plainAlgebra('\\(\\href{url}{text}\\)'), '\\(\\href{url}{text}\\)');

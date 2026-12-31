@@ -52,6 +52,8 @@ export interface RunState {
   status: RunStatus;
   child: ChildProcess | null;
   stdinOpen: boolean;
+  /** Only set for a knowledge-base question on a live stream-json runtime. */
+  nextOpenUIHint?: (version?: number) => string;
   pendingHostAnswers: Set<string>;
   lastStopReason: string | null;
   eventListeners: Set<(event: AgentEvent) => void>;
