@@ -1,3 +1,4 @@
+import { getAgentDef } from '../core/runtimes/registry.js';
 import { assertPermissionSupported } from '../core/runtimes/permission.js';
 import type { PermissionUnsupported } from '../core/runtimes/permission.js';
 import { Hono } from 'hono';
@@ -18,6 +19,7 @@ import {
   listMessages,
   updateConversation,
 } from '../core/db.js';
+import { badRequest, isNonBlankString, isNonEmptyStringArray, isNullableString, isOptionalFiniteNumber, isOptionalString, parseJsonRecord } from './validate.js';
 
 export function conversationRoutes(
   db: Database.Database,
@@ -78,25 +80,21 @@ export function conversationRoutes(
     if (!getConversation(db, convId)) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
     }
-    let body: UpdateConversationRequest | null;
-    try {
-      body = await c.req.json<UpdateConversationRequest>();
-    } catch {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
+    const title = raw['title'];
+    const pinned = raw['pinned'];
+    if (title === undefined && pinned === undefined) {
+      return badRequest(c, 'title or pinned required');
     }
-    if (body == null || typeof body !== 'object') {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    if (title !== undefined && !isNonBlankString(title)) {
+      return badRequest(c, 'title must be a non-empty string');
     }
-    if (body.title === undefined && body.pinned === undefined) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'title or pinned required' } }, 400);
+    if (pinned !== undefined && typeof pinned !== 'boolean') {
+      return badRequest(c, 'pinned must be a boolean');
     }
-    if (body.title !== undefined && (typeof body.title !== 'string' || !body.title.trim())) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'title must be a non-empty string' } }, 400);
-    }
-    if (body.pinned !== undefined && typeof body.pinned !== 'boolean') {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'pinned must be a boolean' } }, 400);
-    }
-    const updated = updateConversation(db, convId, { title: body.title, pinned: body.pinned });
+    const updated = updateConversation(db, convId, { title, pinned });
     return c.json(updated);
   });
 
@@ -106,11 +104,24 @@ export function conversationRoutes(
   // surviving history.
   app.post('/:id/rewind-resend', async (c) => {
     const convId = c.req.param('id');
-    const body = await c.req.json<RewindResendRequest>();
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
 
-    if (!body.newContent || !body.newContent.trim()) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'newContent is required' } }, 400);
+    if (!isNonBlankString(raw['newContent'])) {
+      return badRequest(c, 'newContent is required');
     }
+    if (raw['agentId'] !== undefined && !isNonBlankString(raw['agentId'])) {
+      return badRequest(c, 'agentId must be a non-blank string when provided');
+    }
+    if (!isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
+      return badRequest(c, 'cwd and model must be strings when provided');
+    }
+    if (!isOptionalFiniteNumber(raw['openUIVersion'])) {
+      return badRequest(c, 'openUIVersion must be a finite number when provided');
+    }
+    const body = raw as unknown as RewindResendRequest;
+    const model = typeof raw['model'] === 'string' ? raw['model'] : undefined;
 
     const conv = getConversation(db, convId);
     if (!conv) {
@@ -132,6 +143,9 @@ export function conversationRoutes(
     }
     if (!agentId) {
       return c.json({ error: { code: 'BAD_REQUEST', message: 'agentId could not be determined' } }, 400);
+    }
+    if (!getAgentDef(agentId)) {
+      return c.json({ error: { code: 'BAD_REQUEST', message: `Unknown agent: ${agentId}` } }, 400);
     }
 
     try {
@@ -176,7 +190,7 @@ export function conversationRoutes(
         conversationId: convId,
         history,
         cwd: body.cwd,
-        model: body.model,
+        model,
         openUIVersion: body.openUIVersion,
       });
       return c.json({ runId, conversationId: convId }, 200);
@@ -190,30 +204,29 @@ export function conversationRoutes(
   // POST /api/conversations/:id/delete-messages — delete a set of messages by id.
   app.post('/:id/delete-messages', async (c) => {
     const convId = c.req.param('id');
-    const body = await c.req.json<DeleteMessagesRequest>();
-    if (!Array.isArray(body.ids) || body.ids.length === 0) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'ids must be a non-empty array' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const ids = parsed.data['ids'];
+    if (!isNonEmptyStringArray(ids)) {
+      return badRequest(c, 'ids must be a non-empty array of strings');
     }
     const conv = getConversation(db, convId);
     if (!conv) {
       return c.json({ error: { code: 'NOT_FOUND', message: 'Conversation not found' } }, 404);
     }
-    const deleted = deleteMessagesById(db, convId, body.ids);
+    const deleted = deleteMessagesById(db, convId, ids);
     return c.json({ deleted });
   });
 
   // POST /api/conversations/batch-delete — delete multiple conversations atomically.
   app.post('/batch-delete', async (c) => {
-    let body: BatchDeleteConversationsRequest | null;
-    try {
-      body = await c.req.json<BatchDeleteConversationsRequest>();
-    } catch {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const ids = parsed.data['ids'];
+    if (!isNonEmptyStringArray(ids)) {
+      return badRequest(c, 'ids must be a non-empty array of strings');
     }
-    if (body == null || !Array.isArray(body.ids) || body.ids.length === 0) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'ids must be a non-empty array' } }, 400);
-    }
-    const deleted = deleteConversations(db, body.ids);
+    const deleted = deleteConversations(db, ids);
     return c.json({ deleted });
   });
 

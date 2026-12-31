@@ -13,6 +13,7 @@ import {
   listMessages,
   upsertMessage,
 } from '../core/db.js';
+import { badRequest, isNonBlankString, isOptionalString, isValidChatMessage, parseJsonRecord, parseOptionalJsonRecord } from './validate.js';
 
 export function projectRoutes(db: Database.Database): Hono {
   const app = new Hono();
@@ -25,11 +26,17 @@ export function projectRoutes(db: Database.Database): Hono {
 
   // POST /api/projects — create a project
   app.post('/', async (c) => {
-    const body = await c.req.json<CreateProjectRequest>();
-    if (!body.name) {
-      return c.json({ error: { code: 'BAD_REQUEST', message: 'name is required' } }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const name = parsed.data['name'];
+    const metadata = parsed.data['metadata'];
+    if (!isNonBlankString(name)) {
+      return badRequest(c, 'name is required');
     }
-    const project = createProject(db, body.name, body.metadata);
+    if (metadata !== undefined && (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata))) {
+      return badRequest(c, 'metadata must be an object when provided');
+    }
+    const project = createProject(db, name, metadata as CreateProjectRequest['metadata']);
     return c.json(project, 201);
   });
 
@@ -58,14 +65,13 @@ export function projectRoutes(db: Database.Database): Hono {
 
   // POST /api/projects/:id/conversations — create a conversation
   app.post('/:id/conversations', async (c) => {
-    let title: string | undefined;
-    try {
-      const body = await c.req.json<CreateConversationRequest>();
-      title = body.title;
-    } catch {
-      // No body or invalid JSON — create with no title
+    const parsed = await parseOptionalJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
+    if (!isOptionalString(raw['title'])) {
+      return badRequest(c, 'title must be a string when provided');
     }
-    const conversation = createConversation(db, c.req.param('id'), title);
+    const conversation = createConversation(db, c.req.param('id'), raw['title']);
     return c.json(conversation, 201);
   });
 
@@ -94,8 +100,13 @@ export function projectRoutes(db: Database.Database): Hono {
 
   // PUT /api/projects/:pid/conversations/:cid/messages/:mid — upsert a message
   app.put('/:pid/conversations/:cid/messages/:mid', async (c) => {
-    const body = await c.req.json<ChatMessage>();
-    upsertMessage(db, c.req.param('cid'), body);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
+    if (!isValidChatMessage(raw)) {
+      return badRequest(c, 'Message must be a valid ChatMessage (id, role, content, finite timestamp, and valid optional fields)');
+    }
+    upsertMessage(db, c.req.param('cid'), raw);
     return c.json({ ok: true });
   });
 

@@ -10,6 +10,7 @@ import type { ConversationService } from '../core/conversations/service.js';
 import { startConversationRun } from '../core/conversations/run-starter.js';
 import { deriveConversationTitle } from '../core/conversations/title.js';
 import { getVaultByPath } from '../core/db.js';
+import { badRequest, isNonBlankString, isNullableString, isOptionalFiniteNumber, isOptionalString, isValidChatHistory, parseJsonRecord } from './validate.js';
 
 export function runsRoutes(
   db: Database.Database,
@@ -20,13 +21,30 @@ export function runsRoutes(
 
   // POST /api/runs — create a new run
   app.post('/', async (c) => {
-    const body = await c.req.json<CreateRunRequest>();
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
 
-    if (!body.agentId || !body.message) {
-      return c.json({
-        error: { code: 'BAD_REQUEST', message: 'agentId and message are required' },
-      }, 400);
+    if (!isNonBlankString(raw['agentId']) || !isNonBlankString(raw['message'])) {
+      return badRequest(c, 'agentId and message are required strings');
     }
+    if (!getAgentDef(raw['agentId'])) {
+      return badRequest(c, `Unknown agent: ${raw['agentId']}`);
+    }
+    if (raw['conversationId'] !== undefined && !isNonBlankString(raw['conversationId'])) {
+      return badRequest(c, 'conversationId must be a non-blank string when provided');
+    }
+    if (!isOptionalString(raw['cwd']) || !isNullableString(raw['model'])) {
+      return badRequest(c, 'cwd and model must be strings when provided');
+    }
+    if (!isOptionalFiniteNumber(raw['openUIVersion'])) {
+      return badRequest(c, 'openUIVersion must be a finite number when provided');
+    }
+    if (raw['history'] !== undefined && !isValidChatHistory(raw['history'])) {
+      return badRequest(c, 'history must be an array of valid ChatMessage objects when provided');
+    }
+    const body = raw as unknown as CreateRunRequest;
+    const model = typeof raw['model'] === 'string' ? raw['model'] : undefined;
 
     try {
       assertPermissionSupported(body.agentId);
@@ -61,7 +79,7 @@ export function runsRoutes(
         conversationId: conversation.id,
         history: body.history,
         cwd: body.cwd,
-        model: body.model,
+        model,
         openUIVersion: body.openUIVersion,
       });
 
@@ -95,12 +113,13 @@ export function runsRoutes(
 
   // POST /api/runs/:id/messages — send follow-up message (multi-turn)
   app.post('/:id/messages', async (c) => {
-    const body = await c.req.json<{ message: string }>();
-    if (!body.message) {
-      return c.json({
-        error: { code: 'BAD_REQUEST', message: 'message is required' },
-      }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const message = parsed.data['message'];
+    if (!isNonBlankString(message)) {
+      return badRequest(c, 'message is required');
     }
+    const body = { message };
     try {
       const runId = c.req.param('id');
       // Only this explicit refusal (before persistence and stdin) permits

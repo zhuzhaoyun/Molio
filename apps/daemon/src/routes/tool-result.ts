@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ToolResultRequest } from '@molio/contracts';
 import type { RunManager } from '../core/RunManager.js';
+import { badRequest, isNonEmptyString, parseJsonRecord } from './validate.js';
 
 export function toolResultRoutes(runManager: RunManager): Hono {
   const app = new Hono();
@@ -15,13 +16,16 @@ export function toolResultRoutes(runManager: RunManager): Hono {
       }, 404);
     }
 
-    const body = await c.req.json<ToolResultRequest>();
-
-    if (!body.toolUseId) {
-      return c.json({
-        error: { code: 'BAD_REQUEST', message: 'toolUseId is required' },
-      }, 400);
+    const parsed = await parseJsonRecord(c);
+    if (!parsed.ok) return parsed.response;
+    const raw = parsed.data;
+    if (!isNonEmptyString(raw['toolUseId'])) {
+      return badRequest(c, 'toolUseId is required');
     }
+    if (typeof raw['content'] !== 'string') {
+      return badRequest(c, 'content must be a string');
+    }
+    const body = raw as unknown as ToolResultRequest;
 
     try {
       runManager.submitToolResult(runId, body.toolUseId, body.content);
