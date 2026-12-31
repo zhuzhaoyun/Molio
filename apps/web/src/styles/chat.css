@@ -3028,6 +3028,14 @@
   color: var(--text-muted);
   font-size: 13px;
 }
+.openui-disabled summary { cursor: pointer; }
+.openui-disabled pre {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
 .sandbox-suggest-chip {
   display: inline-flex;
   align-items: center;

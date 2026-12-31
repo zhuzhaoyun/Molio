@@ -11,7 +11,7 @@ import { CodeBlock } from './CodeBlock';
 import { QuizCard } from './QuizCard';
 import { SandboxCard } from './SandboxCard';
 import { TrialVaultContext } from './trialMemory';
-import { detachOpenUI, openUIEnabled, parseChatSandbox, type ChatSandbox } from './openui/experiment';
+import { detachOpenUI, openUIAvailable, parseChatSandbox, type ChatSandbox } from './openui/experiment';
 import { OpenUIBlock } from './openui/OpenUIBlock';
 import { useWikiLinkClick } from '../hooks/useWikiLinkClick';
 import { useI18n } from '../i18n';
@@ -103,7 +103,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     [message.streaming, displayProcess],
   );
   const processSandboxSegments = useMemo(
-    () => (message.streaming && !(openUIEnabled && displayProcess.includes('"views"'))
+    () => (message.streaming && !(openUIAvailable && displayProcess.includes('"views"'))
       ? []
       : splitContent(displayProcess).filter(
         (seg): seg is Extract<ReturnType<typeof splitContent>[number], { type: 'sandbox' }> =>

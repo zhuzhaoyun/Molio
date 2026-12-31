@@ -4,14 +4,14 @@ import { useI18n } from '../../i18n';
 import { SandboxSources } from '../SandboxSources';
 import { readDocuments } from './evidence';
 import { decodeTrialMarker } from '../../utils/sandboxSnapshot';
-import { openUIEnabled } from './experiment';
+import { useOpenUIPreference } from '../../utils/openUIEnabled';
 import type { Values } from './profile';
 import type { SandboxSource } from '../../utils/ruleSandbox';
 import type { CalculationViews } from '../../utils/calculationViews';
 
-// Keep the import behind a compile-time gate. Even an unused import can
-// otherwise emit the UI library's font files in a default production build.
-const loadCard = (import.meta.env.DEV || import.meta.env.VITE_MOLIO_OPENUI === '1') ? () => {
+// Keep the build flag inline. A guard imported from another module leaves
+// the SDK's font assets in opted-out builds even when its JS is removed.
+const loadCard = (import.meta.env.VITE_MOLIO_OPENUI ?? '1') === '1' ? () => {
   if (import.meta.env.DEV) {
     // react-lang 1.4.2 tries to fetch Inspect from a CDN on module load.
     // Set its single-mount guard before loading it. Covered by an offline E2E.
@@ -32,6 +32,8 @@ export interface SharedControls {
 
 export interface BlockProps {
   code: string;
+  /** For derived panels show the model's original graph, never the generated program. */
+  original?: string;
   complete: boolean;
   streaming?: boolean;
   memory?: TrialOwner;
@@ -67,21 +69,32 @@ export function Unsupported({ code, binding, memory, onAsk }: BlockProps) {
 
 export function OpenUIBlock(props: BlockProps) {
   const { t } = useI18n();
+  const { enabled } = useOpenUIPreference();
   const [Renderer, setRenderer] = useState<typeof import('./OpenUICard').default | null>();
   const active = props.complete || !!props.streaming;
   // Let the browser share the module. A Suspense fallback can otherwise
   // stay on screen for several frames after this first control is ready.
   useEffect(() => {
-    if (!openUIEnabled || !loadCard || !active) return;
+    if (!enabled || !loadCard || !active) return;
     let current = true;
     loadCard().then(
       module => { if (current) setRenderer(() => module.default); },
       () => { if (current) setRenderer(null); },
     );
     return () => { current = false; };
-  }, [active]);
+  }, [active, enabled]);
 
-  if (!openUIEnabled || !loadCard) return null;
+  if (!enabled || !loadCard) {
+    if (props.replay) return null;
+    // Preserve the standalone calculator in a paired answer. Keep inactive
+    // content readable without evaluating a program or fetching its SDK.
+    return <>{props.binding?.render()}
+      <details className="sandbox-generating openui-disabled" data-testid="openui-disabled">
+        <summary>{t('openui.disabled')}</summary>
+        <pre>{props.original ?? props.code}</pre>
+      </details>
+    </>;
+  }
   if (!active) return <div data-testid="openui-incomplete">{t('sandbox.incomplete')}</div>;
   if (Renderer === undefined) return <div data-testid="openui-loading">{t('sandbox.generating')}</div>;
   if (Renderer === null) return <Unsupported {...props} />;

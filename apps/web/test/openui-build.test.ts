@@ -7,7 +7,7 @@ import { build } from 'vite';
 
 // Exercise Vite's actual tree shaking and copy plugin on the smallest entry
 // that uses our chat renderer. No running daemon or model credentials needed.
-test('only the opt-in build emits the OpenUI renderer, its fonts and license notices', async t => {
+test('the default build includes lazy OpenUI with licenses, an explicit opt-out omits the SDK', async t => {
   const before = process.env.VITE_MOLIO_OPENUI;
   const dir = mkdtempSync(join(tmpdir(), 'molio-openui-build-'));
   t.after(() => {
@@ -15,10 +15,10 @@ test('only the opt-in build emits the OpenUI renderer, its fonts and license not
     else process.env.VITE_MOLIO_OPENUI = before;
     rmSync(dir, { recursive: true, force: true });
   });
-  writeFileSync(join(dir, '.env.production'), 'VITE_MOLIO_OPENUI=1\n');
-  for (const scenario of ['off', 'on', 'env-file']) {
-    const enabled = scenario !== 'off';
-    if (scenario === 'env-file') delete process.env.VITE_MOLIO_OPENUI;
+  for (const scenario of ['default', 'off', 'env-off', 'on']) {
+    const enabled = scenario === 'default' || scenario === 'on';
+    if (scenario === 'env-off') writeFileSync(join(dir, '.env.production'), 'VITE_MOLIO_OPENUI=0\n');
+    if (scenario === 'default' || scenario === 'env-off') delete process.env.VITE_MOLIO_OPENUI;
     else process.env.VITE_MOLIO_OPENUI = enabled ? '1' : '0';
     const outDir = join(dir, scenario);
     const entry = 'virtual:openui-smoke';
@@ -35,6 +35,7 @@ test('only the opt-in build emits the OpenUI renderer, its fonts and license not
     });
     const assets = readdirSync(join(outDir, 'assets'));
     assert.equal(assets.some(file => /^OpenUICard-.*\.js$/.test(file)), enabled);
+    if (enabled) assert.ok(assets.some(file => file.startsWith('KaTeX_')));
     if (!enabled) {
       assert.ok(!assets.some(file => file.startsWith('KaTeX_')));
       assert.ok(!readdirSync(outDir).includes('licenses'));

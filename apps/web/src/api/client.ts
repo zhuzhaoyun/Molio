@@ -1,4 +1,4 @@
-import { openUIEnabled } from '../utils/openUIEnabled.ts';
+import { getOpenUIPreference } from '../utils/openUIEnabled.ts';
 import type {
   AgentInfo, InstallEvent, RunInfo, CreateRunRequest, ToolResultRequest,
   RewindResendRequest,
@@ -108,8 +108,8 @@ export interface FeishuConfig {
 
 const BASE = '/api';
 
-function runPayload(req: CreateRunRequest | RewindResendRequest) {
-  return JSON.stringify({ ...req, openUIVersion: openUIEnabled ? 2 : undefined });
+function runPayload(req: CreateRunRequest | RewindResendRequest | { message: string }) {
+  return JSON.stringify({ ...req, openUIVersion: getOpenUIPreference().enabled ? 2 : 0 });
 }
 
 /**
@@ -251,7 +251,7 @@ export const api = {
     const res = await fetch(`${BASE}/runs/${runId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: runPayload({ message }),
     });
     if (!res.ok) {
       const err = await res.json();

@@ -16,6 +16,7 @@ import { OpenUIBlock, type SharedControls } from './OpenUIBlock';
 
 interface Props {
   group: CalculationViews;
+  raw?: string;
   panel?: string;
   memory?: TrialOwner;
   onAsk?: (text: string) => void;
@@ -23,8 +24,9 @@ interface Props {
 }
 
 export function LinkedViews(props: Props) {
-  const { group, panel, replay, memory, onAsk } = props;
+  const { group, raw, panel, replay, memory, onAsk } = props;
   return <OpenUIBlock code={panel ?? defaultPanel(group)} complete replay={replay} memory={memory} onAsk={onAsk}
+    original={raw && panel ? raw + '\n\n' + panel : raw}
     binding={{ sources: group.spec.sources, group,
       render: controls => controls ? <Explorer {...props} controls={controls} /> : null }} />;
 }

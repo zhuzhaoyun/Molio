@@ -3,7 +3,8 @@ import { useI18n } from '../i18n';
 import { SandboxSources } from './SandboxSources';
 import { useTrialMemory, type TrialOwner } from './trialMemory';
 import { SaveSandbox } from './SaveSandbox';
-import { openUIEnabled, type ChatSandbox } from './openui/experiment';
+import type { ChatSandbox } from './openui/experiment';
+import { useOpenUIPreference } from '../utils/openUIEnabled';
 import { LinkedViews } from './openui/LinkedViews';
 import { readViewNote, viewsPrefix } from '../utils/calculationViews';
 import { ParameterControl } from './ParameterControl';
@@ -67,9 +68,9 @@ export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed, p
     return <CodeBlock lang="rule-sandbox" code={raw} streaming={false} />;
   }
 
-  if (openUIEnabled && parsed.group) {
+  if (parsed.group) {
     // A later panel decorates the same views. Preserve the user's first drag.
-    return <LinkedViews key={raw} group={parsed.group} panel={panel} memory={memory} onAsk={onAsk} />;
+    return <LinkedViews key={raw} raw={raw} group={parsed.group} panel={panel} memory={memory} onAsk={onAsk} />;
   }
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，
@@ -89,6 +90,7 @@ function coefficients(values: Record<string, number>): Polynomial {
 }
 
 export function SandboxNote({ content }: { content: string }) {
+  const { enabled: openUIEnabled } = useOpenUIPreference();
   const replay = useMemo(() => readSnapshot(content), [content]);
   if (openUIEnabled && content.startsWith(viewsPrefix)) {
     const saved = readViewNote(content);

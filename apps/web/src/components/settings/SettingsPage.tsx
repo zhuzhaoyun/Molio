@@ -8,6 +8,7 @@ import { useI18n } from '../../i18n';
 import { LanguageSettings } from './LanguageSettings';
 import { OfflineSettings } from './OfflineSettings';
 import { ThemeSettings } from './ThemeSettings';
+import { DynamicInteractionSettings } from './DynamicInteractionSettings';
 import { VaultSwitchWindowSettings } from './VaultSwitchWindowSettings';
 import { StorageSettings } from './StorageSettings';
 import { UpdateSettings } from './UpdateSettings';
@@ -67,6 +68,7 @@ export function SettingsPage() {
               <div className="preferences-group" data-testid="settings-preferences">
                 <LanguageSettings />
                 <ThemeSettings />
+                <DynamicInteractionSettings />
                 <VaultSwitchWindowSettings />
               </div>
               <OfflineSettings />

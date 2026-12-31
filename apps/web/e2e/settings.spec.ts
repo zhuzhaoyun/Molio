@@ -358,6 +358,50 @@ test.describe('Vault-switch window setting', () => {
   });
 });
 
+test('dynamic interaction starts on, respects a saved opt-out and syncs across windows', async ({ page, context }) => {
+  await openSettings(page);
+  const group = page.getByTestId('settings-preferences').getByTestId('setting-dynamic-interaction');
+  const on = group.getByTestId('dynamic-interaction-on');
+  const off = group.getByTestId('dynamic-interaction-off');
+  await expect(on).toHaveAttribute('aria-pressed', 'true');
+  const second = await context.newPage();
+  try {
+    await second.goto('/settings');
+    await expect(second.getByTestId('dynamic-interaction-on')).toHaveAttribute('aria-pressed', 'true');
+    await off.press('Space');
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await expect(second.getByTestId('dynamic-interaction-off')).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await second.getByTestId('dynamic-interaction-on').click();
+    await expect(on).toHaveAttribute('aria-pressed', 'true');
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await page.reload();
+    await expect(on).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    await second.close();
+  }
+});
+
+test('dynamic interaction reports a window-only change when storage cannot be written', async ({ page }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'molio.dynamicInteraction') throw new DOMException('Full', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+  });
+  await openSettings(page);
+  const off = page.getByTestId('dynamic-interaction-off');
+  await off.click();
+  await expect(off).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('dynamic-interaction-temporary')).toBeVisible();
+  await page.getByTestId('settings-tab-skills').click();
+  await page.getByTestId('settings-tab-general').click();
+  await expect(off).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('dynamic-interaction-temporary')).toBeVisible();
+});
+
 test('storage persists opt-out and disables empty cleanup', async ({ page, request }) => {
   test.skip(!!process.env.MOLIO_E2E_REUSE_SERVERS, 'Only clean an isolated fixture');
   await openSettings(page);
