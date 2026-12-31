@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync, createWriteStream, readFileSync, existsSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import { molioDataDir } from './data-dir.js';
@@ -199,6 +200,8 @@ export interface CreateRunOptions {
   projectId?: string;
   conversationId?: string;
   assistantMessageId?: string;
+  /** Wait for spawn or ACP session setup before replacing persisted history. */
+  waitForStart?: boolean;
   openUIVersion?: number;
   /** Prior conversation messages for transcript building (multi-turn). */
   history?: ChatMessage[];
@@ -726,8 +729,6 @@ export class RunManager {
       turnHasProgress: false,
       fatalStderrTimer: null,
     };
-    this.runs.set(runId, run);
-
     const stdinMode = def.promptViaStdin || def.transport === 'acp-jsonrpc' ? 'pipe' : 'ignore';
     // On Windows with shell: true, Node.js concatenates args with spaces.
     // Wrap args containing spaces in double quotes so they remain single arguments.
@@ -757,6 +758,7 @@ export class RunManager {
       // process.cwd() so a relative MOLIO_CWD env var doesn't silently break
       // session/new.
       const acpCwd = path.resolve(opts.cwd || agentConfig.env?.['MOLIO_CWD'] || process.cwd());
+      this.runs.set(runId, run);
       const acp = def.acp!;
       // Test escape hatch: env overrides for ACP handshake timeouts so
       // integration tests don't wait the full 60s idle / 30min absolute
@@ -791,6 +793,7 @@ export class RunManager {
             : `ACP pre-spawn repair failed: ${err instanceof Error ? err.message : String(err)}`;
           this.emitEvent(run, { type: 'error', message });
           this.finishRun(run, 'failed', 1, null);
+          if (opts.waitForStart) throw new Error(message);
           return runId;
         }
       }
@@ -807,7 +810,7 @@ export class RunManager {
         absoluteTimeoutMs: absoluteTimeout,
       };
 
-      this.initAcpPooled(run, def, spec, acpCwd, opts.model)
+      const startup = this.initAcpPooled(run, def, spec, acpCwd, opts.model)
         .then(() => {
           // After init, drive the first session/prompt with the user's message.
           // Subsequent turns go through sendMessage. Terminal guard: the user
@@ -832,6 +835,12 @@ export class RunManager {
           this.emitEvent(run, { type: 'error', message: formatAcpInitFailure(err, lastStderr, run.binaryPath ?? spec.binary) });
         });
 
+      if (opts.waitForStart) {
+        await startup;
+        if (TERMINAL_STATUSES.has(run.status) || !run.acp?.sessionId) {
+          throw new Error(run.error ?? 'ACP session ended during startup');
+        }
+      }
       return runId;
     }
 
@@ -850,6 +859,7 @@ export class RunManager {
       // Let Node preserve argument boundaries for native executables on Windows.
     });
     run.child = child;
+    this.runs.set(runId, run);
     run.binaryPath = result.binary;
 
     child.stdin?.on('error', (err: NodeJS.ErrnoException) => {
@@ -1031,14 +1041,17 @@ export class RunManager {
     // at the top of this file for phase budgets and the 2026-10-22 rationale.
     this.armIdleWatchdog(run);
 
+    // spawn() can return a ChildProcess and emit ENOENT on the next tick.
+    // once rejects on 'error'. The normal error handler finalizes the run.
+    if (opts.waitForStart) await once(child, 'spawn');
     return runId;
   }
 
   /**
    * ACP initialization on the POOLED process — acquires (or spawns +
    * initializes) the agent's warm process from AcpPool, then creates this
-   * run's own ACP session on it. Fire-and-forget from createRun so runId is
-   * returned immediately; failures are decorated + rethrown for createRun's
+   * run's own ACP session on it. Ordinary runs return their runId immediately,
+   * rewinds await startup. Failures are decorated + rethrown for createRun's
    * catch to format. On success, sets run.acp (transport + sessionId +
    * poolEntryId), attaches the session sink, and pushes models to the frontend.
    *
