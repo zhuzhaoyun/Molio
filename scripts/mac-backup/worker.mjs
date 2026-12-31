@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { github, repo, retryRead } from './api.mjs';
 import { availableRun, backupRequest, runBackup } from './policy.mjs';
+import { availableRelease, latestRelease, releaseRequest } from './release.mjs';
 
 const root = join(homedir(), 'Library/Application Support/MolioCI');
 const script = fileURLToPath(new URL('./vm.py', import.meta.url));
@@ -21,7 +22,9 @@ function execute(ticket, commit) {
   const fd = openSync(join(dir, ticket.runId + '-' + commit + '.log'), 'wx', 0o600);
   return new Promise((resolve, reject) => {
     let remaining = 8 * 1024 * 1024;
-    const child = spawn('/usr/bin/python3', ['-I', '-B', script, '--commit', commit], {
+    const args = ['-I', '-B', script, '--commit', commit];
+    if (ticket.kind === 'release') args.push('--release-smoke');
+    const child = spawn('/usr/bin/python3', args, {
       cwd: root, timeout: 24 * 60 * 1000, stdio: ['ignore', 'pipe', 'pipe'],
       env: { HOME: homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' },
     });
@@ -56,9 +59,24 @@ export async function poll(api, userId, identity, build) {
   }
 }
 
+export async function pollRelease(api, userId, identity, build) {
+  const run = latestRelease(api);
+  if (!availableRelease(run, userId)) return;
+  if (identity() !== userId || api('actions/variables/MOLIO_MAC_BACKUP_USER_ID').value !== userId ||
+      api('actions/variables/MOLIO_RELEASE_MAC_SMOKE').value !== 'true') {
+    throw Error('Unexpected account or disabled release worker');
+  }
+  const ticket = await retryRead(() => releaseRequest(api, userId, run.id));
+  await runBackup(api, ticket, commit => build(ticket, commit));
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const account = () => execFileSync('gh',
     ['api', '--hostname', 'github.com', 'user', '--jq', '.id'],
     { timeout: 20000, encoding: 'utf8' }).trim();
-  await poll(github, process.env.MOLIO_MAC_BACKUP_USER_ID, account, execute);
+  const user = process.env.MOLIO_MAC_BACKUP_USER_ID;
+  // A failed release lookup must not prevent polling PRs on this tick.
+  try { await pollRelease(github, user, account, execute); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+  await poll(github, user, account, execute);
 }

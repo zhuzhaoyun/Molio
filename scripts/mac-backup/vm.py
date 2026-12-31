@@ -1,12 +1,14 @@
 """Run one tar stream inside a clean macOS 15 clone. No NAT or shared folders."""
 import argparse
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
 import signal
 import socket
 import subprocess as sp
+import tarfile
 import tempfile
 import time
 import uuid
@@ -23,6 +25,31 @@ ENV = {
 }
 IMAGE = "molio-ci-15"
 SCRIPT = Path(__file__).with_name("check.sh")
+
+# Xenova/bge-small-zh-v1.5 @ 75c43b069aac4d136ba6bc1122f995fedcfd2781
+# Only these four public files may cross into a release guest. No home directory,
+# existing model cache, symlink metadata or caller-supplied tar entries.
+MODEL = {
+    "config.json": "d4193ead3a810fd694fa8a31d7fc72fbaebc0668b603e398734bf2f6538ff42f",
+    "tokenizer_config.json": "e6f3b96db926a37d4039995fbf5ad17de158dfb8f6343d607e4dbaad18d75f5a",
+    "tokenizer.json": "48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26",
+    "onnx/model_quantized.onnx": "15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc",
+}
+
+
+def model_archive(directory, target):
+    with tarfile.open(target, "x") as archive:
+        for name, expected in MODEL.items():
+            src = directory / name
+            if src.is_symlink() or not src.is_file() or src.stat().st_size > 25_000_000:
+                raise ValueError("Missing or invalid offline model: " + name)
+            data = src.read_bytes()
+            if hashlib.sha256(data).hexdigest() != expected:
+                raise ValueError("Unexpected offline model digest: " + name)
+            info = tarfile.TarInfo(".molio/models/Xenova/bge-small-zh-v1.5/" + name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return target
 
 
 def tart(*args, **options):
@@ -94,7 +121,7 @@ def wait_ready(name, process):
     raise TimeoutError("Tart guest agent not ready")
 
 
-def transfer(name, archive, prepare):
+def transfer(name, archive, prepare, release=False):
     target = 'cd "$HOME"' if prepare else 'mkdir "$HOME/source" && cd "$HOME/source"'
     # The guest agent can drop long stdin streams. Separate bounded transfers
     # also let us replace an incomplete chunk without appending it twice.
@@ -129,10 +156,11 @@ rmdir "$payload"
         tart("exec", name, "/bin/bash", "-ec", 'test -x "$HOME/kit/node/bin/node" && test -x "$HOME/kit/bin/pnpm"')
     else:
         # Do not let the checkout supply or select the test script.
-        tart("exec", name, "/bin/bash", "-ec", SCRIPT.read_text(), timeout=1200)
+        tart("exec", name, "/bin/bash", "-ec", SCRIPT.read_text(), "check.sh",
+             "release" if release else "pr", timeout=1200)
 
 
-def run(archive, prepare=False):
+def run(archive, prepare=False, model=None):
     name = "molio-once-" + uuid.uuid4().hex
     tart("clone", "molio-sequoia" if prepare else IMAGE, name)
     keep = False
@@ -143,7 +171,9 @@ def run(archive, prepare=False):
             process = boot(name, link)
             try:
                 wait_ready(name, process)
-                transfer(name, archive, prepare)
+                if model:
+                    transfer(name, model, True)
+                transfer(name, archive, prepare, bool(model))
             finally:
                 if process.poll() is None:
                     tart("stop", name, "--timeout", "25", check=False, timeout=40)
@@ -169,11 +199,19 @@ if __name__ == "__main__":
     mode.add_argument("--prepare", type=Path, help="Trusted offline dependencies, no source or credentials")
     mode.add_argument("--commit")
     mode.add_argument("--test-archive", type=Path, help="Local smoke test only, no GitHub result")
+    parser.add_argument("--release-smoke", action="store_true", help="Run the unpacked release gate")
+    parser.add_argument("--test-model-dir", type=Path, help="Staged public model for local tests")
     args = parser.parse_args()
+    if args.test_model_dir and not (args.test_archive and args.release_smoke):
+        parser.error("--test-model-dir requires --test-archive and --release-smoke")
     if args.prepare:
+        if args.release_smoke:
+            parser.error("Do not run tests in the template")
         run(args.prepare.resolve(strict=True), prepare=True)
-    elif args.test_archive:
-        run(args.test_archive.resolve(strict=True))
     else:
         with tempfile.TemporaryDirectory(prefix="molio-ci-", dir=ROOT) as tmp:
-            run(fetch(args.commit, tmp))
+            model = None
+            if args.release_smoke:
+                model = model_archive(args.test_model_dir or ROOT / "release-model", Path(tmp) / "model.tar")
+            run(args.test_archive.resolve(strict=True) if args.test_archive else fetch(args.commit, tmp),
+                model=model)

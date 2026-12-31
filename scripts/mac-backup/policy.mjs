@@ -2,6 +2,7 @@
 // No GitHub payload is a shell command, file path, or a list of tests to run.
 import assert from 'node:assert/strict';
 import { retryRead } from './api.mjs';
+import { currentRelease } from './release.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const mac = 'build-and-test (macos-latest)';
@@ -18,6 +19,7 @@ export function availableRun(run, repo, userId) {
 }
 
 function current(api, ticket) {
+  if (ticket.kind === 'release') return currentRelease(api, ticket);
   const { repo, userId, runId, head, merge, number, base } = ticket;
   const run = api('actions/runs/' + runId);
   assert(availableRun(run, repo, userId) && run.id === runId && run.head_sha === head);
@@ -76,7 +78,8 @@ function receipt(api, t) {
 export async function runBackup(api, t, execute) {
   if (receipt(api, t)) return;
   const publish = state => api('statuses/' + t.head, {
-    state, context: t.context, description: 'Isolated macOS 15 arm64 build and tests',
+    state, context: t.context, description: t.kind === 'release'
+      ? 'Isolated macOS 15 arm64 release smoke' : 'Isolated macOS 15 arm64 build and tests',
     target_url: 'https://github.com/' + t.repo + '/actions/runs/' + t.runId + '/attempts/3',
   });
   await retryRead(() => current(api, t));

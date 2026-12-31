@@ -35,6 +35,13 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: node scripts/release-version.mjs
+      - name: Enable isolated Mac smoke retries
+        if: >-
+          github.run_attempt == '1' && env.RELEASE_SOURCE == github.sha &&
+          vars.MOLIO_RELEASE_MAC_SMOKE == 'true' && github.actor_id == vars.MOLIO_MAC_BACKUP_USER_ID &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
+        run: echo "Mac smoke only. Packaging and publishing stay on hosted runners."
 
   # ── Smoke test: build unpacked app → launch → verify daemon + UI ──
   smoke-test:
@@ -56,25 +63,57 @@ jobs:
             platform: mac
             arch-flag: "--arm64"
             label: "macOS arm64"
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.platform == 'mac' && github.run_attempt == '3' &&
+          github.triggering_actor == 'github-actions[bot]' &&
+          vars.MOLIO_RELEASE_MAC_SMOKE == 'true' && github.actor_id == vars.MOLIO_MAC_BACKUP_USER_ID &&
+          (!inputs.source_sha || inputs.source_sha == github.sha) &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) &&
+          'ubuntu-24.04' || matrix.os }}
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: read
     # 30min：向量实装冒烟含模型下载（~24MB）＋样例库索引，20min 会假红（vec-packaging）
     timeout-minutes: 30
 
     steps:
+      - name: Get release verifier
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/mac-backup/
+
+      - name: Verify isolated macOS smoke
+        if: runner.os == 'Linux'
+        run: node scripts/mac-backup/verify-release.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOLIO_MAC_BACKUP_USER_ID: ${{ vars.MOLIO_MAC_BACKUP_USER_ID }}
+
       - uses: actions/checkout@v4
+        if: runner.os != 'Linux'
         with:
           ref: ${{ env.RELEASE_SOURCE }}
 
       - uses: pnpm/action-setup@v4
+        if: runner.os != 'Linux'
         with:
           run_install: false
 
       - uses: actions/setup-node@v4
+        if: runner.os != 'Linux'
         with:
           node-version: 24
           cache: pnpm
 
       - name: Install dependencies
+        if: runner.os != 'Linux'
         env:
           # CI runners are outside China — use the official npm registry instead of
           # npmmirror.com to avoid CDN routing issues (e.g. app-builder-bin timeouts).
@@ -82,10 +121,12 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build all packages
+        if: runner.os != 'Linux'
         run: pnpm build
 
       # Run 144: npx resolved a nonexistent apps/electron-builder on Windows.
       - name: Build unpacked app
+        if: runner.os != 'Linux'
         working-directory: apps/desktop
         run: pnpm exec electron-builder --${{ matrix.platform }} ${{ matrix.arch-flag }} --dir
 
@@ -93,6 +134,7 @@ jobs:
       # dylib」「win 带 DML 三件套」这类白名单失效；精确安装包增量（≤80MB 压缩闸）
       # 由本地 zip 对照＋beta tag 实测记入 LEDGER。
       - name: Vec size tripwire (130MiB unpacked)
+        if: runner.os != 'Linux'
         shell: bash
         run: |
           if [ "${{ matrix.platform }}" = "win" ]; then
@@ -176,7 +218,7 @@ jobs:
 
       # ── macOS smoke test ──
       - name: Launch app and verify (macOS)
-        if: matrix.platform == 'mac'
+        if: matrix.platform == 'mac' && runner.os != 'Linux'
         shell: bash
         run: |
           APP_PATH="apps/desktop/dist/mac-arm64/Molio.app/Contents/MacOS/Molio"
@@ -231,7 +273,7 @@ jobs:
           node apps/desktop/scripts/vec-smoke.mjs --base http://localhost:3100 --timeout-ms 480000
 
       - name: Upload daemon logs on failure (macOS)
-        if: failure() && matrix.platform == 'mac'
+        if: failure() && matrix.platform == 'mac' && runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: smoke-test-logs-${{ matrix.platform }}

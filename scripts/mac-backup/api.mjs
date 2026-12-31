@@ -12,7 +12,7 @@ export function github(path, data) {
     encoding: 'utf8', timeout: 20000, maxBuffer: 8 * 1024 * 1024,
     input: data ? JSON.stringify(data) : undefined,
   });
-  return JSON.parse(out);
+  return data && !out.trim() ? undefined : JSON.parse(out);
 }
 
 export async function retryRead(read, tries = 3, wait = setTimeout) {

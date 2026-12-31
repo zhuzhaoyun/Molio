@@ -1,0 +1,39 @@
+name: Retry Release macOS smoke capacity failure
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-release-macos-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      vars.MOLIO_RELEASE_MAC_SMOKE == 'true' && vars.MOLIO_MAC_BACKUP_USER_ID != '' &&
+      github.event.workflow_run.actor.id == vars.MOLIO_MAC_BACKUP_USER_ID &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # workflow_run uses the default branch. Never load the failed release's code or artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/mac-backup/
+
+      - name: Retry only an unassigned Mac smoke job
+        run: node scripts/mac-backup/retry-release.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOLIO_MAC_BACKUP_USER_ID: ${{ vars.MOLIO_MAC_BACKUP_USER_ID }}
