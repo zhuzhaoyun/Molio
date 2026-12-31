@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import type { GraphData } from '@molio/contracts';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -239,26 +240,54 @@ test('大库全局视图默认进枝干：indicator + 开关激活 + trunk 对�
   expect(count).toBeLessThanOrEqual(45);
 });
 
-test('枝干图统一簇色，普通笔记保留类型色，图例同时解释两者', async ({ page }) => {
-  await gotoGraph(page);
-  await expect(page.getByTestId('graph-trunk-indicator')).toBeVisible({ timeout: 20000 });
-  const colors = () => page.evaluate(() => {
-    type Node = { trunkCluster?: object };
+function graphColors(page: Page, keys?: string[]) {
+  return page.evaluate(keys => {
+    type Node = { id: string; trunkCluster?: object };
     const engine = (window as unknown as {
       __graphEngine?: { nodes: Node[]; colorOfNode(n: Node): string };
     }).__graphEngine;
+    const included = keys && new Set(keys);
     const select = (cluster: boolean) => [...new Set(
-      engine?.nodes.filter(n => !!n.trunkCluster === cluster).map(n => engine.colorOfNode(n)),
+      engine?.nodes
+        .filter(n => !!n.trunkCluster === cluster && (!included || included.has(n.id)))
+        .map(n => engine.colorOfNode(n)),
     )];
     return [select(true), select(false)];
-  });
+  }, keys);
+}
+
+async function preferCommunityColors(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('molio.graph.settings', JSON.stringify({
+    version: 7, colorBy: 'community', clusterColorBy: 'cluster', theme: 'light',
+  })));
+}
+
+test('枝干图默认统一簇色，按簇着色只改变簇，切换全量图保留两种偏好', async ({ page }) => {
+  await gotoGraph(page);
+  await waitForTrunkNodes(page);
+  const colors = () => graphColors(page);
   await page.locator('.graph-settings-btn').click();
   const panel = page.locator('.graph-settings-panel');
   await panel.getByTestId('graph-tab-appearance').click();
   await expect(panel.getByTestId('graph-color-by-select')).toHaveCount(0);
+  const clusterColor = panel.getByTestId('graph-cluster-color-select');
+  await expect(clusterColor).toHaveValue('uniform');
   await panel.getByTestId('graph-theme-select').selectOption('light');
   await expect.poll(colors).toEqual([['#DFE6EA'], ['#8899AA']]);
+  await clusterColor.selectOption('cluster');
+  await expect.poll(async () => (await colors())[0].length).toBeGreaterThan(1);
+  const [light, hubs] = await colors();
+  expect(hubs).toEqual(['#8899AA']);
   await panel.getByTestId('graph-theme-select').selectOption('dark');
+  await expect.poll(async () => (await colors())[0]).not.toEqual(light);
+  const [dark, darkHubs] = await colors();
+  expect(dark.length).toBeGreaterThan(1);
+  expect(darkHubs).toEqual(hubs);
+  await panel.getByTestId('graph-tab-legend').click();
+  await expect(panel.getByTestId('graph-cluster-color-hint')).toBeVisible();
+  await expect(panel.getByTestId('graph-community-hint')).toHaveCount(0);
+  await panel.getByTestId('graph-tab-appearance').click();
+  await clusterColor.selectOption('uniform');
   await expect.poll(colors).toEqual([['#334252'], ['#8899AA']]);
   await panel.getByTestId('graph-tab-legend').click();
   await expect(panel.getByTestId('graph-cluster-legend')).toBeVisible();
@@ -273,15 +302,64 @@ test('枝干图统一簇色，普通笔记保留类型色，图例同时解释�
   await expect(panel.getByTestId('graph-cluster-legend')).toHaveCount(0);
   await expect(panel.locator('.graph-legend__item').filter({ hasText: '死链接' })).toBeVisible();
   await panel.getByTestId('graph-tab-appearance').click();
+  await expect(clusterColor).toHaveCount(0);
   await panel.getByTestId('graph-color-by-select').selectOption('community');
   await expect.poll(async () => (await colors())[1].length).toBeGreaterThan(3);
   await toggle.click();
   await expect.poll(colors).toEqual([['#334252'], ['#8899AA']]);
+  await page.locator('.graph-settings-btn').click();
+  await panel.getByTestId('graph-tab-appearance').click();
+  await clusterColor.selectOption('cluster');
+  await expect.poll(colors).toEqual([dark, hubs]);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('molio.graph.settings') || '{}').clusterColorBy)).toBe('cluster');
+  await page.reload();
+  await clickNav(page, 'graph');
+  await waitForTrunkNodes(page);
+  await expect.poll(colors).toEqual([dark, hubs]);
   await toggle.click();
   await expect.poll(async () => (await colors())[1].length).toBeGreaterThan(3);
   await page.locator('.graph-settings-btn').click();
   await panel.getByTestId('graph-tab-appearance').click();
   await expect(panel.getByTestId('graph-color-by-select')).toHaveValue('community');
+  await panel.getByTestId('graph-settings-reset').click();
+  await expect(clusterColor).toHaveValue('uniform');
+  await expect.poll(async () => (await colors())[0].length).toBe(1);
+});
+
+test('叶子簇固定按笔记类型着色，退出后仍使用全量图的社区偏好', async ({ page }) => {
+  await preferCommunityColors(page);
+  // 保留真实的分簇和连线，给每个叶子簇补上两类笔记，避免“一律灰色”也能通过。
+  await page.route('**/api/graph/' + vaultId, async route => {
+    const data: GraphData = await (await route.fetch()).json();
+    const nodes = new Map(data.nodes.map(n => [n.key, n]));
+    for (const c of data.communities!.clusters) {
+      nodes.get(c.memberIds[0])!.nodeType = 'concept';
+      nodes.get(c.memberIds[1])!.nodeType = 'comparison';
+    }
+    await route.fulfill({ json: data });
+  });
+  await gotoGraph(page);
+  const leaf = await findLeafBlobScreen(page);
+  expect(leaf).toBeTruthy();
+  await page.mouse.click(leaf!.sx, leaf!.sy);
+  await expect.poll(async () => (await snapshotKeys(page)).some(k => k.endsWith('.md') && k !== '总目录.md')).toBe(true);
+  await expect.poll(async () => (await graphColors(page))[1].sort()).toEqual(['#8899AA', '#8B5CF6', '#D97706']);
+  const members = await snapshotKeys(page);
+  await page.locator('.graph-settings-btn').click();
+  await page.getByTestId('graph-tab-appearance').click();
+  await expect(page.getByTestId('graph-member-color-hint')).toBeVisible();
+  await expect(page.getByTestId('graph-color-by-select')).toHaveCount(0);
+  await expect(page.getByTestId('graph-cluster-color-select')).toHaveCount(0);
+  await page.getByTestId('graph-tab-legend').click();
+  await expect(page.locator('.graph-legend__item')).toHaveText(['文档 / 源文件', '概念 / 实体', '对比 / 问答']);
+  await expect(page.getByTestId('graph-community-hint')).toHaveCount(0);
+  await page.getByTestId('graph-view-mode-toggle').click();
+  await expect.poll(async () => (await graphColors(page))[1].length).toBeGreaterThan(3);
+  // 在全量图中，同一个叶子簇的这些笔记应重新共享同一种社区色。
+  expect((await graphColors(page, members))[1]).toHaveLength(1);
+  await page.locator('.graph-settings-btn').click();
+  await page.getByTestId('graph-tab-appearance').click();
+  await expect(page.getByTestId('graph-color-by-select')).toHaveValue('community');
 });
 
 test('簇名要给外环留出间距，调整大小后整个外环仍可点击', async ({ page }) => {
@@ -311,6 +389,7 @@ test('簇名要给外环留出间距，调整大小后整个外环仍可点击',
 });
 
 test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中进入成员层 + 定位', async ({ page }) => {
+  await preferCommunityColors(page);
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
 
@@ -351,6 +430,7 @@ test('搜索联动（trunk 态）：簇名匹配高亮留 trunk；成员命中�
   await expect(crumbs).toBeVisible({ timeout: 5000 });
   expect(await crumbsCount(page)).toBe(2);
   await expect(page.locator('[data-testid="graph-view-mode-toggle"]')).toHaveClass(/is-active/);
+  await expect.poll(() => graphColors(page)).toEqual([[], ['#8899AA']]);
 });
 
 test('枝干图可搜索长簇名的末尾，纯标签变更后自动更新候选', async ({ page }) => {
@@ -677,6 +757,7 @@ test('面包屑跳回任意级 + ‹返回按钮', async ({ page }) => {
 });
 
 test('刷新保态：深层进入后触发文件变更 → 仍在当前层', async ({ page }) => {
+  await preferCommunityColors(page);
   await gotoGraph(page);
   await expect(page.locator('[data-testid="graph-trunk-indicator"]')).toBeVisible({ timeout: 20000 });
   const leaf = await findLeafBlobScreen(page);
@@ -700,6 +781,7 @@ test('刷新保态：深层进入后触发文件变更 → 仍在当前层', asy
     }, { timeout: 30000 })
     .toBe(true);
   expect(await crumbsCount(page)).toBe(2);
+  await expect.poll(() => graphColors(page)).toEqual([[], ['#8899AA']]);
 });
 
 // ─── hover 浮卡（T4）：悬停簇团 → 篇数 +（复合）子簇清单比例条 ───
@@ -813,11 +895,16 @@ test('预装版全库图谱逐节点显示，枝干和着色选择在本地服�
   await colorBy.selectOption('community');
   await toggle.click();
   await waitForTrunkNodes(page);
+  const clusterColor = page.getByTestId('graph-cluster-color-select');
+  await openAppearance();
+  await clusterColor.selectOption('cluster');
   // A new sidecar port has a fresh localStorage origin but shares the desktop partition's host cookie.
   await page.evaluate(() => localStorage.removeItem('molio.graph.settings'));
   await page.goto(route);
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await waitForTrunkNodes(page);
+  await openAppearance();
+  await expect(clusterColor).toHaveValue('cluster');
   await toggle.click();
   await openAppearance();
   await expect(colorBy).toHaveValue('community');
@@ -827,6 +914,10 @@ test('预装版全库图谱逐节点显示，枝干和着色选择在本地服�
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await openAppearance();
   await expect(colorBy).toHaveValue('type');
+  await toggle.click();
+  await waitForTrunkNodes(page);
+  await openAppearance();
+  await expect(clusterColor).toHaveValue('uniform');
 });
 
 // ─── 复合簇进入（env 门控：cap 折叠出带 children 的容器）───
@@ -866,6 +957,7 @@ async function waitForCompositeContainer(page: Page, vid: string): Promise<{ id:
 
 test('点复合簇进入 L1 子簇层（分段环在场）：子簇 blob + 面包屑 + Esc 回 root', async ({ page }) => {
   test.skip(!otherEnv, '需 MOLIO_GRAPH_TRUNK_MIN_NODES=0 MOLIO_GRAPH_TRUNK_MAX_CLUSTERS=4 启动 e2e daemon');
+  await preferCommunityColors(page);
   const dir = mkdtempSync(path.join(tmpdir(), 'molio-e2e-graph-l1-'));
   makeSixK5Vault(dir);
   const vid = await createVault('e2e-graph-trunk-l1', dir);
@@ -895,6 +987,13 @@ test('点复合簇进入 L1 子簇层（分段环在场）：子簇 blob + 面�
       ),
     )
     .toBe(true);
+  // 两个子簇沿用枝干偏好，子簇内切回统一颜色也会同步到上一层。
+  await expect.poll(async () => (await graphColors(page))[0].length).toBe(2);
+  await page.locator('.graph-settings-btn').click();
+  await page.getByTestId('graph-tab-appearance').click();
+  await page.getByTestId('graph-cluster-color-select').selectOption('uniform');
+  await expect.poll(() => graphColors(page)).toEqual([['#DFE6EA'], []]);
+  await page.locator('.graph-settings-btn').click();
   // Esc 回 root：快照回 cN 形（无 cN.M）
   await page.keyboard.press('Escape');
   await expect
@@ -904,6 +1003,7 @@ test('点复合簇进入 L1 子簇层（分段环在场）：子簇 blob + 面�
     }, { timeout: 8000 })
     .toBe(true);
   await expect(page.locator('[data-testid="graph-crumbs"]')).toHaveCount(0);
+  await expect.poll(async () => (await graphColors(page))[0]).toEqual(['#DFE6EA']);
 });
 
 test('L1 搜索命中子簇名 → 高亮留本层（面包屑不变）', async ({ page }) => {

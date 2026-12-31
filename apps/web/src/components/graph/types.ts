@@ -21,6 +21,8 @@ export interface ForceParams {
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type ColorByMode = 'community' | 'type';
+export type ClusterColorMode = 'uniform' | 'cluster';
+export type GraphLayer = 'trunk' | 'members' | 'notes';
 
 /** 少于这个数量的可见笔记使用未分组色，面板与导出也展示这一规则。 */
 export const MIN_COMMUNITY_SIZE = 3;
@@ -38,9 +40,20 @@ export interface GraphSettings {
   visibleTypes: string[];   // node types to show, empty = show all
   /** 全局视图模式（trunk 视图 T2）：'trunk'=枝干（默认），'full'=全量。全局生效（非按库），显式选择必须尊重并持久化 */
   globalView: 'trunk' | 'full';
-  /** 详情/全量图节点着色方式：community = 按社区聚类（表达结构）；type = 按节点类型（表达分类） */
+  /** 全量图和局部图的笔记着色偏好。 */
   colorBy: ColorByMode;
+  /** 枝干总览和子簇共用，独立于笔记着色。 */
+  clusterColorBy: ClusterColorMode;
   forces: ForceParams;
+}
+
+/** 叶子簇已经确定了成员范围，进入或刷新时都不再划分社区。 */
+export function graphColorMode(
+  layer: GraphLayer,
+  settings: Pick<GraphSettings, 'colorBy' | 'clusterColorBy'>,
+): ColorByMode | ClusterColorMode {
+  if (layer === 'trunk') return settings.clusterColorBy;
+  return layer === 'members' ? 'type' : settings.colorBy;
 }
 
 export interface ThemeColors {
@@ -56,10 +69,10 @@ export interface ThemeColors {
   label: string;
   deadNode: string;
   dimmed: string;
-  /** 枝干中的主题簇使用同一套中性色，实心笔记保留类型色。 */
+  /** 统一着色时的簇底色和环色。 */
   clusterFill: string;
   clusterRing: string;
-  /** 只在用户主动选择按社区着色时使用。 */
+  /** 按簇或按社区着色共用的调色板。 */
   communityPalette: string[];
 }
 
@@ -88,6 +101,7 @@ export const DEFAULT_SETTINGS: GraphSettings = {
   visibleTypes: [],  // empty = all visible
   globalView: 'trunk',
   colorBy: 'type',
+  clusterColorBy: 'uniform',
   forces: { ...DEFAULT_FORCE_PARAMS },
 };
 

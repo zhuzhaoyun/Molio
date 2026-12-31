@@ -36,6 +36,7 @@ export function migrateSettings(parsed: Partial<GraphSettings> | null | undefine
     ...parsed,
     globalView: parsed.globalView === 'full' ? 'full' : 'trunk',
     colorBy: parsed.colorBy === 'community' || parsed.colorBy === 'type' ? parsed.colorBy : base.colorBy,
+    clusterColorBy: parsed.clusterColorBy === 'cluster' ? 'cluster' : base.clusterColorBy,
     forces: { ...base.forces, ...(parsed.forces ?? {}) },
   };
 
@@ -51,6 +52,7 @@ export function migrateSettings(parsed: Partial<GraphSettings> | null | undefine
 
 const VIEW_COOKIE = 'molio.graph.globalView';
 const COLOR_COOKIE = 'molio.graph.colorBy';
+const CLUSTER_COLOR_COOKIE = 'molio.graph.clusterColorBy';
 
 function loadSettings(desktopPanel: boolean): GraphSettings {
   let parsed: Partial<GraphSettings> | null = null;
@@ -66,14 +68,17 @@ function loadSettings(desktopPanel: boolean): GraphSettings {
     settings.globalView = saved === 'full' || saved === 'trunk' ? saved : parsed?.globalView === 'trunk' ? 'trunk' : 'full';
     const colorBy = read(COLOR_COOKIE);
     if (colorBy === 'type' || colorBy === 'community') settings.colorBy = colorBy;
+    const clusterColorBy = read(CLUSTER_COLOR_COOKIE);
+    if (clusterColorBy === 'uniform' || clusterColorBy === 'cluster') settings.clusterColorBy = clusterColorBy;
   }
   return settings;
 }
 
-function rememberDesktopView({ globalView, colorBy }: Partial<GraphSettings>) {
+function rememberDesktopView({ globalView, colorBy, clusterColorBy }: Partial<GraphSettings>) {
   const attrs = '; Path=/knowledge; SameSite=Strict; Max-Age=31536000';
   if (globalView) document.cookie = VIEW_COOKIE + '=' + globalView + attrs;
   if (colorBy) document.cookie = COLOR_COOKIE + '=' + colorBy + attrs;
+  if (clusterColorBy) document.cookie = CLUSTER_COLOR_COOKIE + '=' + clusterColorBy + attrs;
 }
 
 function saveSettings(s: GraphSettings): void {

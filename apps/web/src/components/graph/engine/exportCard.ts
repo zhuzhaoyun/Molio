@@ -11,7 +11,7 @@
 
 import {
   MIN_COMMUNITY_SIZE, NODE_TYPE_GROUP_COLORS, NODE_TYPE_GROUP_LABEL, NODE_TYPE_GROUP_ORDER, nodeTypeGroup,
-  type ColorByMode, type NodeTypeGroup, type ThemeColors,
+  type ColorByMode, type ClusterColorMode, type NodeTypeGroup, type ThemeColors,
 } from '../types.ts';
 
 const CARD_FONT = 'Inter, "PingFang SC", -apple-system, sans-serif';
@@ -98,11 +98,15 @@ export interface LegendItem {
 /** 面板与出图使用同一套图例。枝干里的实心点仍是笔记，只有带外环的圆代表簇。 */
 export function collectLegend(
   nodes: readonly { nodeType?: string | null; dead?: boolean }[],
-  mode: 'trunk' | ColorByMode,
+  mode: ClusterColorMode | ColorByMode,
   theme: ThemeColors,
 ): LegendItem[] {
   const out: LegendItem[] = [];
-  if (mode === 'trunk') out.push({ kind: 'ring', label: '主题簇', color: theme.clusterRing });
+  if (mode === 'uniform' || mode === 'cluster') {
+    const color = mode === 'cluster' ? theme.communityPalette[0] ?? theme.clusterRing : theme.clusterRing;
+    out.push({ kind: 'ring', label: '主题簇', color });
+    if (mode === 'cluster') out.push({ kind: 'hint', label: '颜色区分同层的簇，可能重复', color });
+  }
   if (mode === 'community') {
     out.push({ kind: 'hint', label: '颜色区分社区，可能重复', color: theme.node });
     out.push({ label: `未分组或不足 ${MIN_COMMUNITY_SIZE} 篇`, color: theme.node });
