@@ -205,12 +205,14 @@ test('complex algebra in chat uses local MathJax only for supported prose', asyn
   const formula = '\\[\ny=\\underbrace{\\left(x+\\frac b2\\right)^2}_{最小值为\\,0}\n'
     + '+\\underbrace{4-\\frac{b^2}{4}}_{最低点的高度}\n\\]';
   const unsupported = '\\(\\href{javascript:alert(1)}{x}\\)';
-  await ask(page, [formula, unsupported, '\\(\\require{color}\\)', '`\\(\\sqrt{2}\\)`'].join('\n\n'));
+  const adjacent = '\\(\\frac{1}{2}\\frac{2}{3}\\)';
+  await ask(page, [formula, adjacent, unsupported, '\\(\\require{color}\\)', '`\\(\\sqrt{2}\\)`'].join('\n\n'));
   const answer = page.getByTestId('assistant-prose');
   const math = answer.getByTestId('chat-math');
-  await expect(math).toHaveCount(1);
+  await expect(math).toHaveCount(2);
   const svg = math.locator(':scope > svg');
-  await expect(svg).toHaveCount(1);
+  await expect(svg).toHaveCount(2);
+  await expect(svg.last().locator('[data-mml-node="mfrac"]')).toHaveCount(2);
   await expect(math.locator('math, mjx-assistive-mml')).toHaveCount(0);
   await expect(svg.locator('use').first()).toBeVisible();
   await expect(svg.locator('[data-mjx-error], a, script, foreignObject')).toHaveCount(0);

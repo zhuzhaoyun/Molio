@@ -71,6 +71,11 @@ describe('Codex algebra in chat', () => {
     assert.equal(plainAlgebra('\\(x=2t-\\frac12t^2\\)'), 'x=2t-(1/2)t²');
     assert.equal(plainAlgebra('\\(\\tfrac{x}{2}^2\\)'), '(x/2)²');
     assert.equal(plainAlgebra('$x=\\frac{-b}{2a}$'), 'x=(-b)/(2a)');
+    // Adjacent factors must never merge into the denominator (1/23 or 1/22/3).
+    for (const expr of ['\\frac{1}{2}3', '\\frac{1}{2}\\frac{2}{3}', '\\frac{1}{2} .5']) {
+      const raw = '\\(' + expr + '\\)';
+      assert.equal(plainAlgebra(raw), raw);
+    }
     for (const unsupported of ['\\frac{}{2}', '\\frac{1}{\\sqrt{2}}', '2\\frac{1}{3}',
       '\\boxed{\\href{url}{x}}', '\\boxed{a+b}x', '\\frac{6}{2}+\\unknown']) {
       const raw = '\\(' + unsupported + '\\)';

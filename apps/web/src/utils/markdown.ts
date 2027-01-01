@@ -18,10 +18,10 @@ function plainFractions(expr: string): string {
       const after = expr.slice(offset + raw.length).trimStart();
       const numerator = (top ?? a).trim();
       const denominator = (bottom ?? b).trim();
-      // A mixed number would be ambiguous as a flat product.
-      if (!numerator || !denominator || /\d$/.test(before)) return raw;
+      // Mixed numbers and adjacent numeric factors need a real fraction bar.
+      if (!numerator || !denominator || /[\d.]$/.test(before) || /^[\d.\\]/.test(after)) return raw;
       const fraction = term(numerator) + '/' + term(denominator);
-      return /[a-zA-Z²)/]$/.test(before) || /^[a-zA-Z²(]/.test(after) ? '(' + fraction + ')' : fraction;
+      return /[a-zA-ZΔ²)/]$/.test(before) || /^[a-zA-ZΔ²(]/.test(after) ? '(' + fraction + ')' : fraction;
     });
 }
 
