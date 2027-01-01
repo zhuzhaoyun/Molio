@@ -217,5 +217,5 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Test npm publish scripts
-        run: node --test "scripts/npm-publish/*.test.mjs"
+      - name: Test npm publish and repo guard scripts
+        run: node --test "scripts/npm-publish/*.test.mjs" "scripts/*.test.mjs"
