@@ -251,6 +251,36 @@ test.describe('Rule sandbox interaction block', () => {
     sources: [{ path: 'wiki/勾股定理.md' }],
   };
 
+  test('verified graph presets keep the original and explain the current comparison without pinning twice', async ({ page }) => {
+    const graph = { ...GRAPH, alternatives: [{ values: { a: 1, b: -6, c: 10 } }] };
+    const triangle = { ...plane, alternatives: [{ points: [[-4, -2], [4, -2], [0, 5]] }] };
+    await mockChatRun(page, { script: scriptFor([graph, triangle].map(fence).join('\n\n')) });
+    await gotoHome(page);
+    await sendMessage(page, '保留原图，比较两组数据');
+    const cards = page.getByTestId('sandbox-card');
+    await expect(cards).toHaveCount(2);
+    for (const card of await cards.all()) {
+      const toggle = card.getByTestId('sandbox-compare');
+      const guide = card.getByTestId('sandbox-compare-guide');
+      const pin = card.getByTestId('sandbox-pin');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expect(pin).toBeDisabled();
+      await expect(pin).toHaveAttribute('title', /A/);
+      await expect(guide).toContainText('已保留');
+      await card.getByTestId('sandbox-apply-B').click();
+      await expect(guide).toContainText('虚线');
+      await expect(card.getByTestId('sandbox-baseline')).toHaveCount(1);
+      await expect(pin).toHaveAttribute('title', /B/);
+      await toggle.click();
+      await expect(guide).toContainText(await toggle.innerText());
+      await expect(card.getByTestId('sandbox-baseline')).toHaveCount(0);
+      await card.getByTestId('sandbox-apply-A').click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await card.getByTestId('sandbox-remove-B').click();
+      await expect(guide).toHaveCount(0);
+    }
+  });
+
   test('a single generated card compares explicit alternatives and ignores malformed proposals as a group', async ({ page }) => {
     const alternatives = [{ values: { price: 100, factor: 0.6, cost: 60 } },
       { values: { price: 100, factor: 0.5, cost: 60 } }];
@@ -264,6 +294,8 @@ test.describe('Rule sandbox interaction block', () => {
     await sendMessage(page, '对比八折、六折和五折');
     const cards = page.getByTestId('sandbox-card');
     await expect(cards).toHaveCount(3);
+    await expect(page.getByTestId('sandbox-compare-guide')).toHaveCount(0);
+    await expect(page.locator('[data-testid="sandbox-compare"][aria-pressed="true"]')).toHaveCount(0);
     const rows = cards.first().getByTestId('sandbox-scenarios').locator('tbody tr');
     await expect(rows.last().locator('td div')).toHaveText(['20元', '0元', '-10元']);
     await cards.first().getByTestId('sandbox-apply-B').click();
@@ -1181,6 +1213,59 @@ test.describe('Rule sandbox interaction block', () => {
     await expect(page.locator('[data-testid="sandbox-incomplete"]')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-testid="sandbox-card"]')).toHaveCount(0);
   });
+});
+
+test('option arrows remain single and clear of text in chat and saved experiments', async ({ page }) => {
+  const vault = await createTempVault('sandbox-options');
+  try {
+    await page.addInitScript(id => {
+      localStorage.setItem('molio.activeVaultId', id);
+      localStorage.setItem('molio.theme', 'dark');
+    }, vault.id);
+    const data = {
+      ...CALC, title: '不同学号',
+      params: [
+        { id: 'repeat', label: '同一学号多交的记录', min: 0, max: 1, value: 0,
+          options: [{ label: '0 条 · 每个学号只出现一次', value: 0 }, { label: '1 条', value: 1 }] },
+        { id: 'other', label: '不同学号中有几人属于外班', min: 0, max: 1, value: 1,
+          options: [{ label: '0 人', value: 0 }, { label: '1 人 · 有一人来自外班', value: 1 }] },
+      ],
+      steps: [
+        { id: 'unique', label: '乙 · 不同学号', op: 'sub', args: [4, 'repeat'], unit: '个' },
+        { id: 'total', label: '本班人数', op: 'sub', args: ['unique', 'other'], unit: '人' },
+      ],
+    };
+    await mockChatRun(page, { script: scriptFor(fence(data)) });
+    await gotoHome(page);
+    await sendMessage(page, '不同学号');
+    const expectArrow = async (select: Locator) => {
+      await select.focus();
+      await expect(select).toHaveCSS('background-repeat', 'no-repeat');
+      await expect(select).toHaveCSS('background-image', /url\(/);
+      await expect(select).toHaveCSS('background-size', '12px 12px');
+      await expect(select).toHaveCSS('background-position', /^(?:calc\(100% - 10px\)|right 10px) (?:50%|center)$/);
+      expect(await select.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(24);
+    };
+    const card = page.getByTestId('sandbox-card');
+    await expectArrow(card.getByTestId('sandbox-option').first());
+    await card.getByTestId('sandbox-save-trial').click();
+    await expect(card.getByTestId('sandbox-save-trial')).toHaveAttribute('title', /[.]md$/);
+    await card.getByTestId('sandbox-save-trial').click();
+    const replay = page.getByTestId('sandbox-replay');
+    await expect(replay).toBeVisible();
+    const select = replay.getByTestId('sandbox-option').last();
+    await expectArrow(select);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    await expectArrow(select);
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    await expectArrow(select);
+    await select.selectOption('0');
+    await expect(replay.getByTestId('sandbox-output').last()).toHaveText('4人');
+  } finally {
+    await unmockAll(page);
+    await cleanupTempVault(vault);
+  }
 });
 
 test('an experiment saved to an actual vault reopens independently and replay leaves the note unchanged', async ({ page }) => {

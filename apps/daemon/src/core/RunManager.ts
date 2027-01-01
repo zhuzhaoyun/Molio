@@ -58,7 +58,7 @@ import { loadConfig, getAgentConfig, buildAgentEnv, type AgentConfig } from './c
 import { buildTranscript, type TranscriptMessage } from './transcript.js';
 import type { RunState, BufferedEvent } from '../types.js';
 import { diagnosticLine } from './run-log-budget.js';
-import { TurnTextCollector, type PersistedToolEvent } from './turn-text-collector.js';
+import { TurnTextCollector, type TurnComplete } from './turn-text-collector.js';
 import { dbgLog } from './debug-log.js';
 import { ThrottledWarn } from './throttled-warn.js';
 
@@ -209,7 +209,7 @@ export interface CreateRunOptions {
    * process record (messages.events_json), powering history reload of
    * work visibility (output panel / evidence jump).
    */
-  onTurnComplete?: (text: string, tools: PersistedToolEvent[], runId: string) => void;
+  onTurnComplete?: TurnComplete;
 }
 
 /** Injectable hooks for agent detection — tests override these to avoid
@@ -628,6 +628,7 @@ export class RunManager {
   }
 
   async createRun(opts: CreateRunOptions, codexProbe?: ReturnType<typeof codexLaunch>): Promise<string> {
+    const turnStartedAt = Date.now();
     const def = getAgentDef(opts.agentId);
     if (!def) throw new Error(`Unknown agent: ${opts.agentId}`);
 
@@ -715,7 +716,7 @@ export class RunManager {
       exitCode: null,
       error: null,
       errorCode: null,
-      turnText: new TurnTextCollector(runId, opts.onTurnComplete),
+      turnText: new TurnTextCollector(runId, opts.onTurnComplete, turnStartedAt),
       // Spawn-path idle watchdog state (no-op for ACP runs — never armed there).
       idleWatchdog: null,
       watchdogArmed: false,
@@ -1336,6 +1337,7 @@ export class RunManager {
       // session/new failed, run.acp exists but sessionId is empty. Guard
       // against sending a malformed session/prompt with an empty sessionId.
       if (!sessionId) throw new Error('ACP session not initialized — sessionId is empty');
+      run.turnText.beginTurn();
       run.betweenTurns = false;
       run.error = null;
       run.errorCode = null;
@@ -1434,6 +1436,7 @@ export class RunManager {
     run.turnHasProgress = false;
     run.pendingStderr = createStderrBuffer();
     run.lastTurnStderr = createStderrBuffer();
+    run.turnText.beginTurn();
     run.child.stdin.write(msg + '\n', 'utf8');
     run.betweenTurns = false;
     // A new turn starts — re-arm the idle watchdog (disarmed at the previous

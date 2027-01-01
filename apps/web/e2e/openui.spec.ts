@@ -184,6 +184,60 @@ test('message copy preserves the original block without silently exporting curre
   expect(await page.evaluate(() => (window as any).__copied)).toBe(original);
 });
 
+test('a plain answer shows fractions and boxed results but copies the original TeX', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async (s: string) => { (window as any).__copied = s; } },
+  }));
+  const formula = '\\(y=\\frac{6}{2}=\\boxed{3}\\)';
+  const original = '代入得 ' + formula + '。\n\n`' + formula + '`';
+  await ask(page, original);
+  const answer = page.getByTestId('assistant-prose');
+  await expect(answer).toContainText('代入得 y=6/2=3。');
+  await expect(answer.getByTestId('chat-math')).toHaveCount(0);
+  await expect(answer.locator('code')).toHaveText(formula);
+  const message = page.getByTestId('assistant-message');
+  await message.hover();
+  await message.getByTestId('msg-copy-btn').click();
+  expect(await page.evaluate(() => (window as any).__copied)).toBe(original);
+});
+
+test('complex algebra in chat uses local MathJax only for supported prose', async ({ page }) => {
+  const formula = '\\[\ny=\\underbrace{\\left(x+\\frac b2\\right)^2}_{最小值为\\,0}\n'
+    + '+\\underbrace{4-\\frac{b^2}{4}}_{最低点的高度}\n\\]';
+  const unsupported = '\\(\\href{javascript:alert(1)}{x}\\)';
+  const adjacent = '\\(\\frac{1}{2}\\frac{2}{3}\\)';
+  await ask(page, [formula, adjacent, unsupported, '\\(\\require{color}\\)', '`\\(\\sqrt{2}\\)`'].join('\n\n'));
+  const answer = page.getByTestId('assistant-prose');
+  const math = answer.getByTestId('chat-math');
+  await expect(math).toHaveCount(2);
+  const svg = math.locator(':scope > svg');
+  await expect(svg).toHaveCount(2);
+  await expect(svg.last().locator('[data-mml-node="mfrac"]')).toHaveCount(2);
+  await expect(math.locator('math, mjx-assistive-mml')).toHaveCount(0);
+  await expect(svg.locator('use').first()).toBeVisible();
+  await expect(svg.locator('[data-mjx-error], a, script, foreignObject')).toHaveCount(0);
+  await expect(answer).not.toContainText('\\underbrace');
+  await expect(answer).toContainText(unsupported);
+  await expect(answer).toContainText('\\require{color}');
+  await expect(answer.locator('code')).toHaveText('\\(\\sqrt{2}\\)');
+});
+
+test('a failed formula leaves readable source and does not interrupt the interactive card', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).MathJax = {
+      texReset() {},
+      tex2svg() { document.body.dataset.mathAttempt = '1'; throw new Error('unavailable'); },
+    };
+  });
+  const raw = '\\(\\sqrt{2}\\)';
+  await ask(page, raw + '\n\n' + fence(tour));
+  await expect(page.locator('body')).toHaveAttribute('data-math-attempt', '1');
+  await expect(page.getByTestId('assistant-prose')).toContainText(raw);
+  const checkbox = page.getByTestId('openui-live').getByRole('checkbox');
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+});
+
 test('a static comparison after opting out renders the approximation sign in prose only', async ({ page }) => {
   await page.goto('/settings');
   await page.getByTestId('dynamic-interaction-off').click();

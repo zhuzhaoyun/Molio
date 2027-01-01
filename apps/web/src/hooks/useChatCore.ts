@@ -9,20 +9,14 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { AgentEvent, ActivityInfo } from '@molio/contracts';
+import type { AgentEvent, ActivityInfo, ToolEvent as ContractToolEvent } from '@molio/contracts';
 import { api } from '../api/client';
 import { subscribeToRun } from '../api/sse';
 import { ACP_MODELS_UPDATED_EVENT, type AcpModelsUpdatedDetail } from './useAgents';
 import { messageSelectionStore } from '../stores/messageSelectionStore';
 import { buildIdleFallbackMessage } from './idleTimeoutMessage';
 
-export interface ToolEvent {
-  id: string;
-  name: string;
-  input: unknown;
-  result?: string;
-  isError?: boolean;
-  status: 'running' | 'done' | 'error';
+export interface ToolEvent extends ContractToolEvent {
   /** 事件到达的墙钟时间 —— 完成后工作块折叠再展开、工具行重新挂载时，仍能还原真实耗时 */
   startedAt?: number;
   finishedAt?: number;
@@ -49,6 +43,8 @@ export interface ChatMessage {
   /** Completion instant — set on any terminal event (turn_end / usage / error). */
   finishedAt?: number;
   usage?: { input?: number; output?: number; cost?: number };
+  /** Saved reply timestamps mark completion, not the beginning of the turn. */
+  durationMs?: number;
   /** Transient repair status (hermes [acp] extra auto-install). Cleared on
    *  first real content (text/thinking/tool) or any terminal state. */
   repairing?: string;

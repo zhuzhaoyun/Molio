@@ -20,23 +20,24 @@ export interface PersistedToolEvent {
   status: string;
   result?: string;
   isError?: boolean;
+  textOffset?: number;
 }
+
+export type TurnComplete = (text: string, tools: PersistedToolEvent[], runId: string, durationMs?: number) => void;
 
 export class TurnTextCollector {
   private buffer = '';
   // Insertion order is the tool_use order, even when results arrive out of order.
   private readonly pendingTools = new Map<string, PersistedToolEvent>();
-  private callback:
-    | ((text: string, tools: PersistedToolEvent[], runId: string) => void)
-    | null;
-  private readonly runId: string;
-
   constructor(
-    runId: string,
-    callback?: (text: string, tools: PersistedToolEvent[], runId: string) => void,
-  ) {
-    this.runId = runId;
-    this.callback = callback ?? null;
+    private readonly runId: string,
+    private readonly callback?: TurnComplete,
+    private startedAt: number | undefined = Date.now(),
+  ) {}
+
+  /** ACP may send the initial prompt after startup. Keep its original start. */
+  beginTurn(): void {
+    this.startedAt ??= Date.now();
   }
 
   /** Append a text delta fragment to the current turn buffer. */
@@ -65,6 +66,7 @@ export class TurnTextCollector {
     const target = this.pendingTools.get(ev.toolUseId);
     if (!target || target.status !== 'running') return;
     target.status = 'done';
+    target.textOffset = this.buffer.length;
     target.result = ev.content ?? '';
     target.isError = ev.isError === true ? true : undefined;
   }
@@ -82,7 +84,10 @@ export class TurnTextCollector {
    * append()/addToolUse() is safe — subsequent calls return false.
    */
   flush(): boolean {
+    const durationMs = this.startedAt == null ? undefined : Date.now() - this.startedAt;
+    this.startedAt = undefined;
     const text = this.buffer.trim();
+    const leading = this.buffer.length - this.buffer.trimStart().length;
     this.buffer = '';
     const tools = Array.from(this.pendingTools.values());
     this.pendingTools.clear();
@@ -91,8 +96,13 @@ export class TurnTextCollector {
       return false;
     }
 
+    // Persist only offsets, not a second copy of the answer. The client counts
+    // completed tools, so delivery order (not invocation order) matters.
+    for (const tool of tools) {
+      if (tool.textOffset != null) tool.textOffset = Math.min(text.length, Math.max(0, tool.textOffset - leading));
+    }
     try {
-      this.callback(text, tools, this.runId);
+      this.callback(text, tools, this.runId, durationMs);
     } catch {
       // Callback error (e.g. DB write failure) — swallow silently.
       // The data has already been cleared from the buffer.
@@ -104,6 +114,7 @@ export class TurnTextCollector {
   /** Discard accumulated text and tools without invoking the callback. */
   reset(): void {
     this.buffer = '';
+    this.startedAt = undefined;
     this.pendingTools.clear();
   }
 }

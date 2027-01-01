@@ -653,6 +653,8 @@ export function listConversationHistory(
       lm.agent_id AS last_agent_id,
       lm.run_id AS last_run_id,
       lm.events_json AS last_events_json,
+      lm.started_at AS last_started_at,
+      lm.ended_at AS last_ended_at,
       lm.created_at AS last_created_at
     FROM conversations c
     LEFT JOIN vaults v ON v.id = c.vault_id
@@ -713,6 +715,8 @@ function rowToHistoryItem(db: SqliteDb, row: Record<string, unknown>): Conversat
       agent_id: row.last_agent_id,
       run_id: row.last_run_id,
       events_json: row.last_events_json,
+      started_at: row.last_started_at,
+      ended_at: row.last_ended_at,
       created_at: row.last_created_at,
     }) : null,
     messageCount: Number(row.message_count ?? 0),
@@ -934,6 +938,14 @@ export function upsertMessage(db: SqliteDb, conversationId: string, msg: ChatMes
 
 function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, json: string | null): void {
   const existing = db.prepare('SELECT id FROM messages WHERE id = ?').get(msg.id);
+  const createdAt = msg.timestamp || Date.now();
+  // Conversation timestamps remain completion times. Only a measured reply
+  // has both endpoints. Editing a message must not restart the clock.
+  const duration = msg.durationMs;
+  const measured = msg.role === 'assistant' && duration != null && Number.isSafeInteger(duration)
+    && duration >= 0 && duration <= createdAt;
+  const startedAt = measured ? createdAt - duration : null;
+  const endedAt = measured ? createdAt : null;
 
   if (existing) {
     // Update existing message
@@ -944,8 +956,8 @@ function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, js
         run_id = ?,
         agent_name = ?,
         events_json = ?,
-        ended_at = ?,
-        started_at = COALESCE(started_at, ?)
+        ended_at = COALESCE(?, ended_at),
+        started_at = COALESCE(?, started_at)
       WHERE id = ?
     `).run(
       msg.content,
@@ -953,8 +965,8 @@ function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, js
       msg.runId ?? null,
       null, // agent_name
       json,
-      msg.usage ? Date.now() : null,
-      Date.now(),
+      endedAt,
+      startedAt,
       msg.id,
     );
   } else {
@@ -975,10 +987,10 @@ function writeMessage(db: SqliteDb, conversationId: string, msg: ChatMessage, js
       msg.runId ?? null,
       null, // agent_name
       json,
-      Date.now(),
-      null,
+      startedAt,
+      endedAt,
       maxPos.max_pos + 1,
-      msg.timestamp || Date.now(),
+      createdAt,
     );
   }
 
@@ -1218,11 +1230,16 @@ function rowToConversation(row: Record<string, unknown>): Conversation {
 }
 
 function rowToMessage(db: SqliteDb, row: Record<string, unknown>): ChatMessage {
+  const { started_at: start, ended_at: end } = row;
+  // Older rows used write/update times. Those are not elapsed reply times.
+  const measured = row.role === 'assistant' && typeof start === 'number' && typeof end === 'number'
+    && start >= 0 && end >= start && end === row.created_at;
   return {
     id: row.id as string,
     role: row.role as 'user' | 'assistant' | 'system',
     content: row.content as string,
     timestamp: row.created_at as number,
+    ...(measured ? { durationMs: end - start } : {}),
     agentId: (row.agent_id as string) ?? undefined,
     runId: (row.run_id as string) ?? undefined,
     tools: row.events_json ? loadTools(db, row.id as string, row.events_json as string) : undefined,

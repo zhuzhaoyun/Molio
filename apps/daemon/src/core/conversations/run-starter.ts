@@ -48,7 +48,7 @@ export async function startConversationRun(
     conversationId,
     history: opts.history,
     openUIVersion: opts.openUIVersion,
-    onTurnComplete: (text, tools, rid) => {
+    onTurnComplete: (text, tools, rid, durationMs) => {
       // Defense-in-depth: if the run has already been cancelled (e.g. by the
       // rewind-resend endpoint), drop the late reply so it cannot land after
       // the new user message and produce an orphan assistant turn. cancelRun
@@ -63,6 +63,7 @@ export async function startConversationRun(
         role: 'assistant',
         content: text,
         timestamp: Date.now(),
+        durationMs,
         agentId,
         runId: rid,
         tools: tools as ChatMessage['tools'],

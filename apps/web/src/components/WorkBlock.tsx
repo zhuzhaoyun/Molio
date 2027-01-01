@@ -184,10 +184,10 @@ export function WorkBlock({ message, toolItems, processText, processSegments, is
   // 仍在工具行上。判据与实测依据见 utils/workOutcome.ts。
   const hasError = isWorkBlockFailed(message);
 
-  // ── 耗时：运行中实时算，完成后用 finishedAt（消息创建时刻为起点） ──
+  // 历史消息的 timestamp 是落库时刻。仅直播中可用当前时间推算耗时。
   const elapsedMs = isRunning
     ? now - message.timestamp
-    : (message.finishedAt ?? now) - message.timestamp;
+    : message.durationMs ?? ((message.finishedAt ?? message.timestamp) - message.timestamp);
   const elapsed = elapsedMs > 0 ? Math.round(elapsedMs / 1000) : 0;
 
   const renderItem = (item: ToolItem, idx: number) =>

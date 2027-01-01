@@ -12,6 +12,8 @@ export interface ChatMessage {
   agentId?: string;
   runId?: string;
   // Assistant-only fields
+  /** Elapsed time of this reply, excluding idle time between turns. Absent for legacy messages. */
+  durationMs?: number;
   thinking?: string;
   tools?: ToolEvent[];
   usage?: {
@@ -28,6 +30,8 @@ export interface ToolEvent {
   result?: string;
   isError?: boolean;
   status: 'running' | 'done' | 'error';
+  /** UTF-16 offset in the saved message when the result arrived. */
+  textOffset?: number;
 }
 
 /** A renderer is advertised by the requesting client, never saved in history.

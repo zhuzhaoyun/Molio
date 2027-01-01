@@ -23,7 +23,8 @@ export function SandboxScenarios({ sandbox, current, scenarios, valid, onChange,
   const canPin = valid && !!free && !active;
   const pin = (
     <button type="button" className="sandbox-ask" data-testid="sandbox-pin" disabled={!canPin}
-      title={!valid ? t('sandbox.cannotSave') : !free ? t('sandbox.full') : t('sandbox.pinHint')}
+      title={!valid ? t('sandbox.cannotSave') : active ? t('sandbox.pinned', { id: active.id })
+        : !free ? t('sandbox.full') : t('sandbox.pinHint')}
       onClick={() => {
         if (free && canPin) onChange([...scenarios, { id: free, ...current }]);
       }}>
