@@ -68,9 +68,10 @@ function toChatMessage(m: ContractChatMessage): ChatMessage {
     role: m.role as 'user' | 'assistant',
     content: m.content,
     timestamp: m.timestamp,
+    durationMs: m.durationMs,
     agentId: m.agentId,
     runId: m.runId,
-    tools: m.tools as ChatMessage['tools'],
+    tools: m.tools,
     usage: m.usage,
   };
 }

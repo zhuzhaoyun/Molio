@@ -8,8 +8,27 @@
  * the Knowledge Base uses the full doocs/md pipeline via MdRenderer.
  */
 
-/** Plain text only. Leave unsupported TeX intact instead of partially rewriting it. */
-export function plainAlgebra(text: string): string {
+// Limit the chat projection to flat fractions. Keep products and sums grouped
+// when flattening the fraction bar, including a following power or factor.
+function plainFractions(expr: string): string {
+  const term = (s: string) => /^(?:\d+(?:\.\d+)?|[a-zA-Z]²?)$/.test(s) ? s : '(' + s + ')';
+  return expr.replace(/\\[dt]?frac(?:\s*\{([^{}]+)\}\s*\{([^{}]+)\}|(\d)(\d)(?!\d))/g,
+    (raw, top, bottom, a, b, offset) => {
+      const before = expr.slice(0, offset).trimEnd();
+      const after = expr.slice(offset + raw.length).trimStart();
+      const numerator = (top ?? a).trim();
+      const denominator = (bottom ?? b).trim();
+      // A mixed number would be ambiguous as a flat product.
+      if (!numerator || !denominator || /\d$/.test(before)) return raw;
+      const fraction = term(numerator) + '/' + term(denominator);
+      return /[a-zA-Z²)/]$/.test(before) || /^[a-zA-Z²(]/.test(after) ? '(' + fraction + ')' : fraction;
+    });
+}
+
+type ComplexMath = (raw: string, expr: string, display: boolean) => string;
+
+/** Plain text by default. Unsupported expressions stay intact for the optional chat renderer. */
+export function plainAlgebra(text: string, complexMath?: ComplexMath): string {
   return text.replace(/\\\((.{1,180}?)\\\)|\\\[([\s\S]{1,180}?)\\\]|(?<![\\$\w])\$([^$\s]{1,100})\$(?![$\w])/g,
     (raw, inline, display, dollar) => {
       const expr: string = (inline ?? display ?? dollar).trim();
@@ -19,14 +38,16 @@ export function plainAlgebra(text: string): string {
         .replace(/\\approx(?![A-Za-z])/g, '≈')
         .replace(/\\leq?\b/g, '≤').replace(/\\geq?\b/g, '≥')
         .replace(/\\times\b/g, '×').replace(/\\ne(?:q)?\b/g, '≠');
-      return /^(?:[a-zA-Z0-9²Δ±≈≤≥×≠+−=><|(),、，. \-]|&[lg]t;)+$/.test(simple) ? simple : raw;
+      const result = plainFractions(simple).replace(/(^|[=≈]\s*)\\boxed\s*\{([^{}]+)\}$/, '$1$2');
+      if (/^(?:[a-zA-Z0-9²Δ±≈≤≥×≠+−=><|(),、，. \/-]|&[lg]t;)+$/.test(result)) return result;
+      return !dollar && complexMath ? complexMath(raw, expr, display != null) : raw;
     });
 }
 
 /**
  * Render Markdown text to HTML.
  */
-export function renderMarkdown(text: string): string {
+export function renderMarkdown(text: string, complexMath?: ComplexMath): string {
   if (!text) return '';
 
   // Escape HTML
@@ -150,7 +171,7 @@ export function renderMarkdown(text: string): string {
 
   // Format only prose, leaving code, link targets and other attributes alone.
   if (html.includes('\\') || html.includes('$')) {
-    html = html.replace(/<[^>]*>|[^<]+/g, part => part.startsWith('<') ? part : plainAlgebra(part));
+    html = html.replace(/<[^>]*>|[^<]+/g, part => part.startsWith('<') ? part : plainAlgebra(part, complexMath));
   }
 
   // Restore code spans/blocks now (after inline transforms) so <pre> is

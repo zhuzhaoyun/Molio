@@ -7,7 +7,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TurnTextCollector } from '../../src/core/turn-text-collector.js';
-import { openDatabase, closeDatabase, createProject, createConversation, upsertMessage, listMessages } from '../../src/core/db.js';
+import { openDatabase, closeDatabase, createProject, createConversation, upsertMessage, listMessages, listConversationHistory } from '../../src/core/db.js';
+import { ConversationService } from '../../src/core/conversations/service.js';
+import { startConversationRun } from '../../src/core/conversations/run-starter.js';
+import type { CreateRunOptions, RunManager } from '../../src/core/RunManager.js';
 import type { ChatMessage } from '@molio/contracts';
 
 it('工具乱序返回和重复事件不会重排或覆盖，下一轮可复用相同 ID', () => {
@@ -105,6 +108,49 @@ describe('assistant message tools roundtrip through events_json', () => {
   afterEach(() => {
     closeDatabase(db);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('persists only the active turn duration and anchors tool results to trimmed text', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+    const conversationId = createConversation(db, createProject(db, 'p').id!, 'timing').id;
+    let collector!: TurnTextCollector;
+    const manager = {
+      async createRun(opts: CreateRunOptions) {
+        collector = new TurnTextCollector('r1', opts.onTurnComplete);
+        return 'r1';
+      },
+      isTerminal: () => false,
+    } as unknown as RunManager;
+    await startConversationRun(new ConversationService(db), manager, {
+      conversationId, agentId: 'codex', message: '第一问',
+    });
+    collector.append('  先查📖');
+    collector.addToolUse({ id: 'a' });
+    collector.addToolUse({ id: 'b' });
+    collector.addToolResult({ toolUseId: 'b' });
+    collector.append('再核对');
+    collector.addToolResult({ toolUseId: 'a' });
+    collector.append('答案  ');
+    t.mock.timers.tick(35_000);
+    collector.flush();
+    collector.flush();
+    t.mock.timers.tick(568_000);
+    const first = listMessages(db, conversationId)[1]!;
+    assert.equal(first.durationMs, 35_000);
+    assert.equal(first.timestamp, 1_700_000_035_000);
+    assert.equal(first.content, '先查📖再核对答案');
+    assert.deepEqual(first.tools?.map(tool => tool.textOffset), ['先查📖再核对'.length, '先查📖'.length]);
+    assert.equal(listConversationHistory(db).items[0]?.lastMessage?.durationMs, 35_000);
+
+    collector.beginTurn();
+    collector.append('第二答');
+    t.mock.timers.tick(1_500);
+    collector.flush();
+    const { durationMs, ...noTiming } = first;
+    upsertMessage(db, conversationId, noTiming);
+    upsertMessage(db, conversationId, { ...noTiming, id: 'legacy' });
+    assert.deepEqual(listMessages(db, conversationId).map(msg => msg.durationMs),
+      [undefined, 35_000, 1_500, undefined]);
   });
 
   it('upsertMessage stores tools; listMessages parses them back', () => {

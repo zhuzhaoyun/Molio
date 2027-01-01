@@ -63,6 +63,25 @@ describe('splitContent — sandbox segments', () => {
 });
 
 describe('Codex algebra in chat', () => {
+  it('reads common fractions and boxed answers without changing precedence or copying code as math', async () => {
+    const { renderMarkdown, plainAlgebra } = await import('../src/utils/markdown.ts');
+    const value = '\\(y=\\frac{6}{2}=\\boxed{3}\\)';
+    assert.equal(plainAlgebra(value), 'y=6/2=3');
+    assert.equal(plainAlgebra('\\[\\boxed{\\dfrac{a+b}{2c}}\\]'), '(a+b)/(2c)');
+    assert.equal(plainAlgebra('\\(x=2t-\\frac12t^2\\)'), 'x=2t-(1/2)t²');
+    assert.equal(plainAlgebra('\\(\\tfrac{x}{2}^2\\)'), '(x/2)²');
+    assert.equal(plainAlgebra('$x=\\frac{-b}{2a}$'), 'x=(-b)/(2a)');
+    for (const unsupported of ['\\frac{}{2}', '\\frac{1}{\\sqrt{2}}', '2\\frac{1}{3}',
+      '\\boxed{\\href{url}{x}}', '\\boxed{a+b}x', '\\frac{6}{2}+\\unknown']) {
+      const raw = '\\(' + unsupported + '\\)';
+      assert.equal(plainAlgebra(raw), raw);
+    }
+    const ticks = String.fromCharCode(96).repeat(3);
+    const html = renderMarkdown(value + '\n\n' + ticks + 'tex\n' + value + '\n' + ticks);
+    assert.ok(html.includes('y=6/2=3'));
+    assert.ok(html.includes('<pre><code>' + value + '</code></pre>'));
+  });
+
   it('keeps code, unsupported expressions and ordinary amounts verbatim', async () => {
     const { renderMarkdown, plainAlgebra } = await import('../src/utils/markdown.ts');
     const text = '\\(x^2\\) and ' + String.fromCharCode(96) + '\\(x^2\\)' + String.fromCharCode(96);

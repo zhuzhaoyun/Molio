@@ -11,6 +11,27 @@ export interface MessageSegment {
   done: number;
 }
 
+/** Recover live narration anchors without persisting every text delta. */
+function historySegments({ content, tools }: ChatMessage): MessageSegment[] | undefined {
+  if (!tools?.length) return;
+  const ends: number[] = [];
+  for (const { textOffset } of tools) {
+    // An incomplete/legacy record cannot reliably separate narration.
+    if (textOffset == null || !Number.isInteger(textOffset) || textOffset < 0 || textOffset > content.length) return;
+    ends.push(textOffset);
+  }
+  ends.sort((a, b) => a - b); // parallel tool results can finish out of order
+  const segments: MessageSegment[] = [];
+  let start = 0;
+  for (const [done, end] of ends.entries()) {
+    if (end > start) segments.push({ text: content.slice(start, end), done });
+    start = end;
+  }
+  if (!content.slice(start).trim()) return; // never hide the only answer
+  segments.push({ text: content.slice(start), done: tools.length });
+  return segments;
+}
+
 export function splitMessageText(
   message: ChatMessage,
   rawText: string = message.content,
@@ -29,8 +50,8 @@ export function splitMessageParts(
   }
 
   const finalTools = message.tools?.length ?? 0;
-  const segs = message.segments;
-  // 无分段（重载/历史会话，segments 未持久化）→ 全文当答案，与现状一致。
+  const segs = message.segments ?? (rawText === message.content ? historySegments(message) : undefined);
+  // 旧消息无锚点时保留全文。
   if (!segs || segs.length === 0) return { processSegs: [], process: '', answer: rawText };
 
   const processSegs = segs.filter((s) => finalTools > 0 && s.done < finalTools);

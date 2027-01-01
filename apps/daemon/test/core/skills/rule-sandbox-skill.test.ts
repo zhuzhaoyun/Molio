@@ -6,6 +6,15 @@ import { parseSkillMd } from '@molio/contracts';
 import { BUILTIN_SKILLS, resolveSkillsSourceDir } from '../../../src/core/skill-installer.js';
 
 describe('bundled rule-sandbox skill', () => {
+  it('distinguishes graph overlays from stored inputs without guessing button state', () => {
+    const file = path.join(resolveSkillsSourceDir(), 'rule-sandbox', 'SKILL.md');
+    const { instructions } = parseSkillMd(fs.readFileSync(file, 'utf8'));
+    assert.match(instructions, /「对比初始图像」.*叠加/);
+    assert.match(instructions, /alternatives.*无需.*加入对比/);
+    assert.match(instructions, /不.*按钮.*操作/);
+    assert.doesNotMatch(instructions, /点击「加入对比」保留当前值/);
+  });
+
   it('is registered as a built-in skill', () => {
     assert.ok(BUILTIN_SKILLS.includes('rule-sandbox'));
   });

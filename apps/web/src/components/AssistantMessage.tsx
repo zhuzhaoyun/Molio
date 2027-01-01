@@ -8,6 +8,7 @@ import { splitMessageParts } from '../utils/messageText';
 import { extractSandboxSuggest } from '../utils/ruleSandbox';
 import { FileReview } from './FileReview';
 import { CodeBlock } from './CodeBlock';
+import { ChatMarkdown } from './ChatMarkdown';
 import { QuizCard } from './QuizCard';
 import { SandboxCard } from './SandboxCard';
 import { TrialVaultContext } from './trialMemory';
@@ -268,10 +269,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
             if (seg.type === 'text') {
               // 正文里的 ![alt](库内相对路径) 改写成 raw URL 才能加载（与 QuizCard、
               // KB 查看器同款规则）；无活跃库时保持原文。
-              const html = vaultId
-                ? renderMarkdown(preprocessLocalImages(seg.content, vaultId))
-                : renderMarkdown(seg.content);
-              return <div key={i} dangerouslySetInnerHTML={{ __html: html }} />;
+              return <ChatMarkdown key={i} text={vaultId ? preprocessLocalImages(seg.content, vaultId) : seg.content} />;
             }
             if (seg.type === 'quiz') {
               return (

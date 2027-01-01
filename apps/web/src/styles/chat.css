@@ -209,6 +209,8 @@
 }
 .assistant-prose p { margin: 0 0 8px; }
 .assistant-prose p:last-child { margin-bottom: 0; }
+.assistant-prose .chat-math.display { display: block; max-width: 100%; overflow-x: auto; }
+.assistant-prose .chat-math.display > svg { display: block; margin: 6px auto; }
 .assistant-prose pre {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -2572,6 +2574,7 @@
   gap: 6px 12px;
 }
 .sandbox-heading { margin-bottom: 12px; }
+.sandbox-compare-guide { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
 .sandbox-card-title { font-size: 15px; font-weight: 600; flex: 1 1 120px; }
 .sandbox-heading button, .sandbox-axis-legend button, .sandbox-ask {
   font-size: 12px;
@@ -2803,8 +2806,9 @@
 .pyth-check .plane-legend { display: block; margin-top: 8px; font-size: 12px; }
 .sandbox-option { margin-bottom: 14px; }
 .sandbox-option select {
-  max-width: 100%; padding: 5px 8px; border: 1px solid var(--border);
-  border-radius: 6px; color: var(--text); background: var(--bg);
+  /* Keep the themed arrow and its right-hand clearance from base.css. */
+  max-width: 100%; padding-block: 5px; padding-left: 8px; border: 1px solid var(--border);
+  border-radius: 6px; color: var(--text); background-color: var(--bg);
 }
 /* Pinned inputs stay aligned while the user changes the live parameters. */
 .sandbox-scenarios {

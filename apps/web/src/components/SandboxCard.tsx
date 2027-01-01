@@ -138,10 +138,12 @@ function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory,
   const saved = replay ?? trial.inputs;
   const [values, setValues] = useState(saved?.values ?? initial);
   const [points, setPoints] = useState(saved?.points ?? plane?.points);
-  const [compare, setCompare] = useState(saved?.compare ?? false);
   const [expanded, setExpanded] = useState(saved?.expanded ?? false);
   const [proposals] = useState(() => readAlternatives(sandbox,
     { values: initial, points: plane?.points, expanded: false }, rawAlternatives));
+  // With verified comparison presets, retain the original outline on the first
+  // edit. A restored trial or an explicit toggle always has the final say.
+  const [compare, setCompare] = useState(saved?.compare ?? (!!(graph || plane) && !!proposals?.length));
   const [scenarios, setScenarios] = useState<Scenario[]>(saved?.scenarios ?? proposals ?? []);
   useLayoutEffect(() => {
     if (!replay) trial.inputs = { values, compare, expanded, points, scenarios };
@@ -295,6 +297,13 @@ function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory,
         <button type="button" data-testid="sandbox-reset" disabled={!changed && !compare && !shared?.changed}
           onClick={() => { shared?.reset(); setValues(initial); setPoints(plane?.points); setCompare(false); }}>{t('sandbox.reset')}</button>
       </div>
+      {(graph || plane) && scenarios.length > 1 && (
+        <div className="sandbox-compare-guide" data-testid="sandbox-compare-guide">
+          {compare
+            ? t(changed ? 'sandbox.originalDashed' : 'sandbox.originalReady')
+            : t('sandbox.originalHidden', { action: t('sandbox.compare') })}
+        </div>
+      )}
       {shared ? shared.render(experiment, result) : experiment}
       {invalidVerdicts.length > 0 && (
         <div className="sandbox-invalid" data-testid="sandbox-invalid">

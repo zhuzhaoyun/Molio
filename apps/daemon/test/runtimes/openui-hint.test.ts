@@ -82,15 +82,17 @@ test('a live KB process updates controls once per change without changing stored
   const routes = runsRoutes(db, manager, conversations);
   async function start(message: string) {
     const conversationId = conversations.createDesktopConversation('test').id;
-    const turns: string[] = [];
+    const turns: { text: string; durationMs?: number }[] = [];
     const id = await manager.createRun({
       agentId: 'claude', cwd, conversationId, message,
-      onTurnComplete: text => { turns.push(text); },
+      onTurnComplete: (text, _tools, _id, durationMs) => { turns.push({ text, durationMs }); },
     });
     async function next() {
       for (let i = 0; turns.length === 0 && i < 200; i++) await delay(25);
       assert.equal(turns.length, 1);
-      return turns.shift()!;
+      const turn = turns.shift()!;
+      assert.ok(turn.durationMs != null && turn.durationMs >= 0, 'each reused process turn must be timed');
+      return turn.text;
     }
     assert.doesNotMatch(await next(), /SegmentedControl/);
     const send = (message: string, openUIVersion?: unknown) => routes.request('/' + id + '/messages', {
@@ -166,6 +168,14 @@ test('linked charts share the calculation vocabulary and do not select by subjec
   assert.match(compact, /只输出一个 rule-sandbox/);
   assert.match(compact, /单项|单条/);
   assert.match(compact, /普通查询/);
+  assert.match(compact, /不必明说.*拖动/);
+  assert.match(compact, /同一输入.*多种关系/);
+  assert.match(compact, /单个数值.*静态/);
+  assert.match(compact, /复用本轮.*来源/);
+  assert.match(compact, /来源文件.*搜索.*分开/);
+  assert.match(compact, /不报.*工具名/);
+  assert.match(compact, /操作提示由界面/);
+  assert.doesNotMatch(compact, /加入对比|开元|稀释|小车|碰不到/);
   assert.match(compact, /Flashcard/);
   assert.match(compact, /Checkbox/);
   assert.match(compact, /Source\("实际来源路径","本次读到的原文短句"\)/);
