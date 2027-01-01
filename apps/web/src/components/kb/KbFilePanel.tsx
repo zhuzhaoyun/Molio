@@ -6,9 +6,10 @@
 
 import type { ReactNode } from 'react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useCallback } from 'react';
-import type { TreeNode } from '@molio/contracts';
+import type { TreeNode, Vault } from '@molio/contracts';
 import { useI18n } from '../../i18n';
 import { KbFileTree } from './KbFileTree';
+import { KbVaultTabs } from './KbVaultTabs';
 import { VaultMissingCard } from './VaultMissingCard';
 import { OpenNewWindowIcon } from '../icons';
 import { openInNewWindow } from '../../utils/openWindow';
@@ -34,6 +35,10 @@ interface KbFilePanelProps {
   searchQuery: string;
   vaultId?: string | null;
   vaultName: string;
+  /** Harness 模式：全部知识库标签条数据（不传时保持原底部 vault bar）。 */
+  vaults?: Vault[];
+  /** Harness 模式：点击标签直接切换知识库。 */
+  onSelectVault?: (id: string) => void;
   /** Active vault has ≥1 registered external root — see KbFileTree. */
   hasExternalRoots?: boolean;
   onSearchChange: (q: string) => void;
@@ -99,6 +104,8 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   searchQuery,
   vaultId,
   vaultName,
+  vaults,
+  onSelectVault,
   hasExternalRoots = false,
   onSearchChange,
   onSelectFile,
@@ -127,6 +134,7 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
   children,
 }, ref) {
   const { t } = useI18n();
+  const showVaultTabs = Boolean(vaults?.length && onSelectVault);
   // Expansion state is scoped per vault so switching Vault A → Vault B doesn't
   // leak A's expanded folders into B (and switching back restores A's state).
   const [expandedByVault, setExpandedByVault] = useState<Map<string, Set<string>>>(() => new Map());
@@ -493,9 +501,17 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
       </div>
 
       <div className="kb-file-panel__body" inert={panelCollapsed || undefined}>
+      {showVaultTabs && vaults && onSelectVault && (
+        <KbVaultTabs
+          vaults={vaults}
+          activeVaultId={vaultId ?? null}
+          onSelect={onSelectVault}
+          onManage={onVaultClick}
+        />
+      )}
       {vaultPathMissing ? (
         /* 文件夹已不在注册路径：整个操作面（工具栏/搜索/树）让位给失效引导卡。
-           底部 vault bar 保留——用户还能直接切到别的库。 */
+           Harness 标签条 / 非 Harness 的底部 vault bar 仍保留——用户还能直接切到别的库。 */
         <div className="kb-vault-missing-wrap">
           <VaultMissingCard
             vaultPath={vaultPath ?? ''}
@@ -824,6 +840,7 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
       )}
 
       {/* Vault bar */}
+      {!showVaultTabs && (
       <div className="kb-vault-bar" onClick={onVaultClick}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}>
           <rect x="2" y="3" width="12" height="10" rx="1.5" />
@@ -835,6 +852,7 @@ export const KbFilePanel = forwardRef<KbFilePanelHandle, KbFilePanelProps>(funct
           <polyline points="3 5 6 8 9 5" />
         </svg>
       </div>
+      )}
 
       {/* Resize handle */}
       {children}

@@ -66,11 +66,11 @@ test('picking a vault dismisses the manager before its tree loads and reuses the
   const treeFile = (name: string) => page.locator('.kb-tree-item').filter({ hasText: name });
   await expect(treeFile('alpha-1.md')).toBeVisible();
   const pick = async (id: string) => {
-    await page.locator('.kb-vault-bar').click();
+    await page.getByTestId('kb-vault-tabs-manage').click();
     const modal = page.getByTestId('vault-manager-modal');
     await modal.locator('.vm-vault-item').filter({ hasText: id }).click();
     await expect(modal).toHaveCount(0);
-    await expect(page.locator('.kb-vault-bar__name')).toHaveText(id);
+    await expect(page.locator(`[data-testid="kb-vault-tab"][data-vault-id="${id}"]`)).toHaveAttribute('aria-selected', 'true');
   };
   try {
     delayTree = 'beta';
@@ -93,6 +93,27 @@ test('picking a vault dismisses the manager before its tree loads and reuses the
   } finally {
     release?.();
   }
+});
+
+test('vault tabs switch in one click without opening the manager', async ({ page }) => {
+  const rows = ['alpha', 'beta'].map(id => ({ id, name: id, path: '/' + id }));
+  await page.route('**/api/knowledge/vaults', route => route.fulfill({ json: { vaults: rows } }));
+  await page.route('**/api/knowledge/active-vault', route => route.fulfill({ json: { ok: true } }));
+  await page.route('**/api/knowledge/vaults/*/tree', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    return route.fulfill({ json: { tree: [{ type: 'file', name: id + '.md', path: id + '.md' }] } });
+  });
+  await page.route('**/api/knowledge/vaults/*/wiki/status', route => route.fulfill({ json: { initialized: true } }));
+  await page.route('**/api/graph/**', route => route.fulfill({ json: { nodes: [], edges: [], deadLinks: [] } }));
+  await page.goto('/knowledge?vault=alpha');
+  const tabs = page.getByTestId('kb-vault-tab');
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.filter({ hasText: 'alpha' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.kb-vault-bar')).toHaveCount(0);
+  await tabs.filter({ hasText: 'beta' }).click();
+  await expect(page.getByTestId('vault-manager-modal')).toHaveCount(0);
+  await expect(tabs.filter({ hasText: 'beta' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.kb-tree-item').filter({ hasText: 'beta.md' })).toBeVisible();
 });
 
 test('a chat link opens a resolved page before the file watcher updates the tree', async ({ page }) => {
