@@ -53,7 +53,9 @@ export type AgentEvent =
   | { type: 'status'; label: string; model?: string; ttftMs?: number; sessionId?: string;
       /** Present when label='retrying' (parsed from system/api_retry). */
       retry?: ApiRetryInfo }
-  | { type: 'text_delta'; delta: string }
+  // Some adapters deliver a whole message at once. This is a display hint,
+  // never a completion signal or permission to act on a partial card.
+  | { type: 'text_delta'; delta: string; standalone?: true }
   | { type: 'thinking_delta'; delta: string }
   | { type: 'thinking_start' }
   | { type: 'tool_use'; id: string; name: string; input: unknown }

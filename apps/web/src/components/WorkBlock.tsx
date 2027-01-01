@@ -24,13 +24,15 @@ interface Props {
   processText?: string;
   /** 叙事分段（含 done 锚点）：存在时按锚点穿插进工具行之间（Codex 式交错） */
   processSegments?: MessageSegment[];
+  /** 正文已出现，默认收起已读资料，避免把首答挤出视口。 */
+  showingAnswer?: boolean;
   /** True only for the most recent assistant message — locks AskUserQuestion cards. */
   isLast?: boolean;
   onAnswerToolUse?: (toolUseId: string, content: string) => Promise<boolean | void> | boolean | void;
   onSubmitForm?: (text: string) => void;
 }
 
-export function WorkBlock({ message, toolItems, processText, processSegments, isLast, onAnswerToolUse, onSubmitForm }: Props) {
+export function WorkBlock({ message, toolItems, processText, processSegments, showingAnswer, isLast, onAnswerToolUse, onSubmitForm }: Props) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -40,9 +42,9 @@ export function WorkBlock({ message, toolItems, processText, processSegments, is
 
   const isRunning = !!message.streaming;
 
-  // 新 run 开始 → 完成态折叠重置（不跨 run 记忆展开态）。
+  // 查阅首答的资料不改变完成态和下一轮的默认折叠状态。
   useEffect(() => {
-    if (isRunning) setExpanded(false);
+    setExpanded(false);
   }, [isRunning]);
 
   // 运行中实时计时（200ms，与 RunStatusBar 同节奏）
@@ -292,7 +294,7 @@ export function WorkBlock({ message, toolItems, processText, processSegments, is
   );
 
   // ── 运行中：当前动作 + 静态底条 + 思考 + 工具行 + meta ──
-  if (isRunning) {
+  if (isRunning && !showingAnswer) {
     // 新 run 首帧 steps 可能为空（尚无 thinking/tool/content）——回退到「生成回复」。
     const current = [...steps].reverse().find((s) => s.status === 'running') ?? steps[0];
     const label = current ? t(current.label) : t('workTimeline.generating');
@@ -322,22 +324,25 @@ export function WorkBlock({ message, toolItems, processText, processSegments, is
     );
   }
 
-  // ── 完成后：折叠摘要头 + meta，展开看思考与工具行 ──
+  // 首答和完成态共用详情。正文先到时仍在生成，计时继续，不提前显示完成标记。
   return (
     <div ref={rootRef} className="work-block" data-testid="work-timeline">
       <button
         type="button"
         className="work-block-summary"
-        data-testid="work-timeline-summary"
+        data-testid={isRunning ? 'work-timeline-current' : 'work-timeline-summary'}
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className={`work-block-summary-icon${hasError ? ' error' : ''}`} aria-hidden>
-          {hasError ? '✗' : '✓'}
-        </span>
+        {isRunning ? <span className="work-block-spinner" aria-hidden>⟳</span> : (
+          <span className={`work-block-summary-icon${hasError ? ' error' : ''}`} aria-hidden>
+            {hasError ? '✗' : '✓'}
+          </span>
+        )}
         <span className="work-block-summary-text">
-          {hasError ? t('workTimeline.failed') : t('workTimeline.done')}
+          {isRunning ? t('workTimeline.generating') : hasError ? t('workTimeline.failed') : t('workTimeline.done')}
         </span>
+        {isRunning && liveTools.length > 0 && <span>{liveTools.length} {t('workBlock.steps')}</span>}
         <span className="work-block-summary-chevron" aria-hidden>{expanded ? '▾' : '▸'}</span>
       </button>
       {expanded && (

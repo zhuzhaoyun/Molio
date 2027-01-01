@@ -939,6 +939,87 @@ function holdFrame(page: Page) {
   return gate;
 }
 
+test('a standalone answer appears before the card, stays above the graph and is not repeated on completion', async ({ page }) => {
+  const reveal = holdFrame(page), finish = holdFrame(page);
+  const lead = '**方向相反。** 同一位置可以经过两次。';
+  const raw = graphFence(inlineGraph);
+  const runs: string[] = [];
+  page.on('request', r => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/runs') runs.push(r.url());
+  });
+  await mockChatRun(page, { frameDelay: 30,
+    beforeFrame: seq => seq === 6 ? reveal.promise : seq === 7 ? finish.promise : undefined, script: [
+    { type: 'status', label: 'running' },
+    { type: 'text_delta', delta: '查阅记录', standalone: true },
+    { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+    { type: 'tool_result', toolUseId: 'r', content: '# Test\nHello world\n' },
+    { type: 'text_delta', delta: lead, standalone: true },
+    { type: 'text_delta', delta: '\n\n' + raw, standalone: true },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '为什么同一位置会经过两次？');
+  const prose = page.getByTestId('assistant-prose');
+  const graph = page.getByTestId('sandbox-views');
+  const answer = prose.locator('strong').filter({ hasText: '方向相反' });
+  await expect(answer).toBeInViewport();
+  await expect(prose).not.toContainText('查阅记录');
+  const current = page.getByTestId('work-timeline-current');
+  const log = page.getByTestId('work-timeline');
+  await expect(current).toHaveAttribute('aria-expanded', 'false');
+  await expect(log).not.toContainText('查阅记录');
+  await current.click();
+  await expect(current).toHaveAttribute('aria-expanded', 'true');
+  await expect(log).toContainText('查阅记录');
+  await expect(log).not.toContainText('方向相反');
+  await expect(page.getByTestId('work-timeline-summary')).toHaveCount(0);
+  await expect(graph).toHaveCount(0);
+  reveal.resolve();
+  await expect(graph).toBeVisible();
+  await expect(answer).toHaveCount(1);
+  expect((await answer.boundingBox())!.y).toBeLessThan((await graph.boundingBox())!.y);
+  await graph.getByRole('radio').last().click();
+  await expect(graph.getByTestId('sandbox-save-trial')).toHaveCount(0);
+  finish.resolve();
+  await expect(graph.getByTestId('sandbox-save-trial')).toBeEnabled();
+  await expect(page.getByTestId('work-timeline-summary')).toHaveAttribute('aria-expanded', 'false');
+  await expect(graph.getByRole('radio').last()).toHaveAttribute('aria-checked', 'true');
+  await expect(graph).toHaveCount(1);
+  await expect(prose).not.toContainText('rule-sandbox');
+  await expect(answer).toHaveCount(1);
+  expect((await page.getByTestId('assistant-message').innerText()).split('方向相反')).toHaveLength(2);
+  expect(runs).toHaveLength(1);
+});
+
+test('stopping after a short answer keeps it readable and ignores the pending card', async ({ page }) => {
+  const card = holdFrame(page), sent = holdFrame(page);
+  await mockChatRun(page, { frameDelay: 25, beforeFrame: seq => {
+    if (seq === 5) return card.promise;
+    if (seq === 6) sent.resolve();
+  }, script: [
+    { type: 'status', label: 'running' },
+    { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+    { type: 'tool_result', toolUseId: 'r', content: '由南门进入。' },
+    { type: 'text_delta', delta: '晴天从南门进入。', standalone: true },
+    { type: 'text_delta', delta: '\n\n' + fence(tour), standalone: true },
+    { type: 'turn_end', stopReason: 'end_turn' },
+  ] });
+  await page.route('**/api/runs/test-run-1', route => route.request().method() === 'DELETE'
+    ? route.fulfill({ status: 204 }) : route.fallback());
+  await gotoHome(page);
+  await sendMessage(page, '不同天气怎么入场？');
+  const body = page.getByTestId('assistant-prose');
+  await expect(body).toContainText('晴天从南门进入');
+  await page.getByTestId('composer-stop').click();
+  await expect(page.getByTestId('work-timeline-current')).toHaveCount(0);
+  card.resolve();
+  await sent.promise;
+  await expect(body).toHaveCount(1);
+  await expect(body).toContainText('晴天从南门进入');
+  await expect(page.getByTestId('openui-card')).toHaveCount(0);
+  await expect(page.getByTestId('openui-live')).toHaveCount(0);
+});
+
 test('one complete graph responds before turn end and keeps the selection and values through save and replay', async ({ page }) => {
   const raw = graphFence(inlineGraph);
   const close = holdFrame(page), finish = holdFrame(page);

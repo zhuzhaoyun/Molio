@@ -43,6 +43,16 @@ const inline = [
 const wrap = (graphs: string[]) => [...common, ...graphs, '</system-hint>', ''].join('\n');
 const v1 = wrap(panel);
 const v2 = wrap(inline);
+
+// Codex exec emits one item per completed message. A separate short message
+// can reach the reader while the same turn is still composing the card.
+export const CODEX_CARD_DELIVERY = [
+  '<system-hint>',
+  '仅在要提供交互演示时，读完必要资料、核实关键结论后，立即用一条独立的 commentary 消息先回答用户。用一两句话给结论和关键依据，能直接作为正文。不写计划、过程、技能名或操作提示，不为分段额外调用工具。',
+  '随后 final 直接给完整卡片，保留必要的交互、原文出处和用户要求，避免重述结论。用紧凑 JSON 或简短的 OpenUI，省略空字段、无关参数和重复说明。若无法分条，把结论放在卡片前。普通问答、单次求值和出题不发中间答案。',
+  '</system-hint>', '',
+].join('\n');
+
 const disabled = [
   '<system-hint>',
   '动态交互已关闭，不要生成 openui 围栏或 calculation.views。原有单项 rule-sandbox 和 quiz 仍可用。需要对照多图、勾选或翻卡时，用文字、表格或普通列表直接回答，不要声称可以操作。除非用户明确要求代码，不要用 HTML、脚本或源码代替交互。',

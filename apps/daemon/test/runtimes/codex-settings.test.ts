@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { parse } from 'smol-toml';
+import { WIKI_QUERY_DIRECTIVE } from '@molio/contracts';
 import { RunManager } from '../../src/core/RunManager.js';
 import { agentsRoutes } from '../../src/routes/agents.js';
 import { codexLaunch, codexSettings, discoverLocal, saveCodexSettings } from '../../src/core/runtimes/codex-settings.js';
@@ -115,6 +116,66 @@ test('a stale agent scan cannot replace a newer model choice', async () => {
   await oldScan;
   assert.equal((await newScan).find(a => a.id === 'codex')?.defaultModel?.id, 'gpt-new');
   assert.equal((await rm.detectAgentsAsync()).find(a => a.id === 'codex')?.defaultModel?.id, 'gpt-new');
+});
+
+test('Codex sends a separate answer and a fenced card in one protected KB turn only for a capable client', async t => {
+  const cli = path.join(dir, process.platform === 'win32' ? 'cards.cmd' : 'cards.mjs');
+  const card = ['```openui', 'root = Col([Text("示例"), Source("test.md")])', '```'].join('\n');
+  const lead = '两次经过同一位置，运动方向相反。';
+  const record = path.join(dir, 'calls.jsonl');
+  fs.writeFileSync(path.join(dir, 'cards.mjs'), `#!/usr/bin/env node
+import {appendFileSync} from 'node:fs';
+if (process.argv.includes('--version')) console.log('codex-cli 0.178.0');
+else {
+  let prompt = '';
+  for await (const chunk of process.stdin) prompt += chunk;
+  appendFileSync(${JSON.stringify(record)}, JSON.stringify({prompt,args:process.argv.slice(2)})+'\\n');
+  function item(item) { console.log(JSON.stringify({type:'item.completed',item})) }
+  item({type:'command_execution',id:'t',command:'cat test.md',aggregated_output:'资料',exit_code:0});
+  item({type:'agent_message',text:${JSON.stringify(lead)}});
+  item({type:'agent_message',text:${JSON.stringify(card)}});
+  console.log('{"type":"turn.completed"}');
+}
+`, { mode: 0o755 });
+  if (process.platform === 'win32') fs.writeFileSync(cli, '@node "%~dp0cards.mjs" %*\r\n');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    agents: { codex: { env: { CODEX_BIN: cli } } }, aiPermissionMode: 'readonly',
+  }));
+  const before = process.env.VITE_MOLIO_OPENUI;
+  const rm = new RunManager();
+  t.after(() => {
+    rm.cancelAll();
+    if (before == null) delete process.env.VITE_MOLIO_OPENUI;
+    else process.env.VITE_MOLIO_OPENUI = before;
+  });
+  const kb = WIKI_QUERY_DIRECTIVE + '\n为什么？';
+  let runs = 0;
+  for (const [message, version, enabled, expected] of [
+    [kb, 2, '1', true], [kb, 0, '1', false], [kb, 1, '1', false],
+    ['普通消息', 2, '1', false], [kb, 2, '0', false],
+  ] as const) {
+    process.env.VITE_MOLIO_OPENUI = enabled;
+    const saved: string[] = [];
+    const id = await rm.createRun({
+      agentId: 'codex', conversationId: 'in-vault', cwd: dir, message, openUIVersion: version,
+      onTurnComplete: text => { saved.push(text); },
+    });
+    const deadline = Date.now() + 8000;
+    while (!rm.isTerminal(id) && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
+    assert.equal(rm.getRunInfo(id)?.status, 'succeeded');
+    const calls = fs.readFileSync(record, 'utf8').trim().split('\n');
+    assert.equal(calls.length, ++runs);
+    const { prompt, args } = JSON.parse(calls.at(-1)!);
+    assert.equal(prompt.includes('commentary'), expected);
+    assert.ok(args.includes('read-only') && args.includes('--ignore-user-config'));
+    assert.equal(saved.length, 1);
+    const texts = rm.getBufferedEvents(id)!.filter(e => e.event === 'text_delta')
+      .map(e => e.data as { delta: string; standalone?: boolean });
+    assert.equal(texts[0]!.delta, lead);
+    assert.equal(!!texts[0]!.standalone, expected);
+    assert.equal(texts.map(e => e.delta).join(''), saved[0]);
+    if (expected) assert.equal(saved[0], lead + '\n\n' + card);
+  }
 });
 
 test('the configured provider reaches a child process, chat selection takes precedence and key never reaches argv', async t => {

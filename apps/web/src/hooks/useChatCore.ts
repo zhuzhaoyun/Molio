@@ -14,6 +14,7 @@ import { api } from '../api/client';
 import { subscribeToRun } from '../api/sse';
 import { ACP_MODELS_UPDATED_EVENT, type AcpModelsUpdatedDetail } from './useAgents';
 import { messageSelectionStore } from '../stores/messageSelectionStore';
+import type { MessageSegment } from '../utils/messageText';
 import { buildIdleFallbackMessage } from './idleTimeoutMessage';
 
 export interface ToolEvent extends ContractToolEvent {
@@ -34,7 +35,7 @@ export interface ChatMessage {
   tools?: ToolEvent[];
   /** 文本分段：每段记录到达时已完成的（非 running）工具数。完成后据此区分
    *  「过程叙事」（done < 最终工具数，进工作块）与「最终答案」（其余，进正文）。 */
-  segments?: { text: string; done: number }[];
+  segments?: MessageSegment[];
   streaming?: boolean;
   /** Only a live, successful turn can advance the first-run guide. */
   turnSucceeded?: boolean;
@@ -878,7 +879,11 @@ function updateWithEvent(
           content: msg.content + event.delta,
           segments: [
             ...(msg.segments ?? []),
-            { text: event.delta, done: (msg.tools ?? []).filter((t) => t.status !== 'running').length },
+            {
+              text: event.delta,
+              done: (msg.tools ?? []).filter((t) => t.status !== 'running').length,
+              ...(event.standalone ? { standalone: true as const } : {}),
+            },
           ],
         });
 

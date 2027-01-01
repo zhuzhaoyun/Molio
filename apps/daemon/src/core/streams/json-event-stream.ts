@@ -8,15 +8,24 @@
 import type { AgentEvent, StreamHandler, UsageInfo } from '@molio/contracts';
 import { createJsonlParser } from './jsonl-parser.js';
 
+interface CodexState {
+  toolUseIds: Set<string>;
+  errorEmitted: boolean;
+  answerFirst: boolean;
+  needsBreak: boolean;
+}
+
 /**
  * Create a stream handler that dispatches JSONL events to kind-specific handlers.
  */
 export function createJsonEventStreamHandler(
   kind: string,
   onEvent: (ev: AgentEvent) => void,
+  answerFirst = false,
 ): StreamHandler {
   // Codex restarts item ids on each invocation. Deduplication must be per run.
-  const codex = kind === 'codex' ? { toolUseIds: new Set<string>(), errorEmitted: false } : null;
+  const codex: CodexState | null = kind === 'codex'
+    ? { toolUseIds: new Set(), errorEmitted: false, answerFirst, needsBreak: false } : null;
 
   function handleLine(line: string): void {
     let obj: unknown;
@@ -42,7 +51,7 @@ export function createJsonEventStreamHandler(
 function handleCodexEvent(
   obj: unknown,
   onEvent: (ev: AgentEvent) => void,
-  state: { toolUseIds: Set<string>; errorEmitted: boolean },
+  state: CodexState,
 ): boolean {
   if (!isRecord(obj)) return false;
 
@@ -72,6 +81,7 @@ function handleCodexEvent(
     return true;
   }
   if (obj.type === 'turn.started') {
+    state.needsBreak = false;
     onEvent({ type: 'status', label: 'running' });
     return true;
   }
@@ -116,7 +126,15 @@ function handleCodexEvent(
 
     // Agent text message
     if (item.type === 'agent_message' && typeof item.text === 'string') {
-      onEvent({ type: 'text_delta', delta: item.text });
+      if (state.answerFirst && item.text.trim()) {
+        // Keep the fence on its own line in the event log, live UI, history
+        // and copied Markdown. Never invent whitespace inside a text delta.
+        const separator = state.needsBreak && !item.text.startsWith('\n') ? '\n\n' : '';
+        onEvent({ type: 'text_delta', delta: separator + item.text, standalone: true });
+        state.needsBreak = !item.text.endsWith('\n');
+      } else {
+        onEvent({ type: 'text_delta', delta: item.text });
+      }
       return true;
     }
 
