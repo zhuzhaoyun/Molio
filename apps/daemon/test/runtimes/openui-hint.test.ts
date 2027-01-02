@@ -9,11 +9,71 @@ import { RunManager } from '../../src/core/RunManager.js';
 import { ConversationService } from '../../src/core/conversations/service.js';
 import { closeDatabase, listMessages, openDatabase } from '../../src/core/db.js';
 import { runsRoutes } from '../../src/routes/runs.js';
-import { createOpenUIHints } from '../../src/core/runtimes/openui-hint.js';
+import { CLAUDE_CARD_DELIVERY, CODEX_CARD_DELIVERY, createOpenUIHints } from '../../src/core/runtimes/openui-hint.js';
 
 function openUIHint(message: string, history?: ChatMessage[], version?: number) {
   return createOpenUIHints(message, history)?.(version) ?? '';
 }
+
+test('only native Claude v2 gets the compact instructions, once per preference change', t => {
+  const old = process.env.VITE_MOLIO_OPENUI;
+  process.env.VITE_MOLIO_OPENUI = '1';
+  t.after(() => {
+    if (old === undefined) delete process.env.VITE_MOLIO_OPENUI;
+    else process.env.VITE_MOLIO_OPENUI = old;
+  });
+  const first = WIKI_QUERY_DIRECTIVE + '\n为什么结果会不同？';
+  const shared = openUIHint(first, undefined, 2);
+  const codex = createOpenUIHints(first, undefined, CODEX_CARD_DELIVERY)!(2);
+  const next = createOpenUIHints(first, undefined, CLAUDE_CARD_DELIVERY)!;
+  const hint = next(2);
+  assert.equal(hint, CLAUDE_CARD_DELIVERY);
+  assert.ok(Buffer.byteLength(hint) < 0.6 * Buffer.byteLength(shared),
+    'keep the fast path substantially smaller than the generic v2 schema');
+  assert.equal(hint.match(/<system-hint>/g)?.length, 1);
+  assert.equal(hint.match(/独立成段/g)?.length, 1);
+  assert.doesNotMatch(hint, /commentary|Tabs\(/);
+  assert.ok(codex.startsWith(shared));
+  assert.match(codex, /commentary/);
+  assert.doesNotMatch(codex, /独立成段/);
+  assert.equal(next(2), '');
+  assert.equal(next(0), openUIHint(first, undefined, 0));
+  assert.equal(next.isV2(), false);
+  assert.equal(next(2), hint);
+  assert.equal(next.isV2(), true);
+  assert.equal(next(1), openUIHint(first, undefined, 1));
+  assert.equal(next.isV2(), false);
+  assert.equal(createOpenUIHints('普通会话', undefined, CLAUDE_CARD_DELIVERY), undefined);
+});
+
+test('Claude examples use literal card fences and demonstrate a single shared axis', () => {
+  const hint = CLAUDE_CARD_DELIVERY;
+  // Literal language tags matter. A plain JSON fence is ordinary code.
+  const examples = [...hint.matchAll(/^```(\S+)\n([\s\S]*?)\n```$/gm)];
+  assert.deepEqual(examples.map(m => m[1]).sort(), ['openui', 'rule-sandbox']);
+  const card = (name: string) => examples.find(m => m[1] === name)?.[2] ?? '';
+  const graph = JSON.parse(card('rule-sandbox'));
+  assert.equal(graph.kind, 'rule-sandbox');
+  assert.equal(graph.template, 'calculation');
+  assert.equal(graph.version, 1);
+  assert.ok(graph.sources[0].path && graph.sources[0].quote);
+  assert.equal(graph.params.length, 1);
+  assert.equal(graph.views.length, 2);
+  for (const view of graph.views) {
+    assert.equal(view.axis, graph.params[0].id);
+    assert.equal(view.params, undefined, 'avoid introducing extra controls in the simple example');
+    assert.equal(view.steps.length, 1);
+    assert.ok(view.steps[0].args.includes(view.axis));
+  }
+  assert.match(card('openui'), /^root = Col\(.+Source\(.+\n\$\w+ = /);
+  for (const id of ['SegmentedControl', 'Slider', 'Checkbox', 'Flashcard', 'Calculation', 'Source']) {
+    assert.ok(hint.includes(id + '('), id);
+  }
+  assert.match(hint, /\$result/);
+  assert.match(hint, /"condition":/);
+  assert.match(hint, /原文/);
+  assert.match(hint, /单个数值.*静态/);
+});
 
 test('OpenUI defaults on only for a capable client in a KB conversation, unless disabled by deployment', t => {
   const old = process.env.VITE_MOLIO_OPENUI;
@@ -118,6 +178,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const { args, pid, prompt } = JSON.parse(calls.at(-1)!);
     assert.ok(args.includes('--restricted') && !args.includes('--dangerously-skip-permissions'));
     assert.equal(prompt.includes('独立成段'), hint);
+    assert.equal(prompt.includes(CLAUDE_CARD_DELIVERY), hint);
+    if (hint) assert.equal(prompt.match(/【Molio 可用交互】/g)?.length, 1);
     assert.doesNotMatch(prompt, /commentary/);
     const records = manager.getBufferedEvents(id, cursors.get(id))!;
     cursors.set(id, records.at(-1)!.id);
@@ -218,6 +280,9 @@ test('a stream-json runtime taking over a Codex KB thread receives the same enab
   assert.doesNotMatch(enabled, /Tabs\(/);
   // The capability must survive without bringing another runtime's transcript along.
   assert.doesNotMatch(enabled, /上次的卡片|先做一张翻卡/);
+  const native = await prompt(2);
+  assert.ok(native.includes(CLAUDE_CARD_DELIVERY));
+  assert.doesNotMatch(native, /上次的卡片|先做一张翻卡|commentary/);
 });
 
 test('linked charts share the calculation vocabulary and do not select by subject', t => {
