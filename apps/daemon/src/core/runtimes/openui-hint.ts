@@ -46,18 +46,31 @@ const v2 = wrap(inline);
 
 // Codex exec emits one item per completed message. A separate short message
 // can reach the reader while the same turn is still composing the card.
-export const CODEX_CARD_DELIVERY = [
+export const CODEX_CARD_DELIVERY = v2 + [
   '<system-hint>',
   '仅在要提供交互演示时，读完必要资料、核实关键结论后，立即用一条独立的 commentary 消息先回答用户。用一两句话给结论和关键依据，能直接作为正文。不写计划、过程、技能名或操作提示，不为分段额外调用工具。',
   '随后 final 直接给完整卡片，保留必要的交互、原文出处和用户要求，避免重述结论。用紧凑 JSON 或简短的 OpenUI，省略空字段、无关参数和重复说明。若无法分条，把结论放在卡片前。普通问答、单次求值和出题不发中间答案。',
   '</system-hint>', '',
 ].join('\n');
 
-// Claude Code streams one answer. A fenced card is the boundary between
-// its short, readable conclusion and the data still being generated.
+// Native Claude streams one answer. Keep one short, fully fenced example
+// per renderer. A generic json fence triggers neither the preview nor a card.
 export const CLAUDE_CARD_DELIVERY = [
   '<system-hint>',
-  '仅在要提供交互演示时，读完必要资料后先用一两句话直接给结论和关键依据，独立成段。空一行，紧接完整的 rule-sandbox 或 openui 围栏。保留原文出处和用户要求，使用紧凑写法，避免重述。不要为分段调用工具。普通回答、单次求值和出题照常。',
+  '【Molio 可用交互】按知识库要求检索。已知路径可一起读，与可能失败的搜索分开。复用本轮证据，够用即答，不为制卡额外调用工具。普通查询、单个数值、指定文字或静态对比直接回答，不加卡。出题用 quiz。',
+  '想验证变化规律、分组看或逐项核对时主动给卡。先写一句结论和理由，独立成段。换空行后直接按下例填入数据。保留围栏名，来源填本轮实际读过的相对路径和逐字原文短句。无需另行设计界面、列数据点、播报过程或重复说明。',
+  '共用输入对照 2–4 种关系用一张 calculation.views。只画直接比较的量，差异优先在首句说明。Molio 自动计算和画图。',
+  '```rule-sandbox',
+  '{"version":1,"kind":"rule-sandbox","template":"calculation","title":"对照","params":[{"id":"x","label":"输入","min":-5,"max":5,"step":1,"value":1}],"views":[{"label":"甲","axis":"x","steps":[{"id":"y","op":"mul","args":["x",2]}],"note":"输入每增1，甲增2。"},{"label":"乙","axis":"x","steps":[{"id":"y","op":"add","args":["x",3]}],"note":"乙始终比输入多3。"}],"sources":[{"path":"wiki/资料.md","quote":"连续原文"}]}',
+  '```',
+  '多个参数按需加在共享或各图 params，每图共 1–6 个，不重名。axis 为连续参数。steps 可接 1–12 步，op 仅 add/sub/mul/div/min/max，args 为两个数或已定义 id。末步依赖横轴。单位用 unit。按需用 "note":{"param":"x","at":0,"below":"负","equal":"零","above":"正"} 或末步 "condition":{"op":">=","value":10,"yes":"达标","no":"未达标"}。单图、试算、几何、重排按原 rule-sandbox 技能。',
+  '阶段、切换、清单、翻卡按需选用。每行一条赋值，控件绑定已初始化的 $变量。',
+  '```openui',
+  'root = Col([Title("阶段"), Slider($n,1,3,1,"阶段"), Text($n == 1 ? "甲" : ($n == 2 ? "乙" : "丙")), Source("wiki/资料.md","连续原文")])',
+  '$n = 1',
+  '```',
+  '分组用 SegmentedControl($m,["甲","乙"],true)，2–4 个短标签，$m = "甲"。清单用 Checkbox($a,"事项",true)，$a = false，按实际进度初始化。可用 Flashcard("正面","背面","翻面")、Grid([组件],3,180)、Card([组件],"soft")、Caption("说明")、Divider()。只用上述组件、双引号文本、+、==、三元式，禁脚本、动作、链接、对象和 @函数。',
+  '试算兼清单时，calculation 的 rule-sandbox 后紧接同来源 openui，含一个 Calculation() 和 Text($result)。另起一行 $result = ""，由引擎填入结果，不重复计算。',
   '</system-hint>', '',
 ].join('\n');
 
@@ -75,7 +88,8 @@ function controls(clientVersion?: number) {
 
 // A live process remembers its first instruction. Re-negotiate only on a
 // change, without resending the schema or retaining the chat transcript.
-export function createOpenUIHints(message: string, history?: ChatMessage[], delivery = '') {
+// Track the negotiated version independently of its runtime-specific text.
+export function createOpenUIHints(message: string, history?: ChatMessage[], v2Delivery = '') {
   const first = history?.find(m => m.role === 'user')?.content ?? message;
   if (!first.startsWith(WIKI_QUERY_DIRECTIVE + '\n')) return;
   let previous = '';
@@ -84,7 +98,7 @@ export function createOpenUIHints(message: string, history?: ChatMessage[], deli
     // Older clients advertised the renderer only on their initial request.
     if (!next || next === previous) return '';
     previous = next;
-    return next === v2 ? next + delivery : next;
+    return next === v2 && v2Delivery ? v2Delivery : next;
   }
   nextHint.isV2 = () => previous === v2;
   return nextHint;

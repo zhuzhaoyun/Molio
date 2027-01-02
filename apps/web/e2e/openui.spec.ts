@@ -864,6 +864,28 @@ test('linked graphs accept unnamed intermediate products and keep source checks 
   await expect(card.getByTestId('source-status')).toHaveAttribute('data-status', 'unconfirmed');
 });
 
+test('a unit on each view stays with its output through a shared crossing and a view switch', async ({ page }) => {
+  const spec = {
+    ...graphSet, params: [{ id: 'x', label: '时间', min: 0, max: 10, step: 1, value: 4, unit: '分钟' }],
+    views: [
+      { label: '甲', axis: 'x', unit: '升', steps: [
+        { id: 'm', op: 'mul', args: ['x', 2] }, { id: 'y', op: 'add', args: ['m', 16] },
+      ], note: { param: 'x', at: 4, below: '甲多', equal: '水量相同', above: '乙多' } },
+      { label: '乙', axis: 'x', unit: '升', steps: [{ id: 'y', op: 'mul', args: ['x', 6] }] },
+    ],
+  };
+  await ask(page, '四分钟后水量相同。\n\n' + graphFence(spec), true);
+  const card = page.getByTestId('sandbox-views');
+  const values = card.getByTestId('sandbox-view-readings').locator('dd');
+  await expect(values).toHaveText(['甲 = 24升', '乙 = 24升']);
+  await expect(card).toContainText('水量相同');
+  await card.getByTestId('sandbox-trend-axis').press('ArrowRight');
+  await expect(card).toContainText('乙多');
+  await card.getByRole('radio').last().click();
+  await expect(values).toHaveText(['甲 = 26升', '乙 = 30升']);
+  await expect(page.getByTestId('user-message')).toHaveCount(1);
+});
+
 test('a live preference change preserves shared inputs without sending a turn, and applies to regenerate', async ({ page, context }) => {
   const requests: string[] = [];
   page.on('request', req => {

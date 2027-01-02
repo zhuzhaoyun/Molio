@@ -66,7 +66,7 @@ function normalizeViews(raw: unknown): CalculationViews | null {
   if (!Array.isArray(common) || common.length > 6) return null;
   const models: CalculationSandbox[] = [], views: View[] = [];
   for (const view of raw.views) {
-    if (!record(view) || !only(view, ['label', 'axis', 'params', 'steps', 'yRange', 'note']) ||
+    if (!record(view) || !only(view, ['label', 'axis', 'params', 'steps', 'yRange', 'note', 'unit']) ||
         typeof view.label !== 'string' || !view.label.trim() || view.label.length > 40 ||
         view.label.trim() !== view.label || views.some(v => v.label === view.label) ||
         (view.yRange !== undefined && !range(view.yRange))) return null;
@@ -79,6 +79,13 @@ function normalizeViews(raw: unknown): CalculationViews | null {
       record(step) && step.label === undefined
         ? { ...step, label: i === all.length - 1 ? view.label : step.id }
         : step);
+    // A unit on the series describes its plotted output. Normalize it before
+    // validation and saving, without changing the inputs or intermediate steps.
+    if (view.unit !== undefined) {
+      const last = steps.at(-1);
+      if (!record(last) || (last.unit !== undefined && last.unit !== view.unit)) return null;
+      steps[steps.length - 1] = { ...last, unit: view.unit };
+    }
     // Validate each projection exactly like a standalone calculator, including
     // the ID namespace, step ordering, finite ranges, options and sources.
     const parsed = parseRuleSandbox(JSON.stringify({
