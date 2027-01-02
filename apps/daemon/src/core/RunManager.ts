@@ -34,7 +34,7 @@ import {
   StderrLineBuffer,
   type StderrBuffer,
 } from './runtimes/stderr.js';
-import { createOpenUIHints } from './runtimes/openui-hint.js';
+import { CLAUDE_CARD_DELIVERY, CODEX_CARD_DELIVERY, createOpenUIHints } from './runtimes/openui-hint.js';
 import { agentErrorHint } from './runtimes/error-hints.js';
 import { checkShimArgs, FILE_PROPOSAL_HINT } from './runtimes/file-policy.js';
 import {
@@ -46,7 +46,6 @@ import { getAiPermissionMode } from './config.js';
 import { killAgentProcessTree } from './runtimes/kill-tree.js';
 import { resolveClaudeModels } from './runtimes/claude-models.js';
 import { createClaudeStreamHandler } from './streams/claude-stream.js';
-import { createCodexStreamHandler } from './streams/codex-stream.js';
 import { createJsonEventStreamHandler } from './streams/json-event-stream.js';
 import { AcpPool, type AcpSpawnSpec, type PoolEntry } from './streams/acp-pool.js';
 import { formatAcpInitFailure } from './acp-errors.js';
@@ -687,6 +686,17 @@ export class RunManager {
         args.push('--ephemeral');
       }
     }
+    // Only native Claude Code can supply partials alongside complete blocks.
+    // Its process survives toggles (0 → 2), so negotiate the transport once
+    // and check the current preference again when reading each response.
+    const nativeClaude = def.id === 'claude' && (opts.openUIVersion === 2 || opts.openUIVersion === 0)
+      && !/^openclaude(?:\.|$)/i.test(path.basename(result.binary));
+    const delivery = nativeClaude ? CLAUDE_CARD_DELIVERY : def.id === 'codex' ? CODEX_CARD_DELIVERY : '';
+    const nextHint = def.promptViaStdin && opts.cwd && opts.conversationId
+      ? createOpenUIHints(opts.message, opts.history, delivery) : undefined;
+    const controls = nextHint?.(opts.openUIVersion) ?? '';
+    const answerFirst = controls && delivery ? nextHint?.isV2 : undefined;
+    if (nativeClaude && answerFirst) args.push('--include-partial-messages');
     const isCmd = needsShellOnWindows(result.binary);
     if (isCmd) checkShimArgs([result.binary, ...args]);
 
@@ -898,10 +908,8 @@ export class RunManager {
     // CLI knows which runtime it is running as inside Molio.
     // FILE_PROPOSAL_HINT 只在「只读 + 挂库会话」注入（设计稿 §5.3）。
     if (def.promptViaStdin && child.stdin) {
-      const nextHint = opts.cwd && opts.conversationId
-        ? createOpenUIHints(opts.message, opts.history) : undefined;
       const runtimeHint = buildRuntimeHint(def)
-        + (nextHint?.(opts.openUIVersion) ?? '')
+        + controls
         + (permissionMode === 'readonly' && opts.cwd && opts.conversationId ? FILE_PROPOSAL_HINT : '');
       const prompt = this.composePrompt(runtimeHint + opts.message, opts.history, opts.agentId);
       if (def.promptInputFormat === 'stream-json') {
@@ -985,7 +993,7 @@ export class RunManager {
         run.activityWatcher = watcher;
         watcher.start();
       }
-    });
+    }, answerFirst);
 
     child.stdout?.on('data', (chunk: string) => {
       parser.feed(chunk);
@@ -2018,13 +2026,14 @@ export class RunManager {
   private selectParser(
     def: RuntimeAgentDef,
     onEvent: (ev: AgentEvent) => void,
+    answerFirst?: () => boolean,
   ): StreamHandler {
     if (def.streamFormat === 'claude-stream-json') {
-      return createClaudeStreamHandler(onEvent);
+      return createClaudeStreamHandler(onEvent, answerFirst);
     }
     if (def.streamFormat === 'json-event-stream') {
       // Use multi-kind dispatcher for all json-event-stream agents
-      return createJsonEventStreamHandler(def.eventParser ?? 'unknown', onEvent);
+      return createJsonEventStreamHandler(def.eventParser ?? 'unknown', onEvent, answerFirst?.() ?? false);
     }
     // Plain text or unrecognized format — pass through as raw
     return createJsonlParser((line: string) => {

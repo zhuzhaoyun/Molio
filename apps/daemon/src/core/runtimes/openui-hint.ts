@@ -34,7 +34,7 @@ const panel = [
 const inline = [
   '独立 openui 卡片优先用 Source("实际来源路径","本次读到的原文短句")，取自本轮成功读取的内容。引文取连续的一小段，不改写，不加省略号。只有核实读到全文才可单用路径。',
   '图文联动优先规则。需要在共用输入下对照 2–4 种关系才能解释现象，或用户要来回看图时，即使没说“画图”，也用 calculation.views。只输出一个 rule-sandbox JSON 围栏，不附 openui 围栏。Molio 自动生成切换栏、曲线、实时公式、读数、联动说明和出处。单条曲线仍按原技能。',
-  '按实际问题替换示例数据，用紧凑 JSON，省掉空数组和无关参数。来源用本次读过的准确路径和原文短句。示例',
+  '按实际问题替换示例数据，用紧凑 JSON，省掉空数组和无关参数。每步写 id、label、op、args。label 写量名，单位另写 unit。来源用本次读过的准确路径和原文短句。示例',
   '{"version":1,"kind":"rule-sandbox","template":"calculation","title":"关系探索","params":[{"id":"x","label":"x","min":-6,"max":6,"step":0.1,"value":1}],"views":[{"label":"甲","axis":"x","params":[{"id":"k","label":"k","min":-5,"max":5,"step":0.5,"value":2}],"steps":[{"id":"out","label":"y","op":"mul","args":["k","x"]}],"note":{"param":"k","at":0,"below":"向右下降","equal":"水平","above":"向右上升"}},{"label":"乙","axis":"x","steps":[{"id":"out","label":"y","op":"add","args":["x",3]}],"note":"向右移动一格，读数增加一格。"}],"sources":[{"path":"wiki/资料名.md","quote":"原文短句"}]}',
   '顶层 params 放跨图共用的参数，视图 params 各自记忆，可跨图同名，不与顶层重名。axis 为连续参数 id。每图共 1–6 个参数，单位用 unit。steps 为 1–12 个二元运算，op 只用 add/sub/mul/div/min/max，args 只放两个数或已定义 id。最后一步依赖横轴，决定曲线和读数。顶层不放 steps、layout。',
   '每图 note 用一句简明说明。若性质随一个参数变化，按示例用 param 和数值 at 分别给出低于、等于、高于该值时的短句。不要写代码。若要按计算结果判定，在最后一步加 "condition":{"op":">=","value":10,"yes":"达标","no":"未达标"}，按资料替换，禁止枚举或手算。',
@@ -43,6 +43,24 @@ const inline = [
 const wrap = (graphs: string[]) => [...common, ...graphs, '</system-hint>', ''].join('\n');
 const v1 = wrap(panel);
 const v2 = wrap(inline);
+
+// Codex exec emits one item per completed message. A separate short message
+// can reach the reader while the same turn is still composing the card.
+export const CODEX_CARD_DELIVERY = [
+  '<system-hint>',
+  '仅在要提供交互演示时，读完必要资料、核实关键结论后，立即用一条独立的 commentary 消息先回答用户。用一两句话给结论和关键依据，能直接作为正文。不写计划、过程、技能名或操作提示，不为分段额外调用工具。',
+  '随后 final 直接给完整卡片，保留必要的交互、原文出处和用户要求，避免重述结论。用紧凑 JSON 或简短的 OpenUI，省略空字段、无关参数和重复说明。若无法分条，把结论放在卡片前。普通问答、单次求值和出题不发中间答案。',
+  '</system-hint>', '',
+].join('\n');
+
+// Claude Code streams one answer. A fenced card is the boundary between
+// its short, readable conclusion and the data still being generated.
+export const CLAUDE_CARD_DELIVERY = [
+  '<system-hint>',
+  '仅在要提供交互演示时，读完必要资料后先用一两句话直接给结论和关键依据，独立成段。空一行，紧接完整的 rule-sandbox 或 openui 围栏。保留原文出处和用户要求，使用紧凑写法，避免重述。不要为分段调用工具。普通回答、单次求值和出题照常。',
+  '</system-hint>', '',
+].join('\n');
+
 const disabled = [
   '<system-hint>',
   '动态交互已关闭，不要生成 openui 围栏或 calculation.views。原有单项 rule-sandbox 和 quiz 仍可用。需要对照多图、勾选或翻卡时，用文字、表格或普通列表直接回答，不要声称可以操作。除非用户明确要求代码，不要用 HTML、脚本或源码代替交互。',
@@ -57,15 +75,17 @@ function controls(clientVersion?: number) {
 
 // A live process remembers its first instruction. Re-negotiate only on a
 // change, without resending the schema or retaining the chat transcript.
-export function createOpenUIHints(message: string, history?: ChatMessage[]) {
+export function createOpenUIHints(message: string, history?: ChatMessage[], delivery = '') {
   const first = history?.find(m => m.role === 'user')?.content ?? message;
   if (!first.startsWith(WIKI_QUERY_DIRECTIVE + '\n')) return;
   let previous = '';
-  return (clientVersion?: number) => {
+  function nextHint(clientVersion?: number) {
     const next = controls(clientVersion);
     // Older clients advertised the renderer only on their initial request.
     if (!next || next === previous) return '';
     previous = next;
-    return next;
-  };
+    return next === v2 ? next + delivery : next;
+  }
+  nextHint.isV2 = () => previous === v2;
+  return nextHint;
 }

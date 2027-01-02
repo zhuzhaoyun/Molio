@@ -3,12 +3,23 @@
 // 判定依据：消息里最终有多少个工具（finalTools）；某段文本到达时若已完成
 // 全部工具（done >= finalTools），它就是最后一个工具之后产出的最终答案，
 // 否则是执行过程中的自言自语（进工作块的过程流）。
+import { isAnswerPreviewText } from '@molio/contracts';
 import type { ChatMessage } from '../hooks/useChatCore';
 
 /** 一段实时文本增量 + 到达时已完成的工具数（work-block 叙事交错的插入锚点）。 */
 export interface MessageSegment {
+  /** Complete message boundary from the runtime, not an end-of-turn signal. */
+  standalone?: true;
   text: string;
   done: number;
+}
+
+/** A partial message can preview a lead only after the last completed read. */
+export function createAnswerPreview(message: ChatMessage, text: string): MessageSegment | undefined {
+  const { tools = [], segments = [] } = message;
+  if (!message.streaming || !isAnswerPreviewText(text) || tools.some(t => t.status === 'running') ||
+      !tools.some(t => t.status === 'done' && !t.isError) || segments.some(s => s.done === tools.length)) return;
+  return { text, done: tools.length };
 }
 
 /** Recover live narration anchors without persisting every text delta. */
@@ -44,9 +55,22 @@ export function splitMessageParts(
   message: ChatMessage,
   rawText: string = message.content,
 ): { processSegs: MessageSegment[]; process: string; answer: string } {
-  // 运行中：最终答案的边界未知，全部进过程流（运行态工作块内渐进展示），正文留空。
+  // A whole paragraph after the last successful read can be displayed while
+  // the card is being generated. Re-evaluate on every tool: if another starts,
+  // the old paragraph goes back to its original place in the work log.
   if (message.streaming) {
-    return { processSegs: message.segments ?? [], process: rawText, answer: '' };
+    const { segments = [], tools = [] } = message;
+    if (rawText === message.content && message.answerPreview?.done === tools.length) {
+      return { processSegs: segments, process: rawText, answer: message.answerPreview.text };
+    }
+    const lead = rawText === message.content && tools.length > 0 && segments.at(-1)?.standalone
+      ? segments.find(s => s.done === tools.length) : undefined;
+    if (lead?.standalone && isAnswerPreviewText(lead.text) &&
+        tools.some(t => t.status === 'done' && !t.isError)) {
+      const processSegs = segments.filter(s => s !== lead);
+      return { processSegs, process: processSegs.map(s => s.text).join(''), answer: lead.text };
+    }
+    return { processSegs: segments, process: rawText, answer: '' };
   }
 
   const finalTools = message.tools?.length ?? 0;

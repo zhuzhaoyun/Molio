@@ -15,6 +15,13 @@ export type Segment =
   | { type: 'quiz'; raw: string; complete: boolean }
   | { type: 'sandbox'; raw: string; complete: boolean };
 
+export const MAX_ANSWER_PREVIEW_CHARS = 512;
+
+/** A short prose lead, never a fenced block or raw card data. */
+export function isAnswerPreviewText(text: string): boolean {
+  return text.length <= MAX_ANSWER_PREVIEW_CHARS && !!text.trim() && !/```|~~~|^\s*[\[{<]/.test(text);
+}
+
 /** 一段围栏及其在原文中的位置。 */
 interface Fence {
   /** 语言名（围栏后紧跟的标识）；无语言名时是空串。 */

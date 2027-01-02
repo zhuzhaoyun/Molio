@@ -69,7 +69,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     (t) => t.name === 'AskUserQuestion' || t.name === 'ask_user_question'
   );
   // 正文只显示最终答案（最后一个工具之后的文本）；执行中的叙事进工作块过程流。
-  // 运行中（streaming）拆分为 { process: 全文, answer: '' } —— 全部文本在工作卡片内渐进。
+  // 流式阶段仅提前展示已完整送达的短答，卡片仍走原有的校验与挂载流程。
   const { processSegs, process, answer } = useMemo(() => splitMessageParts(message), [message]);
   const live = useMemo(() => detachOpenUI(process), [process]);
   const displayAnswer = hasAskUserQuestion ? suppressAskUserQuestionFallback(answer) : answer;
@@ -141,7 +141,10 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
   // The selector may arrive before Calculation(). Do not briefly mount it as
   // a second, independent control while the active graph is already usable.
   const pendingPanel = message.streaming && live.pending && processGraphs.length > 0;
-  const visibleSegments = processGraphs.length ? [...processGraphs, ...segments] : segments;
+  // A live answer precedes its graph. Earlier graphs in a finished work log
+  // still precede the final answer as before.
+  const visibleSegments = !processGraphs.length ? segments : message.streaming
+    ? [...segments, ...processGraphs] : [...processGraphs, ...segments];
   let graphIndex = 0;
   const toolItems = useMemo(
     () => groupTools(message.tools || []),
@@ -174,6 +177,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
           toolItems={workItems}
           processText={displayProcess}
           processSegments={displayProcessSegs}
+          showingAnswer={!!message.streaming && !!final.text.trim()}
           isLast={isLast}
           onAnswerToolUse={onAnswerToolUse}
           onSubmitForm={onSubmitForm}

@@ -168,7 +168,7 @@ export type {
 } from './quiz.js';
 
 export { WIKI_QUERY_DIRECTIVE } from './kbQuery.js';
-export { scanFences, splitContent, stripQuizFences } from './messageSegments.js';
+export { isAnswerPreviewText, MAX_ANSWER_PREVIEW_CHARS, scanFences, splitContent, stripQuizFences } from './messageSegments.js';
 export type { Segment } from './messageSegments.js';
 
 export type {

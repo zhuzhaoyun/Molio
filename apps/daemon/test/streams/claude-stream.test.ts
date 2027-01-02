@@ -17,6 +17,106 @@ function feedLines(handler: { feed: (chunk: string) => void }, ...lines: string[
   handler.feed(lines.join('\n') + '\n');
 }
 
+describe('Claude Code card delivery', () => {
+  function session() {
+    const { events, onEvent } = collectEvents();
+    const handler = createClaudeStreamHandler(onEvent, () => true);
+    function send(frame: object) { feedLines(handler, JSON.stringify(frame)); }
+    function stream(event: object) { send({ type: 'stream_event', event }); }
+    function start() {
+      stream({ type: 'message_start', message: { id: 'm' } });
+      stream({ type: 'content_block_start', index: 0, content_block: { type: 'text' } });
+    }
+    function chunk(text: string) {
+      stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+    }
+    function complete(text: string) {
+      send({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text }] } });
+      stream({ type: 'content_block_stop', index: 0 });
+      send({ type: 'result' });
+    }
+    return { send, stream, start, chunk, complete, events };
+  }
+
+  it('shows the conclusion only once the card opener is unambiguous, keeping the original bytes', () => {
+    const { events, start, chunk, complete } = session();
+    const lead = '**同样的路程，速度翻倍，用时减半。**';
+    for (const kind of ['openui', 'rule-sandbox']) {
+      events.length = 0;
+      start();
+      const opener = '\r\n\r\n```' + kind;
+      for (const char of lead + opener) chunk(char);
+      assert.equal(events.length, 0);
+      chunk('\r\n');
+      assert.deepEqual(events, [{ type: 'answer_preview', text: lead }]);
+      chunk('内容');
+      assert.equal(events.length, 1, 'no partial protocol text in the work log');
+      chunk('\n```');
+      const rest = opener + '\r\n内容\n```';
+      complete(lead + rest);
+      assert.deepEqual(events.filter(e => e.type === 'text_delta'), [
+        { type: 'text_delta', delta: lead, standalone: true },
+        { type: 'text_delta', delta: rest, standalone: true },
+      ]);
+      assert.equal(events.filter(e => e.type === 'turn_end').length, 1);
+    }
+  });
+
+  it('a native retry after an interrupted card commits only the replacement answer', () => {
+    const { events, start, chunk, stream, send, complete } = session();
+    const card = '\n\n```openui\nroot = Col([])\n```';
+    start();
+    chunk('第一遍。' + card.slice(0, -6));
+    stream({ type: 'content_block_stop', index: 0 });
+    stream({ type: 'message_stop' });
+    send({ type: 'system', subtype: 'api_retry', attempt: 1 });
+    start();
+    chunk('新结论。' + card);
+    complete('新结论。' + card);
+    const text = events.filter(e => e.type === 'text_delta').map(e => e.delta).join('');
+    assert.equal(text, '新结论。' + card);
+    assert.equal(events.filter(e => e.type === 'turn_end').length, 1);
+  });
+
+  it('a non-streaming fallback waits for the authoritative result and ends the turn only once', () => {
+    const { events, start, chunk, stream, send } = session();
+    start();
+    chunk('未完成的初稿。\n\n```openui\nroot = ');
+    stream({ type: 'content_block_stop', index: 0 });
+    stream({ type: 'message_stop' });
+    // Native Claude Code may recover with a complete message carrying
+    // stop_reason, without an intervening api_retry or message_start.
+    send({ type: 'assistant', message: { id: 'new', content: [{ type: 'text', text: '完整答复。' }], stop_reason: 'end_turn' } });
+    assert.equal(events.filter(e => e.type === 'turn_end').length, 0);
+    send({ type: 'result' });
+    assert.equal(events.filter(e => e.type === 'turn_end').length, 1);
+    assert.deepEqual(events.filter(e => e.type === 'text_delta'), [{ type: 'text_delta', delta: '完整答复。' }]);
+  });
+
+  it('preserves ordinary replies, quizzes and code without announcing a card', () => {
+    for (const text of ['回答。\n\n后续段落。', '题目\n```quiz\n{}', '示例\n```openui-example\n...',
+      '```openui\nroot = Col([])', '示例\n```js\n```rule-sandbox\n{}', '字'.repeat(513) + '\n```openui\n..']) {
+      const { start, chunk, complete, events } = session();
+      start();
+      chunk(text);
+      assert.equal(events.length, 0);
+      complete(text);
+      assert.deepEqual(events.filter(e => e.type === 'text_delta'), [{ type: 'text_delta', delta: text }]);
+    }
+  });
+
+  it('handles the native assistant tool wrapper before block_stop without duplicating Read', () => {
+    const { stream, send, events } = session();
+    const tool = { type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'test.md' } };
+    stream({ type: 'message_start', message: { id: 'r' } });
+    stream({ type: 'content_block_start', index: 0, content_block: { ...tool, input: {} } });
+    stream({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(tool.input) } });
+    send({ type: 'assistant', message: { id: 'r', content: [tool] } });
+    stream({ type: 'content_block_stop', index: 0 });
+    assert.deepEqual(events, [tool]);
+  });
+});
+
 describe('Claude stream handler', () => {
   describe('system init event', () => {
     it('should emit status event with model on system/init', () => {

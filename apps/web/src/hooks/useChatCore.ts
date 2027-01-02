@@ -14,6 +14,7 @@ import { api } from '../api/client';
 import { subscribeToRun } from '../api/sse';
 import { ACP_MODELS_UPDATED_EVENT, type AcpModelsUpdatedDetail } from './useAgents';
 import { messageSelectionStore } from '../stores/messageSelectionStore';
+import { createAnswerPreview, type MessageSegment } from '../utils/messageText';
 import { buildIdleFallbackMessage } from './idleTimeoutMessage';
 
 export interface ToolEvent extends ContractToolEvent {
@@ -34,7 +35,9 @@ export interface ChatMessage {
   tools?: ToolEvent[];
   /** 文本分段：每段记录到达时已完成的（非 running）工具数。完成后据此区分
    *  「过程叙事」（done < 最终工具数，进工作块）与「最终答案」（其余，进正文）。 */
-  segments?: { text: string; done: number }[];
+  segments?: MessageSegment[];
+  /** A transient paragraph while a card streams. Never part of the transcript. */
+  answerPreview?: MessageSegment;
   streaming?: boolean;
   /** Only a live, successful turn can advance the first-run guide. */
   turnSucceeded?: boolean;
@@ -752,7 +755,7 @@ export function useChatCore(options: UseChatCoreOptions) {
     // 排队消息作废（设计 §6）：停止时把 queued 消息一并从会话移除，避免残留「排队中」徽标。
     const messages = prev.messages
       .filter((msg) => !msg.queued)
-      .map((msg) => (msg.streaming ? { ...msg, streaming: false, reconciling: undefined } : msg));
+      .map((msg) => (msg.streaming ? { ...keepStoppedPreview(msg), streaming: false, reconciling: undefined } : msg));
     const next = { ...prev, messages, isRunning: false, runId: null, runAgentId: null, activity: null, pendingQueue: [] };
     stateRef.current = next;
     setState(next);
@@ -853,6 +856,14 @@ function clearRepairing(msg: ChatMessage): ChatMessage {
   return msg.repairing === undefined ? msg : { ...msg, repairing: undefined };
 }
 
+// Keep the visible paragraph locally on an explicit stop. A retry or failed
+// provider must never turn an unconfirmed draft into a completed answer.
+function keepStoppedPreview(msg: ChatMessage): ChatMessage {
+  const preview = msg.answerPreview;
+  if (!preview) return msg;
+  return { ...msg, answerPreview: undefined, content: msg.content + preview.text, segments: [...(msg.segments ?? []), preview] };
+}
+
 function updateWithEvent(
   prev: ChatState,
   assistantId: string,
@@ -867,7 +878,15 @@ function updateWithEvent(
     if (msg.id !== assistantId) return msg;
     if (msg.reconciling) msg = { ...msg, reconciling: undefined };
 
+    if (msg.answerPreview && (event.type === 'text_delta' || event.type === 'tool_use' ||
+        event.type === 'error' || event.type === 'turn_end' || event.type === 'status')) {
+      msg = event.type === 'status' && event.label === 'canceled'
+        ? keepStoppedPreview(msg) : { ...msg, answerPreview: undefined };
+    }
+
     switch (event.type) {
+      case 'answer_preview':
+        return msg.streaming ? { ...msg, answerPreview: createAnswerPreview(msg, event.text) } : msg;
       case 'text_delta':
         if (!msg.streaming) return msg;
         // First real content arrives — the repair phase is done, drop the
@@ -878,7 +897,11 @@ function updateWithEvent(
           content: msg.content + event.delta,
           segments: [
             ...(msg.segments ?? []),
-            { text: event.delta, done: (msg.tools ?? []).filter((t) => t.status !== 'running').length },
+            {
+              text: event.delta,
+              done: (msg.tools ?? []).filter((t) => t.status !== 'running').length,
+              ...(event.standalone ? { standalone: true as const } : {}),
+            },
           ],
         });
 

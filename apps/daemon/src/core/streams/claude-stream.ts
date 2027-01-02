@@ -1,4 +1,5 @@
 import type { AgentEvent, StreamHandler, UsageInfo } from '@molio/contracts';
+import { isAnswerPreviewText, MAX_ANSWER_PREVIEW_CHARS } from '@molio/contracts';
 import { createJsonlParser } from './jsonl-parser.js';
 
 interface BlockState {
@@ -6,6 +7,54 @@ interface BlockState {
   name?: string;
   id?: string;
   input: string;
+}
+
+// --include-partial-messages adds a second copy of EVERY block, including
+// tool arguments and reasoning. Keep using the complete assistant wrappers
+// for those. Peek at only the first paragraph, never forwarding a half-card
+// or filling the run's replay buffer with one event per token.
+function createCardPreview(onEvent: (ev: AgentEvent) => void) {
+  const limit = MAX_ANSWER_PREVIEW_CHARS + 32; // include the next fence header
+  let prefix: string | undefined;
+  let published: string | undefined;
+
+  function reset() {
+    prefix = published = undefined;
+  }
+
+  function observe(event: Record<string, unknown>) {
+    if (event.type === 'message_start') reset();
+    if (event.type === 'content_block_stop') prefix = undefined;
+    if (event.type === 'content_block_start') {
+      const block = event.content_block as Record<string, unknown> | undefined;
+      prefix = block?.type === 'text' && !published ? '' : undefined;
+    }
+    if (prefix == null || event.type !== 'content_block_delta') return;
+    const delta = event.delta as Record<string, unknown> | undefined;
+    if (delta?.type !== 'text_delta' || typeof delta.text !== 'string') return;
+    const head = prefix + delta.text.slice(0, limit - prefix.length);
+    const fence = head.search(/\r?\n[ \t]*`{3}(?:openui|rule-sandbox)[ \t]*\r?\n/);
+    prefix = fence < 0 && head.length < limit ? head : undefined;
+    if (fence < 0) return;
+    const lead = head.slice(0, fence).trimEnd();
+    if (!isAnswerPreviewText(lead)) return;
+    published = lead;
+    onEvent({ type: 'answer_preview', text: lead });
+  }
+
+  function complete(text: string) {
+    const lead = published;
+    reset();
+    if (!lead || !text.startsWith(lead)) {
+      onEvent({ type: 'text_delta', delta: text });
+    } else {
+      onEvent({ type: 'text_delta', delta: lead, standalone: true });
+      if (text.length > lead.length) {
+        onEvent({ type: 'text_delta', delta: text.slice(lead.length), standalone: true });
+      }
+    }
+  }
+  return { observe, complete, reset };
 }
 
 /**
@@ -60,7 +109,9 @@ function extractResultError(obj: Record<string, unknown>): string {
 
 export function createClaudeStreamHandler(
   onEvent: (ev: AgentEvent) => void,
+  answerFirst?: () => boolean,
 ): StreamHandler {
+  const preview = answerFirst && createCardPreview(onEvent);
   const blocks = new Map<string, BlockState>();
   const streamedToolUseIds = new Set<string>();
   let currentMessageId: string | null = null;
@@ -81,6 +132,7 @@ export function createClaudeStreamHandler(
     // its 30s timeout and chat sit on a silent spinner for minutes.
     // Transient statuses (429/5xx/network) only surface a 'retrying' status.
     if (obj['type'] === 'system' && obj['subtype'] === 'api_retry') {
+      preview?.reset();
       const errorStatus = typeof obj['error_status'] === 'number'
         ? obj['error_status'] as number
         : undefined;
@@ -121,7 +173,9 @@ export function createClaudeStreamHandler(
     }
 
     if (obj['type'] === 'stream_event' && typeof obj['event'] === 'object') {
-      handleStreamEvent(obj['event'] as Record<string, unknown>);
+      const event = obj['event'] as Record<string, unknown>;
+      if (!preview) handleStreamEvent(event);
+      else if (!obj['parent_tool_use_id'] && answerFirst?.()) preview.observe(event);
       return;
     }
 
@@ -147,7 +201,9 @@ export function createClaudeStreamHandler(
             input: b['input'] ?? null,
           });
         } else if (b['type'] === 'text' && typeof b['text'] === 'string') {
-          if (!textStreamed.has(msgId ?? '')) {
+          if (preview && !obj['parent_tool_use_id']) {
+            preview.complete(b['text']);
+          } else if (!textStreamed.has(msgId ?? '')) {
             onEvent({ type: 'text_delta', delta: b['text'] as string });
           }
         } else if (b['type'] === 'thinking' && typeof b['thinking'] === 'string') {
@@ -157,13 +213,10 @@ export function createClaudeStreamHandler(
         }
       }
 
-      // Some agents (e.g. Qwen Code) include stop_reason on the assistant
-      // message block. Emit turn_end here when present. The `result` event
-      // below ALSO emits turn_end unconditionally — that is intentional: a
-      // turn may surface two turn_end events in that case. Every downstream
-      // consumer is idempotent (RunManager.flush, frontend streaming=false,
-      // weixin finish() guard), so duplicates are harmless.
-      if (typeof msg['stop_reason'] === 'string') {
+      // Native partial mode can fall back to a non-streamed message with a
+      // stop_reason after an interrupted block. Only result ends that turn.
+      // Preserve the assistant signal for other clients such as Qwen Code.
+      if (!preview && typeof msg['stop_reason'] === 'string') {
         onEvent({ type: 'turn_end', stopReason: msg['stop_reason'] as string });
       }
       return;
@@ -190,17 +243,14 @@ export function createClaudeStreamHandler(
     }
 
     if (obj['type'] === 'result') {
+      preview?.reset();
       // Handle error results — emit error event instead of usage
       if (obj['is_error'] === true) {
         onEvent({ type: 'error', message: extractResultError(obj) });
         return;
       }
-      // `result` is the terminal signal of a turn — emit turn_end
-      // unconditionally. Real Claude Code streams stop_reason: null on every
-      // assistant block (verified against 2.1.168), so turn_end originates
-      // here exclusively; without this emission the last turn's reply is
-      // never flushed (issue #87). See the assistant branch above for why a
-      // duplicate turn_end is safe.
+      // Native streamed assistant blocks normally have a null stop_reason.
+      // Without this signal the last turn's reply is never flushed (#87).
       onEvent({ type: 'turn_end', stopReason: 'end_turn' });
       onEvent({
         type: 'usage',
