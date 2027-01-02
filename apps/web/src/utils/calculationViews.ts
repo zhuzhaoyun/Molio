@@ -71,12 +71,19 @@ function normalizeViews(raw: unknown): CalculationViews | null {
         view.label.trim() !== view.label || views.some(v => v.label === view.label) ||
         (view.yRange !== undefined && !range(view.yRange))) return null;
     const local = view.params === undefined ? [] : view.params;
-    if (!Array.isArray(local) || common.length + local.length > 6) return null;
+    if (!Array.isArray(local) || common.length + local.length > 6 || !Array.isArray(view.steps)) return null;
+    // A graph expands intermediate expressions and already names the plotted
+    // series. Fill only omitted display names, leaving every operand and any
+    // explicitly supplied (even invalid) label to the shared validator.
+    const steps = view.steps.map((step, i, all) =>
+      record(step) && step.label === undefined
+        ? { ...step, label: i === all.length - 1 ? view.label : step.id }
+        : step);
     // Validate each projection exactly like a standalone calculator, including
     // the ID namespace, step ordering, finite ranges, options and sources.
     const parsed = parseRuleSandbox(JSON.stringify({
       version: 1, kind: 'rule-sandbox', template: 'calculation', title: raw.title,
-      params: [...common, ...local], steps: view.steps, sources: raw.sources,
+      params: [...common, ...local], steps, sources: raw.sources,
     }));
     if (!parsed.ok || parsed.sandbox.template !== 'calculation') return null;
     const model = parsed.sandbox;

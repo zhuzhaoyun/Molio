@@ -3,12 +3,15 @@
 // 判定依据：消息里最终有多少个工具（finalTools）；某段文本到达时若已完成
 // 全部工具（done >= finalTools），它就是最后一个工具之后产出的最终答案，
 // 否则是执行过程中的自言自语（进工作块的过程流）。
+import { isAnswerPreviewText } from '@molio/contracts';
 import type { ChatMessage } from '../hooks/useChatCore';
 
 /** 一段实时文本增量 + 到达时已完成的工具数（work-block 叙事交错的插入锚点）。 */
 export interface MessageSegment {
   /** Complete message boundary from the runtime, not an end-of-turn signal. */
   standalone?: true;
+  /** Replaced by the confirmed block or withdrawn if the provider retries. */
+  preview?: true;
   text: string;
   done: number;
 }
@@ -53,8 +56,7 @@ export function splitMessageParts(
     const { segments = [], tools = [] } = message;
     const lead = rawText === message.content && tools.length > 0 && segments.at(-1)?.standalone
       ? segments.find(s => s.done === tools.length) : undefined;
-    if (lead?.standalone && lead.text.length <= 512 && lead.text.trim() &&
-        !/```|~~~|^\s*[\[{<]/.test(lead.text) &&
+    if (lead?.standalone && isAnswerPreviewText(lead.text) &&
         tools.some(t => t.status === 'done' && !t.isError)) {
       const processSegs = segments.filter(s => s !== lead);
       return { processSegs, process: processSegs.map(s => s.text).join(''), answer: lead.text };

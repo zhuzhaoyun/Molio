@@ -22,6 +22,35 @@ const sample = {
 };
 const group = parseViews(sample)!;
 
+test('an unnamed internal expression can be expanded but cannot bypass graph validation', () => {
+  const intermediate = { id: 'part', op: 'mul', args: ['x', 3] };
+  const output = { id: 'net', label: '差值', op: 'sub', args: ['part', 'x'] };
+  const graph = (...steps: unknown[]) => ({ ...sample, views: [sample.views[0], { label: '相差', axis: 'x', steps }] });
+  const result = parseViews(graph(intermediate, output));
+  assert(result);
+  const model = result.models[1];
+  assert.equal(viewFormula(model, x, { x: 1 }), '差值 = 3 × 水平位置 − 水平位置');
+  assert.equal(calculate(model, { x: 4 }).at(-1)?.result?.toNumber(), 8);
+  assert.deepEqual(parseViews(result.spec), result);
+  assert(!('label' in intermediate));
+  for (const change of [{ label: '' }, { label: null }, { label: 1 }, { op: 'eval' }, { id: '__proto__' },
+    { args: ['part', 'x'] }, { args: ['net', 'x'] }]) {
+    assert.equal(parseViews(graph({ ...intermediate, ...change }, output)), null);
+  }
+  assert.equal(parseViews({ ...graph(intermediate, output), sources: [{ path: '../external.md' }] }), null);
+});
+
+test('a missing output name uses the validated view label, never its identifier or an invented quantity', () => {
+  const steps = [{ id: 's', op: 'mul', args: ['x', 6] }];
+  const graph = { ...sample, views: [sample.views[0], { label: '乙箱', axis: 'x', steps }] };
+  const linked = parseViews(graph);
+  assert(linked);
+  assert.equal(linked.models[1].steps[0].label, '乙箱');
+  assert.equal(viewFormula(linked.models[1], x, { x: 2 }), '乙箱 = 6 × 水平位置');
+  assert.deepEqual(parseViews(linked.spec), linked);
+  assert(!parseRuleSandbox(JSON.stringify({ ...sample, views: undefined, steps })).ok);
+});
+
 test('shared inputs move across graphs, while equal local names never leak between views', () => {
   assert(group);
   assert.equal(parseRuleSandbox(JSON.stringify(sample)).ok, false);

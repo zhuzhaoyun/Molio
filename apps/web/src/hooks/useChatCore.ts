@@ -868,24 +868,35 @@ function updateWithEvent(
     if (msg.id !== assistantId) return msg;
     if (msg.reconciling) msg = { ...msg, reconciling: undefined };
 
+    // A preview is the last visible segment only until a real block arrives.
+    // A failed generation may restart with entirely different text. Keep a
+    // user-stopped preview readable, but never append a retry to the draft.
+    const last = msg.segments?.at(-1);
+    if (msg.streaming && last?.preview && (event.type === 'answer_preview' || event.type === 'text_delta' ||
+        event.type === 'tool_use' || event.type === 'error' || event.type === 'turn_end' ||
+        (event.type === 'status' && event.label === 'retrying'))) {
+      msg = { ...msg, content: msg.content.slice(0, -last.text.length), segments: msg.segments!.slice(0, -1) };
+    }
+
     switch (event.type) {
-      case 'text_delta':
+      case 'answer_preview':
+      case 'text_delta': {
         if (!msg.streaming) return msg;
+        const text = event.type === 'answer_preview' ? event.text : event.delta;
+        if (!text) return msg;
+        const segment: MessageSegment = { text, done: (msg.tools ?? []).filter(t => t.status !== 'running').length };
+        if (event.type === 'answer_preview') {
+          segment.preview = true;
+          segment.standalone = true;
+        } else if (event.standalone) segment.standalone = true;
         // First real content arrives — the repair phase is done, drop the
         // transient status line so it doesn't linger in the saved message.
-        // 同时记录分段：done = 当前已完成的工具数，完成后据此区分叙事与最终答案。
         return clearRepairing({
           ...msg,
-          content: msg.content + event.delta,
-          segments: [
-            ...(msg.segments ?? []),
-            {
-              text: event.delta,
-              done: (msg.tools ?? []).filter((t) => t.status !== 'running').length,
-              ...(event.standalone ? { standalone: true as const } : {}),
-            },
-          ],
+          content: msg.content + text,
+          segments: [...(msg.segments ?? []), segment],
         });
+      }
 
       case 'thinking_delta':
         if (!msg.streaming) return msg;

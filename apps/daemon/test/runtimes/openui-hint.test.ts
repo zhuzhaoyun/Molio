@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { WIKI_QUERY_DIRECTIVE, type ChatMessage } from '@molio/contracts';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { WIKI_QUERY_DIRECTIVE, type AgentEvent, type ChatMessage } from '@molio/contracts';
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -74,6 +74,82 @@ function fixture(t: TestContext, multiTurn = false) {
   });
   return { manager, cwd };
 }
+
+test('Claude Code uses native partials in a capable KB process and respects live opt-out and re-enable', async t => {
+  const { cwd, manager } = fixture(t, true);
+  const lead = '两条路线用时不同。';
+  const text = lead + '\n\n```openui\nroot = Col([Title("路线")])\n```';
+  const cli = join(cwd, process.platform === 'win32' ? 'claude.cmd' : 'claude.mjs');
+  writeFileSync(join(cwd, 'claude.mjs'), `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+if (process.argv.includes('--version')) { console.log('2.1.357 (Claude Code)'); process.exit(0); }
+const args = process.argv.slice(2);
+const text = ${JSON.stringify(text)};
+function emit(o) { console.log(JSON.stringify(o)); }
+for await (const line of createInterface({ input: process.stdin })) {
+  const prompt = JSON.parse(line).message.content;
+  appendFileSync('calls.jsonl', JSON.stringify({ pid: process.pid, args, prompt }) + '\\n');
+  if (args.includes('--include-partial-messages')) {
+    emit({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+    emit({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text' } } });
+    emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } });
+  }
+  emit({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text }] } });
+  emit({ type: 'result' });
+}
+`, { mode: 0o755 });
+  if (process.platform === 'win32') writeFileSync(cli, '@node "%~dp0claude.mjs" %*\r\n');
+  process.env.CLAUDE_BIN = cli;
+  writeFileSync(join(cwd, 'config.json'), JSON.stringify({ aiPermissionMode: 'readonly' }));
+  const kb = WIKI_QUERY_DIRECTIVE + '\n为什么？';
+  const saved: string[] = [];
+  const start = (message: string, openUIVersion?: 0 | 1 | 2) => manager.createRun({
+    agentId: 'claude', conversationId: 'kb', cwd, message, openUIVersion,
+    onTurnComplete: value => { saved.push(value); },
+  });
+  let count = 0;
+  const cursors = new Map<string, number>();
+  async function check(id: string, expected: boolean, hint = expected) {
+    for (let i = 0; !saved.length && i < 200; i++) await delay(25);
+    assert.deepEqual(saved.splice(0), [text]);
+    const calls = readFileSync(join(cwd, 'calls.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(calls.length, ++count);
+    const { args, pid, prompt } = JSON.parse(calls.at(-1)!);
+    assert.ok(args.includes('--restricted') && !args.includes('--dangerously-skip-permissions'));
+    assert.equal(prompt.includes('独立成段'), hint);
+    assert.doesNotMatch(prompt, /commentary/);
+    const records = manager.getBufferedEvents(id, cursors.get(id))!;
+    cursors.set(id, records.at(-1)!.id);
+    const turn = records.map(e => e.data as AgentEvent);
+    assert.deepEqual(turn.filter(e => e.type === 'answer_preview'), expected ? [{ type: 'answer_preview', text: lead }] : []);
+    const deltas = turn.filter(e => e.type === 'text_delta');
+    assert.deepEqual(deltas.map(e => e.delta), expected ? [lead, text.slice(lead.length)] : [text]);
+    assert.equal(!!deltas.at(-1)?.standalone, expected);
+    return { args, pid };
+  }
+  const id = await start(kb, 2);
+  const first = await check(id, true);
+  assert.ok(first.args.includes('--include-partial-messages'));
+  for (const [version, sendHint] of [[2, false], [0, false], [2, true]] as const) {
+    manager.sendMessage(id, '换一组数据', version);
+    const next = await check(id, version === 2, sendHint);
+    assert.equal(next.pid, first.pid);
+  }
+  const off = await start(kb, 0);
+  const disabled = await check(off, false);
+  manager.sendMessage(off, '重新开启', 2);
+  assert.equal((await check(off, true)).pid, disabled.pid);
+  for (const [message, version, enabled] of [[kb, 1, '1'], [kb, undefined, '1'], ['普通对话', 2, '1'], [kb, 2, '0']] as const) {
+    process.env.VITE_MOLIO_OPENUI = enabled;
+    assert.ok(!(await check(await start(message, version), false)).args.includes('--include-partial-messages'));
+  }
+  const fallback = cli.replace(/claude\.(cmd|mjs)$/, 'openclaude.$1');
+  copyFileSync(cli, fallback);
+  process.env.CLAUDE_BIN = fallback;
+  process.env.VITE_MOLIO_OPENUI = '1';
+  assert.ok(!(await check(await start(kb, 2), false)).args.includes('--include-partial-messages'));
+});
 
 test('a live KB process updates controls once per change without changing stored messages or ordinary chat', async t => {
   const { manager, cwd } = fixture(t, true);
@@ -168,6 +244,7 @@ test('linked charts share the calculation vocabulary and do not select by subjec
   assert.match(compact, /只输出一个 rule-sandbox/);
   assert.match(compact, /单项|单条/);
   assert.match(compact, /普通查询/);
+  assert.match(compact, /每步写 id、label、op、args/);
   assert.match(compact, /不必明说.*拖动/);
   assert.match(compact, /同一输入.*多种关系/);
   assert.match(compact, /单个数值.*静态/);

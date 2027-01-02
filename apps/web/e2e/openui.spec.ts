@@ -842,6 +842,28 @@ const inlineGraph = {
 };
 const graphFence = (spec: unknown) => ['```rule-sandbox', JSON.stringify(spec), '```'].join('\n');
 
+test('linked graphs accept unnamed intermediate products and keep source checks and readings interactive', async ({ page }) => {
+  const spec = {
+    ...graphSet, views: [graphSet.views[0], {
+      label: '差距', axis: 'x', steps: [
+        { id: 'a', op: 'mul', args: ['x', 60] },
+        { id: 'b', op: 'mul', args: ['x', 180] },
+        { id: 'd', op: 'sub', args: ['b', 'a'] },
+      ],
+    }],
+  };
+  await ask(page, '时间越久，两者相差越多。\n\n' + graphFence(spec), true);
+  const card = page.getByTestId('sandbox-views');
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId('assistant-prose')).not.toContainText('rule-sandbox');
+  const reading = card.getByTestId('sandbox-view-readings').locator('dd').last();
+  await expect(reading).toHaveText('差距 = 120');
+  await card.getByTestId('sandbox-trend-axis').press('ArrowRight');
+  await card.getByRole('radio').last().click();
+  await expect(reading).toHaveText('差距 = 180');
+  await expect(card.getByTestId('source-status')).toHaveAttribute('data-status', 'unconfirmed');
+});
+
 test('a live preference change preserves shared inputs without sending a turn, and applies to regenerate', async ({ page, context }) => {
   const requests: string[] = [];
   page.on('request', req => {
@@ -991,34 +1013,71 @@ test('a standalone answer appears before the card, stays above the graph and is 
   expect(runs).toHaveLength(1);
 });
 
-test('stopping after a short answer keeps it readable and ignores the pending card', async ({ page }) => {
-  const card = holdFrame(page), sent = holdFrame(page);
-  await mockChatRun(page, { frameDelay: 25, beforeFrame: seq => {
-    if (seq === 5) return card.promise;
-    if (seq === 6) sent.resolve();
-  }, script: [
-    { type: 'status', label: 'running' },
-    { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
-    { type: 'tool_result', toolUseId: 'r', content: '由南门进入。' },
-    { type: 'text_delta', delta: '晴天从南门进入。', standalone: true },
-    { type: 'text_delta', delta: '\n\n' + fence(tour), standalone: true },
-    { type: 'turn_end', stopReason: 'end_turn' },
-  ] });
-  await page.route('**/api/runs/test-run-1', route => route.request().method() === 'DELETE'
-    ? route.fulfill({ status: 204 }) : route.fallback());
+test('a retried Claude Code preview is replaced by the confirmed message and never appears in the log', async ({ page }) => {
+  const retry = holdFrame(page), again = holdFrame(page), confirm = holdFrame(page);
+  const lead = '两条路线用时不同。';
+  await mockChatRun(page, { frameDelay: 25,
+    beforeFrame: seq => seq === 5 ? retry.promise : seq === 6 ? again.promise : seq === 7 ? confirm.promise : undefined,
+    script: [
+      { type: 'status', label: 'running' },
+      { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+      { type: 'tool_result', toolUseId: 'r', content: '资料' },
+      { type: 'answer_preview', text: '中断的初稿。' },
+      { type: 'status', label: 'retrying' },
+      { type: 'answer_preview', text: lead },
+      { type: 'text_delta', delta: lead, standalone: true },
+      { type: 'text_delta', delta: '\n\n' + fence(tour), standalone: true },
+      { type: 'turn_end', stopReason: 'end_turn' },
+    ],
+  });
   await gotoHome(page);
-  await sendMessage(page, '不同天气怎么入场？');
-  const body = page.getByTestId('assistant-prose');
-  await expect(body).toContainText('晴天从南门进入');
-  await page.getByTestId('composer-stop').click();
-  await expect(page.getByTestId('work-timeline-current')).toHaveCount(0);
-  card.resolve();
-  await sent.promise;
-  await expect(body).toHaveCount(1);
-  await expect(body).toContainText('晴天从南门进入');
-  await expect(page.getByTestId('openui-card')).toHaveCount(0);
+  await sendMessage(page, '两条路线有什么区别？');
+  const message = page.getByTestId('assistant-message');
+  const answer = message.getByTestId('assistant-prose');
+  await expect(answer).toContainText('中断的初稿');
+  retry.resolve();
+  await expect(message).not.toContainText('中断的初稿');
+  again.resolve();
+  await expect(answer).toContainText(lead);
   await expect(page.getByTestId('openui-live')).toHaveCount(0);
+  confirm.resolve();
+  await expect(page.getByTestId('openui-live')).toBeVisible();
+  await expect(page.getByTestId('work-timeline-summary')).toBeVisible();
+  await expect(message).not.toContainText('中断的初稿');
+  expect((await message.innerText()).split(lead)).toHaveLength(2);
 });
+
+for (const kind of ['confirmed', 'preview'] as const) {
+  test(`stopping after a short answer keeps it readable and ignores the pending card (${kind})`, async ({ page }) => {
+    const card = holdFrame(page), sent = holdFrame(page);
+    await mockChatRun(page, { frameDelay: 25, beforeFrame: seq => {
+      if (seq === 5) return card.promise;
+      if (seq === 6) sent.resolve();
+    }, script: [
+      { type: 'status', label: 'running' },
+      { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+      { type: 'tool_result', toolUseId: 'r', content: '由南门进入。' },
+      kind === 'preview' ? { type: 'answer_preview', text: '晴天从南门进入。' }
+        : { type: 'text_delta', delta: '晴天从南门进入。', standalone: true },
+      { type: 'text_delta', delta: '\n\n' + fence(tour), standalone: true },
+      { type: 'turn_end', stopReason: 'end_turn' },
+    ] });
+    await page.route('**/api/runs/test-run-1', route => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 204 }) : route.fallback());
+    await gotoHome(page);
+    await sendMessage(page, '不同天气怎么入场？');
+    const body = page.getByTestId('assistant-prose');
+    await expect(body).toContainText('晴天从南门进入');
+    await page.getByTestId('composer-stop').click();
+    await expect(page.getByTestId('work-timeline-current')).toHaveCount(0);
+    card.resolve();
+    await sent.promise;
+    await expect(body).toHaveCount(1);
+    await expect(body).toContainText('晴天从南门进入');
+    await expect(page.getByTestId('openui-card')).toHaveCount(0);
+    await expect(page.getByTestId('openui-live')).toHaveCount(0);
+  });
+}
 
 test('one complete graph responds before turn end and keeps the selection and values through save and replay', async ({ page }) => {
   const raw = graphFence(inlineGraph);
