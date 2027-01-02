@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calculate } from './sandboxCalculation.ts';
-import { parseRuleSandbox } from './ruleSandbox.ts';
+import { MAX_SANDBOX_LABEL_CHARS, parseRuleSandbox } from './ruleSandbox.ts';
 import {
   activeInputs, changeInput, initialInputs, parseViews, readViewNote, validViewInputs, viewFormula, viewsPrefix,
 } from './calculationViews.ts';
@@ -21,6 +21,30 @@ const sample = {
   ],
 };
 const group = parseViews(sample)!;
+
+test('a view unit belongs to the final reading and must agree with its explicit unit', () => {
+  const part = { id: 'part', op: 'mul', args: ['x', 2] };
+  const out = { id: 'out', op: 'add', args: ['part', 16] };
+  const graph = (unit: unknown, last: unknown = out) => ({
+    ...sample, views: [{ label: '甲', axis: 'x', unit, steps: [part, last] }, sample.views[1]],
+  });
+  const parsed = parseViews(graph('升'));
+  assert(parsed);
+  assert.deepEqual(parsed.models[0].steps.map(s => s.unit), [undefined, '升']);
+  assert.equal(parsed.models[1].steps[0].unit, undefined);
+  assert.equal(calculate(parsed.models[0], { x: 4 }).at(-1)?.result?.toNumber(), 24);
+  assert(!('unit' in parsed.spec.views[0]));
+  assert(!('unit' in out));
+  assert.deepEqual(parseViews(parsed.spec), parsed);
+  assert.deepEqual(parseViews(graph('升', { ...out, unit: '升' })), parsed);
+  for (const invalid of [null, 1, {}, [], '', '   ', 'x'.repeat(MAX_SANDBOX_LABEL_CHARS + 1)]) {
+    assert.equal(parseViews(graph(invalid)), null);
+    assert.equal(parseViews(graph('升', { ...out, unit: invalid })), null);
+  }
+  assert.equal(parseViews(graph('升', { ...out, unit: '毫升' })), null);
+  assert.equal(parseViews(graph('升', { ...out, args: ['missing', 16] })), null);
+  assert.equal(parseViews(graph('升', null)), null);
+});
 
 test('an unnamed internal expression can be expanded but cannot bypass graph validation', () => {
   const intermediate = { id: 'part', op: 'mul', args: ['x', 3] };
