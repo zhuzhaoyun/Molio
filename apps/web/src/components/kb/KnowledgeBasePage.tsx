@@ -1649,6 +1649,8 @@ export function KnowledgeBasePage({ agentId, chatPanelRef, runtimeStatus = 'load
         onNewFile={handleNewFile}
         onNewFolder={handleNewFolder}
         onVaultClick={() => kb.setShowVaultSwitcher(true)}
+        vaults={harnessMode ? kb.vaults : undefined}
+        onSelectVault={harnessMode ? handleVaultPick : undefined}
         onAddToWiki={hasVault ? handleIngestFile : undefined}
         onContextMenu={handleContextMenu}
         onBlankContextMenu={handleBlankContextMenu}
