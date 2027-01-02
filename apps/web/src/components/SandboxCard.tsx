@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
 import { SandboxSources } from './SandboxSources';
+import { CalculationAgreement, CalculationConflict } from './CalculationReview';
+import { checkCalculation, type CalculationCheck } from '../utils/calculationCheck';
 import { useTrialMemory, type TrialOwner } from './trialMemory';
 import { SaveSandbox } from './SaveSandbox';
 import type { ChatSandbox } from './openui/experiment';
@@ -30,6 +32,7 @@ import {
 interface Props {
   memory: TrialOwner;
   parsed: ChatSandbox | undefined;
+  prose?: string;
   panel?: string;
   /** 围栏内的原始 JSON 文本。 */
   raw: string;
@@ -41,8 +44,13 @@ interface Props {
 }
 
 /** Local-only adjustments. Only an explicit follow-up sends the selected values. */
-export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed, panel }: Props) {
+export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed, panel, prose }: Props) {
   const { t } = useI18n();
+  const { enabled } = useOpenUIPreference();
+  const checks = useMemo(() => {
+    if (!prose || !parsed?.ok || parsed.sandbox.template !== 'calculation' || (parsed.group && !enabled)) return [];
+    return checkCalculation(prose, parsed.group ?? parsed.sandbox);
+  }, [prose, parsed, enabled]);
 
   // 流式中围栏还没闭合：显示占位，不解析半截 JSON。
   if (streaming && !complete) {
@@ -68,15 +76,19 @@ export function SandboxCard({ raw, complete, streaming, onAsk, memory, parsed, p
     return <CodeBlock lang="rule-sandbox" code={raw} streaming={false} />;
   }
 
+  const conflict = checks.find(check => !check.agrees);
+  if (conflict && parsed.sandbox.template === 'calculation') {
+    return <CalculationConflict check={conflict} sources={parsed.sandbox.sources} memory={memory} onAsk={onAsk} />;
+  }
   if (parsed.group) {
     // A later panel decorates the same views. Preserve the user's first drag.
-    return <LinkedViews key={raw} raw={raw} group={parsed.group} panel={panel} memory={memory} onAsk={onAsk} />;
+    return <LinkedViews key={raw} raw={raw} group={parsed.group} checks={checks} panel={panel} memory={memory} onAsk={onAsk} />;
   }
 
   // 内容身份变了（同一位置被重新生成）就整体重挂载，滑杆回到新块的初值，
   // 不会把上一块的取值残留过来。
   const sandbox = parsed.sandbox;
-  const render = (shared?: SharedControls) => <SandboxBody key={raw} memory={memory} sandbox={sandbox}
+  const render = (shared?: SharedControls) => <SandboxBody key={raw} memory={memory} sandbox={sandbox} checks={checks}
     rawAlternatives={parsed.rawAlternatives} invalidVerdicts={parsed.invalidVerdicts} onAsk={onAsk} shared={shared} />;
   if (panel && parsed.sandbox.template === 'calculation') {
     return <OpenUIBlock key={raw + panel} code={panel} complete memory={memory} onAsk={onAsk}
@@ -117,7 +129,8 @@ export function SandboxNote({ content }: { content: string }) {
   );
 }
 
-function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory, replay, shared }: {
+function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory, replay, shared, checks }: {
+  checks?: CalculationCheck[];
   shared?: SharedControls;
   memory?: Props['memory'];
   replay?: Snapshot;
@@ -305,6 +318,7 @@ function SandboxBody({ sandbox, rawAlternatives, invalidVerdicts, onAsk, memory,
         </div>
       )}
       {shared ? shared.render(experiment, result) : experiment}
+      <CalculationAgreement checks={checks} />
       {invalidVerdicts.length > 0 && (
         <div className="sandbox-invalid" data-testid="sandbox-invalid">
           <div className="sandbox-invalid-hint">{t('sandbox.invalidVerdict')}</div>

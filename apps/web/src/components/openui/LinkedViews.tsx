@@ -9,6 +9,8 @@ import { encodeTrialMarker } from '../../utils/sandboxSnapshot';
 import { useTrialMemory, type TrialOwner } from '../trialMemory';
 import { ParameterControl } from '../ParameterControl';
 import { SandboxSources } from '../SandboxSources';
+import { CalculationAgreement } from '../CalculationReview';
+import type { CalculationCheck } from '../../utils/calculationCheck';
 import { SandboxTrend } from '../SandboxTrend';
 import { plain, SaveTrial } from '../SaveSandbox';
 import { defaultPanel } from './viewPanel';
@@ -16,6 +18,7 @@ import { OpenUIBlock, type SharedControls } from './OpenUIBlock';
 
 interface Props {
   group: CalculationViews;
+  checks?: CalculationCheck[];
   raw?: string;
   panel?: string;
   memory?: TrialOwner;
@@ -31,7 +34,7 @@ export function LinkedViews(props: Props) {
       render: controls => controls ? <Explorer {...props} controls={controls} /> : null }} />;
 }
 
-function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls: SharedControls }) {
+function Explorer({ group, replay, memory, onAsk, controls, checks }: Props & { controls: SharedControls }) {
   const { t } = useI18n();
   const { spec, models } = group;
   const trial = useTrialMemory(memory);
@@ -92,6 +95,7 @@ function Explorer({ group, replay, memory, onAsk, controls }: Props & { controls
 
   return <section className="sandbox-card sandbox-views" data-testid="sandbox-views" data-chat-local="">
     {controls.render(graph, result, current)}
+    <CalculationAgreement checks={checks} />
     {!valid && <div className="sandbox-invalid" role="status" data-testid="sandbox-view-invalid">
       {t('openui.invalidGraph', { names: readings.flatMap((r, i) =>
         r.unavailable ? [spec.views[i].label] : []).join('、') })}

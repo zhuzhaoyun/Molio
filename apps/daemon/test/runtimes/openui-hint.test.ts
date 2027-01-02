@@ -36,6 +36,14 @@ test('only native Claude v2 gets the compact instructions, once per preference c
   assert.ok(codex.startsWith(shared));
   assert.match(codex, /commentary/);
   assert.doesNotMatch(codex, /独立成段/);
+  for (const v2 of [shared, codex, hint]) {
+    assert.equal(v2.match(/参数名=值时，结果名=值/g)?.length, 1);
+    assert.match(v2, /全部输入.*标签.*单位/);
+    assert.doesNotMatch(v2, /水箱|交期|补货点/);
+  }
+  for (const version of [0, 1]) {
+    assert.doesNotMatch(openUIHint(first, undefined, version), /参数名=值时/);
+  }
   assert.equal(next(2), '');
   assert.equal(next(0), openUIHint(first, undefined, 0));
   assert.equal(next.isV2(), false);
