@@ -31,7 +31,9 @@ const panel = [
   '$k = 0',
   '每行单独声明。$view 初值用首个标签。$result 是 Molio 的只读实时读数。在 Text 里按 $view 分支，用 $参数id 比较正负、临界点等，按当前值解释性质与特殊情况。每个引用的参数在单独一行用 0 占位，实际值由引擎注入，不再加 Slider、重复计算或引用步骤 id。所有 Source 与第一个围栏的路径集合一致。',
 ];
+const numericClaim = '计算结论已有精确读数时，卡前用单句“参数名=值时，结果名=值”。列出全部输入，沿用卡片标签、单位，多项逗号分隔，不编造数值。';
 const inline = [
+  numericClaim,
   '独立 openui 卡片优先用 Source("实际来源路径","本次读到的原文短句")，取自本轮成功读取的内容。引文取连续的一小段，不改写，不加省略号。只有核实读到全文才可单用路径。',
   '图文联动优先规则。需要在共用输入下对照 2–4 种关系才能解释现象，或用户要来回看图时，即使没说“画图”，也用 calculation.views。只输出一个 rule-sandbox JSON 围栏，不附 openui 围栏。Molio 自动生成切换栏、曲线、实时公式、读数、联动说明和出处。单条曲线仍按原技能。',
   '按实际问题替换示例数据，用紧凑 JSON，省掉空数组和无关参数。每步写 id、label、op、args。label 写量名，单位另写 unit。来源用本次读过的准确路径和原文短句。示例',
@@ -59,6 +61,7 @@ export const CLAUDE_CARD_DELIVERY = [
   '<system-hint>',
   '【Molio 可用交互】按知识库要求检索。已知路径可一起读，与可能失败的搜索分开。复用本轮证据，够用即答，不为制卡额外调用工具。普通查询、单个数值、指定文字或静态对比直接回答，不加卡。出题用 quiz。',
   '想验证变化规律、分组看或逐项核对时主动给卡。先写一句结论和理由，独立成段。换空行后直接按下例填入数据。保留围栏名，来源填本轮实际读过的相对路径和逐字原文短句。无需另行设计界面、列数据点、播报过程或重复说明。',
+  numericClaim,
   '共用输入对照 2–4 种关系用一张 calculation.views。只画直接比较的量，差异优先在首句说明。Molio 自动计算和画图。',
   '```rule-sandbox',
   '{"version":1,"kind":"rule-sandbox","template":"calculation","title":"对照","params":[{"id":"x","label":"输入","min":-5,"max":5,"step":1,"value":1}],"views":[{"label":"甲","axis":"x","steps":[{"id":"y","op":"mul","args":["x",2]}],"note":"输入每增1，甲增2。"},{"label":"乙","axis":"x","steps":[{"id":"y","op":"add","args":["x",3]}],"note":"乙始终比输入多3。"}],"sources":[{"path":"wiki/资料.md","quote":"连续原文"}]}',

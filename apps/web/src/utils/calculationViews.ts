@@ -1,4 +1,4 @@
-import { parseRuleSandbox, type CalculationSandbox, type GraphRange, type SandboxParam } from './ruleSandbox.ts';
+import { acceptsSandboxValue, parseRuleSandbox, type CalculationSandbox, type GraphRange, type SandboxParam } from './ruleSandbox.ts';
 import { decodeTrialMarker, validInputs } from './sandboxSnapshot.ts';
 
 // Views describe projections of the existing calculation engine. Keep common
@@ -123,8 +123,7 @@ export function hasSharedAxis({ params, views }: CalculationViews['spec']) {
 
 export function changeInput(group: CalculationViews, state: ViewInputs, index: number, key: string, value: number) {
   const param = group.models[index]?.params.find(p => p.id === key);
-  if (!param || !Number.isFinite(value) || value < param.min || value > param.max ||
-      (param.options && !param.options.some(o => o.value === value))) return state;
+  if (!param || !acceptsSandboxValue(param, value)) return state;
   if (Object.hasOwn(state.shared, key)) {
     return state.shared[key] === value ? state : { ...state, shared: { ...state.shared, [key]: value } };
   }
@@ -194,7 +193,7 @@ export function viewSymbol({ label, id }: SandboxParam) {
   const tail = label.replace(/[（(][^()（）]*[）)]\s*$/, '').trim().split(/\s+/).at(-1)!;
   return tail.toLowerCase() === id.toLowerCase() ? tail : label;
 }
-export function viewFormula(model: CalculationSandbox, axis: SandboxParam, values: Numbers) {
+export function viewFormula(model: CalculationSandbox, axis: SandboxParam, values: Numbers, label?: string) {
   const symbol = viewSymbol(axis);
   const names = new Map(model.params.map(p => [p.id,
     p.id === axis.id ? product(symbol, 1, 1) : literal(values[p.id])]));
@@ -205,7 +204,7 @@ export function viewFormula(model: CalculationSandbox, axis: SandboxParam, value
     names.set(step.id, part);
   }
   const last = model.steps.at(-1)!;
-  return last.label + ' = ' + names.get(last.id)!.text;
+  return (label ?? last.label) + ' = ' + names.get(last.id)!.text;
 }
 
 export const viewsPrefix = '<!-- molio-openui-views-v1 ';

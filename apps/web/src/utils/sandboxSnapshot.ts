@@ -1,4 +1,4 @@
-import { parseRuleSandbox, type Sandbox } from './ruleSandbox.ts';
+import { acceptsSandboxValue, parseRuleSandbox, type Sandbox } from './ruleSandbox.ts';
 import { validPoints, type Point } from './planeGeometry.ts';
 import { coefficientControls } from './sandboxGeometry.ts';
 import { calculate } from './sandboxCalculation.ts';
@@ -44,10 +44,8 @@ export function validInputs(sandbox: Sandbox, { points, values, expanded }: Inpu
   const params = sandbox.template === 'geometry-2d' ? coefficientControls(sandbox).all : sandbox.params;
   const inRange = Object.keys(values).length === params.length && params.every(p => {
     const v = values[p.id];
-    if (!Object.hasOwn(values, p.id) || !Number.isFinite(v)) return false;
-    if (sandbox.template === 'geometry-2d' && v !== 0 && Math.abs(v) < 1e-8) return false;
-    return v >= p.min && v <= p.max &&
-      (!p.options || p.options.some(o => o.value === v));
+    if (!Object.hasOwn(values, p.id) || !acceptsSandboxValue(p, v)) return false;
+    return sandbox.template !== 'geometry-2d' || v === 0 || Math.abs(v) >= 1e-8;
   });
   return inRange && (sandbox.template !== 'calculation' ||
     calculate(sandbox, values).every(reading => reading.result !== null));

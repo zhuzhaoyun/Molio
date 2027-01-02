@@ -543,6 +543,12 @@ function parseSandboxModel(data: Record<string, unknown>): ParseRuleSandboxResul
   return parsedModel(sandbox, data.layout, invalidVerdicts);
 }
 
+/** Validate an exact input without clamping or snapping it to a different value. */
+export function acceptsSandboxValue(param: SandboxParam, value: number) {
+  return Number.isFinite(value) && value >= param.min && value <= param.max &&
+    (!param.options || param.options.some(o => o.value === value));
+}
+
 /** 把拖动得到的值收窄到 [min, max]。NaN 落到 min（渲染不出 NaN 轨道）。 */
 export function clampSandboxValue(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;

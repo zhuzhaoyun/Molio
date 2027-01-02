@@ -4,7 +4,7 @@ import { renderMarkdown, splitContent } from '../utils/markdown';
 import { preprocessLocalImages } from '../utils/kbImage';
 import { useActiveVaultId } from '../stores/vaultStore';
 import { groupTools, isInteractive } from '../utils/toolGroups';
-import { splitMessageParts } from '../utils/messageText';
+import { sandboxProse, splitMessageParts } from '../utils/messageText';
 import { extractSandboxSuggest } from '../utils/ruleSandbox';
 import { FileReview } from './FileReview';
 import { CodeBlock } from './CodeBlock';
@@ -127,6 +127,9 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
     }
     return { sandboxes, graphSources };
   }, [processSandboxSegments, segments]);
+  const prose = useMemo(() => sandboxes.size
+    ? sandboxProse(message, [...processSandboxSegments, ...segments]) : undefined,
+  [message, processSandboxSegments, segments, sandboxes]);
   // A later tool call can move both adjacent fences into the work log.
   // Keep them together there too, but never join two different sections.
   const answerSandbox = segments.find(seg => seg.type === 'sandbox');
@@ -202,6 +205,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
         <SandboxCard
           key={`process-sandbox-${i}`}
           parsed={sandboxes.get(seg.raw)}
+          prose={prose?.get(seg)}
           panel={linked === seg ? panels[0].body : undefined}
           memory={{ message, slot: `process-${i}` }}
           onAsk={askSandbox}
@@ -296,6 +300,7 @@ export function AssistantMessage({ message, isLast, onAnswerToolUse, onSubmitFor
               return (
                 <SandboxCard
                   parsed={parsed}
+                  prose={prose?.get(seg)}
                   panel={linked === seg ? panels[0].body : undefined}
                   memory={{ message, slot: key }}
                   onAsk={askSandbox}

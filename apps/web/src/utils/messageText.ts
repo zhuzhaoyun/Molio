@@ -3,7 +3,7 @@
 // 判定依据：消息里最终有多少个工具（finalTools）；某段文本到达时若已完成
 // 全部工具（done >= finalTools），它就是最后一个工具之后产出的最终答案，
 // 否则是执行过程中的自言自语（进工作块的过程流）。
-import { isAnswerPreviewText } from '@molio/contracts';
+import { isAnswerPreviewText, splitContent, type Segment } from '@molio/contracts';
 import type { ChatMessage } from '../hooks/useChatCore';
 
 /** 一段实时文本增量 + 到达时已完成的工具数（work-block 叙事交错的插入锚点）。 */
@@ -106,4 +106,33 @@ export function bucketSegmentsByDone(
     else buckets[idx] += s.text;
   }
   return { buckets, trailing };
+}
+
+// Match occurrences before display removes panels and rearranges complete
+// graphs. Use confirmed text only, preserving tool boundaries and distinct
+// contexts for identical JSON. A transient answerPreview is never evidence.
+export function sandboxProse(message: ChatMessage, displayed: Segment[]) {
+  const cards = displayed.filter(s => s.type === 'sandbox' && s.complete);
+  if (!cards.length) return;
+  const spans = message.segments ?? historySegments(message) ?? [];
+  if (!spans.length && message.tools?.length) return;
+  const sections: string[] = [];
+  for (const [i, span] of spans.entries()) {
+    if (span.done !== spans[i - 1]?.done) sections.push('');
+    sections[sections.length - 1] += span.text;
+  }
+  if (!sections.length) sections.push(message.content);
+  const result = new Map<Segment, string>();
+  let next = 0;
+  for (const section of sections) {
+    const parts = splitContent(section);
+    for (const [i, part] of parts.entries()) {
+      if (part.type !== 'sandbox' || !part.complete || (message.streaming && !part.raw.includes('"views"'))) continue;
+      const card = cards[next++];
+      if (card?.type !== 'sandbox' || card.raw !== part.raw) return;
+      const before = parts[i - 1];
+      if (before?.type === 'text') result.set(card, before.content);
+    }
+  }
+  return next === cards.length ? result : undefined;
 }

@@ -864,6 +864,98 @@ test('linked graphs accept unnamed intermediate products and keep source checks 
   await expect(card.getByTestId('source-status')).toHaveAttribute('data-status', 'unconfirmed');
 });
 
+test('a numerical conflict is caught even when the quote matches and the crossing is not the starting point', async ({ page }) => {
+  // Captured failure: text says the two outputs agree at 4, but the first
+  // expression doubles the starting amount as well as the input.
+  const quote = '甲箱起初有16升水，每分钟注入2升。乙箱起初没有水，每分钟注入6升。';
+  writeFileSync(join(vault.path, 'test.md'), quote);
+  const lead = '两箱在第4分钟时一样多（甲：16+2×4=24升，乙：6×4=24升）；第4分钟之前甲箱较多。';
+  const spec = {
+    ...graphSet, title: '两箱水量对照', sources: [{ path: 'test.md', quote }],
+    params: [{ id: 't', label: '时间(分钟)', min: 0, max: 10, step: 1, value: 0 }],
+    views: [
+      { label: '甲箱', axis: 't', steps: [
+        { id: 'jia', op: 'add', args: ['t', 16] }, { id: 'y', op: 'mul', args: ['jia', 2] },
+      ] },
+      { label: '乙箱', axis: 't', steps: [{ id: 'y', op: 'mul', args: ['t', 6] }] },
+    ],
+  };
+  const finish = holdFrame(page);
+  await mockChatRun(page, { frameDelay: 25, beforeFrame: seq => seq === 6 ? finish.promise : undefined, script: [
+    { type: 'status', label: 'running' },
+    { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+    { type: 'tool_result', toolUseId: 'r', content: quote },
+    { type: 'text_delta', delta: lead, standalone: true },
+    { type: 'text_delta', delta: '\n\n' + graphFence(spec), standalone: true },
+    { type: 'turn_end', stopReason: 'end_turn' },
+    { type: 'status', label: 'completed' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '什么时候一样多？');
+  const conflict = page.getByTestId('sandbox-conflict');
+  await expect(conflict).toBeVisible({ timeout: 7000 });
+  await expect(conflict).toContainText('甲箱 = 40');
+  await expect(conflict).toContainText('乙箱 = 24');
+  await expect(conflict.locator('dd').last()).toHaveText('16');
+  await expect(conflict).toContainText('第4分钟');
+  await expect(page.getByTestId('sandbox-views')).toHaveCount(0);
+  await expect(conflict.getByTestId('sandbox-recheck')).toHaveCount(0);
+  await expect(conflict.getByTestId('source-status')).toHaveCount(0);
+  finish.resolve();
+  await expect(conflict.getByTestId('source-status')).toHaveAttribute('data-status', 'quoted');
+  await expect(page.getByTestId('sandbox-views')).toHaveCount(0);
+  await expect(page.getByTestId('sandbox-save-trial')).toHaveCount(0);
+  await expect(page.getByTestId('user-message')).toHaveCount(1);
+  await conflict.locator('summary').first().click();
+  await expect(conflict).toContainText('× 2');
+  await expect(page.getByTestId('user-message')).toHaveCount(1);
+  await conflict.getByTestId('sandbox-recheck').click();
+  await expect(page.getByTestId('user-message').last()).toContainText('复核');
+  await expect(page.getByTestId('user-message').last()).toContainText('t=4');
+  await expect(page.getByTestId('user-message').last()).not.toContainText('甲箱');
+  await expect(page.getByTestId('user-message')).toHaveCount(2);
+});
+
+test('a numerical conflict belongs to one adjacent calculation and uses the stated input after a drag', async ({ page }) => {
+  await ask(page, [
+    '交期=5天时，补货点=180件。', calculation,
+    '交期=5天时，补货点=150件。', calculation,
+    '交期=5天时，补货点约为150件。', calculation,
+  ].join('\n\n'));
+  await expect(page.getByTestId('sandbox-conflict')).toHaveCount(1);
+  await expect(page.getByTestId('sandbox-conflict')).toContainText('补货点 = 180件');
+  const match = page.getByTestId('sandbox-agreement');
+  await expect(match).toHaveCount(1);
+  const cards = page.getByTestId('sandbox-card');
+  await expect(cards).toHaveCount(2);
+  await cards.first().getByTestId('sandbox-handle').press('Home');
+  await match.locator('summary').click();
+  await expect(match).toContainText('补货点 = 180件');
+  await expect(match).toContainText('交期 = 5天');
+  await expect(page.getByTestId('sandbox-conflict')).toHaveCount(1);
+  await expect(cards.first().getByTestId('sandbox-save-trial')).toBeEnabled();
+  await expect(page.getByTestId('user-message')).toHaveCount(1);
+});
+
+test('a numerical conflict cannot cross a detached panel or a tool boundary', async ({ page }) => {
+  const lead = '交期=5天时，补货点=150件。';
+  await mockChatRun(page, { script: [
+    { type: 'status', label: 'running' },
+    { type: 'text_delta', delta: lead },
+    { type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'test.md' } },
+    { type: 'tool_result', toolUseId: 'read', content: '# Test\nHello world\n' },
+    { type: 'text_delta', delta: [calculation, lead, fence(tour), calculation, lead, calculation].join('\n\n') },
+    { type: 'turn_end', stopReason: 'end_turn' },
+    { type: 'status', label: 'completed' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '核对不同方案');
+  await expect(page.getByTestId('openui-card')).toBeVisible();
+  await expect(page.getByTestId('sandbox-conflict')).toHaveCount(1);
+  await expect(page.getByTestId('sandbox-card')).toHaveCount(2);
+  await expect(page.getByTestId('sandbox-agreement')).toHaveCount(0);
+});
+
 test('a unit on each view stays with its output through a shared crossing and a view switch', async ({ page }) => {
   const spec = {
     ...graphSet, params: [{ id: 'x', label: '时间', min: 0, max: 10, step: 1, value: 4, unit: '分钟' }],
@@ -874,7 +966,7 @@ test('a unit on each view stays with its output through a shared crossing and a 
       { label: '乙', axis: 'x', unit: '升', steps: [{ id: 'y', op: 'mul', args: ['x', 6] }] },
     ],
   };
-  await ask(page, '四分钟后水量相同。\n\n' + graphFence(spec), true);
+  await ask(page, '时间=4分钟时，甲=24升，乙=24升。\n\n' + graphFence(spec), true);
   const card = page.getByTestId('sandbox-views');
   const values = card.getByTestId('sandbox-view-readings').locator('dd');
   await expect(values).toHaveText(['甲 = 24升', '乙 = 24升']);
@@ -883,6 +975,11 @@ test('a unit on each view stays with its output through a shared crossing and a 
   await expect(card).toContainText('乙多');
   await card.getByRole('radio').last().click();
   await expect(values).toHaveText(['甲 = 26升', '乙 = 30升']);
+  const checked = card.getByTestId('sandbox-agreement');
+  await checked.locator('summary').click();
+  await expect(checked).toContainText('甲 = 24升');
+  await expect(checked).toContainText('乙 = 24升');
+  await expect(card.getByTestId('sandbox-save-trial')).toBeEnabled();
   await expect(page.getByTestId('user-message')).toHaveCount(1);
 });
 
