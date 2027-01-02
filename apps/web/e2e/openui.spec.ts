@@ -1047,6 +1047,23 @@ test('a retried Claude Code preview is replaced by the confirmed message and nev
   expect((await message.innerText()).split(lead)).toHaveLength(2);
 });
 
+test('a terminated provider cannot leave a draft as a confirmed reply', async ({ page }) => {
+  const exit = holdFrame(page);
+  await mockChatRun(page, { frameDelay: 25, beforeFrame: seq => seq === 5 ? exit.promise : undefined, script: [
+    { type: 'status', label: 'running' },
+    { type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'test.md' } },
+    { type: 'tool_result', toolUseId: 'r', content: '资料' },
+    { type: 'answer_preview', text: '未确认的结论。' },
+    { type: 'status', label: 'failed' },
+  ] });
+  await gotoHome(page);
+  await sendMessage(page, '为什么不同？');
+  await expect(page.getByTestId('assistant-prose')).toContainText('未确认的结论');
+  exit.resolve();
+  await expect(page.getByTestId('work-timeline-current')).toHaveCount(0);
+  await expect(page.getByTestId('assistant-message')).not.toContainText('未确认的结论');
+});
+
 for (const kind of ['confirmed', 'preview'] as const) {
   test(`stopping after a short answer keeps it readable and ignores the pending card (${kind})`, async ({ page }) => {
     const card = holdFrame(page), sent = holdFrame(page);

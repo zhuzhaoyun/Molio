@@ -10,10 +10,16 @@ import type { ChatMessage } from '../hooks/useChatCore';
 export interface MessageSegment {
   /** Complete message boundary from the runtime, not an end-of-turn signal. */
   standalone?: true;
-  /** Replaced by the confirmed block or withdrawn if the provider retries. */
-  preview?: true;
   text: string;
   done: number;
+}
+
+/** A partial message can preview a lead only after the last completed read. */
+export function createAnswerPreview(message: ChatMessage, text: string): MessageSegment | undefined {
+  const { tools = [], segments = [] } = message;
+  if (!message.streaming || !isAnswerPreviewText(text) || tools.some(t => t.status === 'running') ||
+      !tools.some(t => t.status === 'done' && !t.isError) || segments.some(s => s.done === tools.length)) return;
+  return { text, done: tools.length };
 }
 
 /** Recover live narration anchors without persisting every text delta. */
@@ -54,6 +60,9 @@ export function splitMessageParts(
   // the old paragraph goes back to its original place in the work log.
   if (message.streaming) {
     const { segments = [], tools = [] } = message;
+    if (rawText === message.content && message.answerPreview?.done === tools.length) {
+      return { processSegs: segments, process: rawText, answer: message.answerPreview.text };
+    }
     const lead = rawText === message.content && tools.length > 0 && segments.at(-1)?.standalone
       ? segments.find(s => s.done === tools.length) : undefined;
     if (lead?.standalone && isAnswerPreviewText(lead.text) &&

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitMessageParts } from '../src/utils/messageText.ts';
+import { createAnswerPreview, splitMessageParts } from '../src/utils/messageText.ts';
 import type { ChatMessage } from '../src/hooks/useChatCore.ts';
 
 const tool = { id: 'r1', name: 'Bash', input: {}, status: 'done' as const, result: '资料' };
@@ -11,6 +11,21 @@ const message: ChatMessage = {
   role: 'assistant', id: 'a', timestamp: 0, streaming: true,
   tools: [tool], content: intro.text + lead.text, segments: [intro, lead],
 };
+
+test('a transient preview requires completed retrieval and stays out of the transcript', () => {
+  const pending = { ...message, content: intro.text, segments: [intro] };
+  const draft = createAnswerPreview(pending, lead.text);
+  assert(draft);
+  const live = { ...pending, answerPreview: draft };
+  assert.deepEqual(splitMessageParts(live), { processSegs: [intro], process: intro.text, answer: lead.text });
+  assert.equal(live.content, intro.text);
+  assert.equal(splitMessageParts({ ...live, streaming: false }).answer, '');
+  assert.equal(createAnswerPreview(pending, card.text), undefined);
+  assert.equal(createAnswerPreview(message, lead.text), undefined);
+  assert.equal(createAnswerPreview({ ...pending, tools: [] }, lead.text), undefined);
+  assert.equal(createAnswerPreview({ ...pending, tools: [{ ...tool, isError: true }] }, lead.text), undefined);
+  assert.equal(createAnswerPreview({ ...pending, tools: [tool, { ...tool, id: 'r2', status: 'running' }] }, lead.text), undefined);
+});
 
 test('a complete post-read answer is immediately readable and reclassified if more tools arrive', () => {
   assert.deepEqual(splitMessageParts(message), { answer: lead.text, process: intro.text, processSegs: [intro] });
